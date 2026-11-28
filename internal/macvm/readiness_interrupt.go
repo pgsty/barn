@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/lock"
 )
 
@@ -117,7 +118,7 @@ func (m *Manager) acquireStopOperation(ctx context.Context, name, action string)
 	acknowledged := ""
 	interrupt := func(path string) {
 		var owner operationOwner
-		if json.Unmarshal(lock.Owner(path), &owner) != nil || !validUUID(owner.ReadyToken) || owner.ReadyToken == acknowledged {
+		if json.Unmarshal(lock.Owner(path), &owner) != nil || !identity.ValidUUID(owner.ReadyToken) || owner.ReadyToken == acknowledged {
 			return
 		}
 		directory, err := RuntimeDir(m.Store.Root, false)

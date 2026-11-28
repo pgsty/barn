@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 )
 
 // Host directories are shared read-write or read-only with VirtioFS. A macOS
@@ -52,14 +53,7 @@ func ParseShare(spec string) (Share, error) {
 	if text == "" {
 		return Share{}, usage("the host path is empty")
 	}
-	if text == "~" || strings.HasPrefix(text, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return Share{}, err
-		}
-		text = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(text, "~"), "/"))
-	}
-	path, err := filepath.Abs(text)
+	path, err := fsutil.UserPath(text, "")
 	if err != nil {
 		return Share{}, err
 	}

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/lock"
@@ -286,11 +287,20 @@ func (s *Store) DownloadIPSW(ctx context.Context, spec IPSWSpec, options Downloa
 			_ = response.Body.Close()
 			return nil, err
 		}
-		progress := &progressReader{reader: response.Body, ctx: ctx, total: spec.SizeBytes, done: offset, callback: options.Progress}
+		var reporter activity.Reporter
 		if options.Progress != nil {
 			options.Progress(offset, spec.SizeBytes)
+			reporter = func(event activity.Event) {
+				options.Progress(event.CurrentBytes, event.TotalBytes)
+			}
 		}
-		written, copyErr := io.Copy(out, io.LimitReader(progress, spec.SizeBytes-offset+1))
+		source := activity.NewProgressReader(
+			&contextReader{ctx: ctx, reader: response.Body},
+			reporter,
+			activity.Event{CurrentBytes: offset, TotalBytes: spec.SizeBytes},
+			250*time.Millisecond,
+		)
+		written, copyErr := io.Copy(out, io.LimitReader(source, spec.SizeBytes-offset+1))
 		syncErr := out.Sync()
 		closeErr := out.Close()
 		bodyErr := response.Body.Close()
@@ -360,23 +370,16 @@ func parseContentRange(value string) (start, end, total int64, err error) {
 	return
 }
 
-type progressReader struct {
-	reader      io.Reader
-	ctx         context.Context
-	done, total int64
-	callback    func(int64, int64)
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
 }
 
-func (r *progressReader) Read(p []byte) (int, error) {
+func (r *contextReader) Read(p []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
 	}
-	n, err := r.reader.Read(p)
-	r.done += int64(n)
-	if r.callback != nil && n > 0 {
-		r.callback(r.done, r.total)
-	}
-	return n, err
+	return r.reader.Read(p)
 }
 
 func hashFile(ctx context.Context, path string, expectedSize int64) (string, error) {
@@ -393,7 +396,7 @@ func hashFile(ctx context.Context, path string, expectedSize int64) (string, err
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	n, err := io.Copy(h, &progressReader{reader: f, ctx: ctx})
+	n, err := io.Copy(h, &contextReader{reader: f, ctx: ctx})
 	if err != nil {
 		return "", err
 	}
@@ -541,8 +544,18 @@ func (s *Store) ImportIPSW(ctx context.Context, source string, spec IPSWSpec, op
 	if !info.Mode().IsRegular() || info.Size() != spec.SizeBytes {
 		return nil, errors.New("imported IPSW must be a regular file matching the expected size")
 	}
-	temp := filepath.Join(filepath.Dir(final), fmt.Sprintf(".import-%d.partial", os.Getpid()))
-	_ = os.Remove(temp)
+	placeholder, err := os.CreateTemp(filepath.Dir(final), ".import-*.partial")
+	if err != nil {
+		return nil, err
+	}
+	temp := placeholder.Name()
+	if err := placeholder.Close(); err != nil {
+		_ = os.Remove(temp)
+		return nil, err
+	}
+	if err := os.Remove(temp); err != nil {
+		return nil, err
+	}
 	if err := cloneFile(absSource, temp); err != nil {
 		// Another volume: verify and use the file where it is.
 		if options.Progress != nil {

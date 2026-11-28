@@ -1,7 +1,6 @@
 package macvm
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pgsty/barn/internal/execx"
 )
 
 // Guest connections go through Apple's own tools. macOS local network privacy
@@ -32,7 +33,7 @@ type processConn struct {
 	cmd     *exec.Cmd
 	reader  *os.File
 	writer  *os.File
-	stderr  *bytes.Buffer
+	stderr  *execx.LimitedBuffer
 	address string
 	done    chan struct{}
 	once    sync.Once
@@ -60,9 +61,9 @@ func dialGuest(ctx context.Context, address string, port int) (net.Conn, error) 
 			timeout = max(1, seconds)
 		}
 	}
-	stderr := &bytes.Buffer{}
+	stderr := execx.NewLimitedBuffer(4096)
 	cmd := exec.Command(netcatPath, "-v", "-G", strconv.Itoa(timeout), address, strconv.Itoa(port))
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = childIn, childOut, &limitedWriter{buffer: stderr, limit: 4096}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = childIn, childOut, stderr
 	err = cmd.Start()
 	_ = childIn.Close()
 	_ = childOut.Close()
@@ -122,20 +123,5 @@ type relayAddr string
 
 func (a relayAddr) Network() string { return "tcp" }
 func (a relayAddr) String() string  { return string(a) }
-
-type limitedWriter struct {
-	mu     sync.Mutex
-	buffer *bytes.Buffer
-	limit  int
-}
-
-func (w *limitedWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if room := w.limit - w.buffer.Len(); room > 0 {
-		_, _ = w.buffer.Write(p[:min(len(p), room)])
-	}
-	return len(p), nil
-}
 
 var _ io.ReadWriteCloser = (*processConn)(nil)

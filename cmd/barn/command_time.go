@@ -183,28 +183,17 @@ func saveTimeRun(result timeRun) error {
 	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	data, err := json.MarshalIndent(result, "", "  ")
-	if err != nil {
-		return err
-	}
-	return fsutil.AtomicWrite(filepath.Join(root, "time-last.json"), append(data, '\n'), 0o600)
+	return fsutil.WriteJSONAtomic(filepath.Join(root, "time-last.json"), result, 0o600)
 }
 
 func readTimeRun(root string) (*timeRun, error) {
 	path := filepath.Join(root, "time-last.json")
-	info, err := os.Lstat(path)
+	data, _, err := fsutil.ReadBoundedRegular(path, 1<<20)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read latest time check: %w", err)
-	}
-	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
-		return nil, fmt.Errorf("latest time check is not a bounded regular file: %s", path)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
 	}
 	var result timeRun
 	if err := json.Unmarshal(data, &result); err != nil {

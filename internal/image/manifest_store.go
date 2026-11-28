@@ -369,14 +369,11 @@ func (m ManifestManager) Current() (Catalog, ManifestState, error) {
 }
 
 func readLimitedFile(path string, limit int64) ([]byte, error) {
-	info, err := os.Lstat(path)
+	data, _, err := fsutil.ReadBoundedRegular(path, limit)
 	if err != nil {
-		return nil, fmt.Errorf("inspect source %s: %w", path, err)
+		return nil, fmt.Errorf("read source %s: %w", path, err)
 	}
-	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, fmt.Errorf("source must be a regular file no larger than %d bytes: %s", limit, path)
-	}
-	return os.ReadFile(path)
+	return data, nil
 }
 
 func (m ManifestManager) httpClient() *http.Client {

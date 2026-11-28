@@ -8,6 +8,7 @@ import (
 
 	"github.com/diskfs/go-diskfs/backend/file"
 	"github.com/diskfs/go-diskfs/filesystem/iso9660"
+	"github.com/pgsty/barn/internal/fsutil"
 )
 
 const maxSeedBytes = 4 << 20
@@ -96,16 +97,8 @@ func BuildISO(target string, files Files) error {
 	if err := os.Rename(tempPath, target); err != nil {
 		return fmt.Errorf("publish CIDATA image: %w", err)
 	}
-	directory, err := os.Open(parent)
-	if err != nil {
-		return fmt.Errorf("open CIDATA parent for sync: %w", err)
-	}
-	if err := directory.Sync(); err != nil {
-		_ = directory.Close()
+	if err := fsutil.SyncDir(parent); err != nil {
 		return fmt.Errorf("sync CIDATA parent: %w", err)
-	}
-	if err := directory.Close(); err != nil {
-		return fmt.Errorf("close CIDATA parent: %w", err)
 	}
 	return nil
 }

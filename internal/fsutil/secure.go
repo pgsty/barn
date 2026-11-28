@@ -153,7 +153,14 @@ func ShellQuote(argument string) string {
 			(character >= '0' && character <= '9') || strings.ContainsRune("_@%+=:,./-", character) {
 			continue
 		}
-		return "'" + strings.ReplaceAll(argument, "'", "'\\''") + "'"
+		return ShellQuoteStrict(argument)
 	}
 	return argument
+}
+
+// ShellQuoteStrict always wraps argument in POSIX single quotes, preserving
+// empty values and escaping embedded single quotes for generated scripts and
+// remote SSH command lines.
+func ShellQuoteStrict(argument string) string {
+	return "'" + strings.ReplaceAll(argument, "'", "'\\''") + "'"
 }

@@ -1,7 +1,6 @@
 package doctor
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,29 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/platform"
 	"github.com/pgsty/barn/internal/qmp"
 )
-
-type boundedOutput struct {
-	buffer bytes.Buffer
-	limit  int
-}
-
-func (b *boundedOutput) Write(data []byte) (int, error) {
-	original := len(data)
-	remaining := b.limit - b.buffer.Len()
-	if remaining > 0 {
-		if len(data) > remaining {
-			data = data[:remaining]
-		}
-		_, _ = b.buffer.Write(data)
-	}
-	return original, nil
-}
-
-func (b *boundedOutput) String() string { return strings.TrimSpace(b.buffer.String()) }
 
 func acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Profile) (string, error) {
 	parent := "/tmp"
@@ -69,7 +50,7 @@ func acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Pro
 		"-qmp", "unix:" + qmpPath + ",server=on,wait=off",
 	}
 	command := exec.CommandContext(smokeCtx, qemuPath, args...)
-	output := &boundedOutput{limit: 64 << 10}
+	output := execx.NewLimitedBuffer(64 << 10)
 	command.Stdout, command.Stderr = output, output
 	if err := command.Start(); err != nil {
 		return "", err
@@ -100,7 +81,7 @@ func acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Pro
 		select {
 		case waitErr := <-done:
 			finished = true
-			if detail := output.String(); detail != "" {
+			if detail := strings.TrimSpace(output.String()); detail != "" {
 				return "", fmt.Errorf("qemu exited before accelerator identity: %v: %s", waitErr, detail)
 			}
 			return "", fmt.Errorf("qemu exited before accelerator identity: %w", waitErr)
@@ -119,7 +100,7 @@ func acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Pro
 	case waitErr := <-done:
 		finished = true
 		if waitErr != nil {
-			return "", fmt.Errorf("accelerator smoke QEMU exit: %w: %s", waitErr, output.String())
+			return "", fmt.Errorf("accelerator smoke QEMU exit: %w: %s", waitErr, strings.TrimSpace(output.String()))
 		}
 	case <-smokeCtx.Done():
 		return "", smokeCtx.Err()

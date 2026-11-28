@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/fsutil"
 )
 
 // Info is the security-relevant subset of qemu-img's JSON output.
@@ -290,16 +291,8 @@ func (m Manager) CreateBlank(ctx context.Context, targetPath string, size int64)
 	if err := os.Rename(tempPath, absTarget); err != nil {
 		return Info{}, fmt.Errorf("publish blank disk: %w", err)
 	}
-	directory, err := os.Open(parent)
-	if err != nil {
-		return Info{}, fmt.Errorf("open blank disk parent for sync: %w", err)
-	}
-	if err := directory.Sync(); err != nil {
-		_ = directory.Close()
+	if err := fsutil.SyncDir(parent); err != nil {
 		return Info{}, fmt.Errorf("sync blank disk parent: %w", err)
-	}
-	if err := directory.Close(); err != nil {
-		return Info{}, fmt.Errorf("close blank disk parent: %w", err)
 	}
 	return info, nil
 }
@@ -406,16 +399,8 @@ func (m Manager) CreateOverlay(ctx context.Context, basePath, targetPath string,
 	if err := os.Rename(tempPath, absTarget); err != nil {
 		return Info{}, fmt.Errorf("publish verified overlay: %w", err)
 	}
-	parentFile, err := os.Open(parent)
-	if err != nil {
-		return Info{}, fmt.Errorf("open overlay parent for sync: %w", err)
-	}
-	if err := parentFile.Sync(); err != nil {
-		_ = parentFile.Close()
+	if err := fsutil.SyncDir(parent); err != nil {
 		return Info{}, fmt.Errorf("sync overlay parent: %w", err)
-	}
-	if err := parentFile.Close(); err != nil {
-		return Info{}, fmt.Errorf("close overlay parent: %w", err)
 	}
 	return overlay, nil
 }

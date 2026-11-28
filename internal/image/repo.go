@@ -330,19 +330,19 @@ func (b RepoBuilder) materialize(ctx context.Context, root string) (_ Catalog, _
 	}
 	catalog := Catalog{Schema: ManifestSchema, Version: spec.Revision, Defaults: spec.Defaults, Images: make(map[string]CatalogImage, len(spec.Images))}
 	manager := disk.Manager{QEMUImg: b.QEMUImg, Runner: b.Runner}
-	for _, imageName := range sortedNames(spec.Images) {
+	for _, imageName := range sortedKeys(spec.Images) {
 		sourceImage := spec.Images[imageName]
 		imageRecord := CatalogImage{Aliases: append([]string(nil), sourceImage.Aliases...), Boot: sourceImage.Boot, Channels: make(map[string]string, len(sourceImage.Channels)), Versions: make(map[string]CatalogVersion, len(sourceImage.Versions))}
 		for channel, version := range sourceImage.Channels {
 			imageRecord.Channels[channel] = version
 		}
-		for _, versionName := range sortedNames(sourceImage.Versions) {
+		for _, versionName := range sortedKeys(sourceImage.Versions) {
 			sourceVersion := sourceImage.Versions[versionName]
 			version := CatalogVersion{Status: sourceVersion.Status, Provenance: sourceVersion.Provenance, Variants: make(map[string]Artifact, len(sourceVersion.Variants))}
 			if version.Status == "" {
 				version.Status = "unknown"
 			}
-			for _, arch := range sortedNames(sourceVersion.Variants) {
+			for _, arch := range sortedKeys(sourceVersion.Variants) {
 				sourceVariant := sourceVersion.Variants[arch]
 				filename, _ := repoVariantFilename(imageName, versionName, arch, sourceVariant)
 				pathname := filepath.Join(root, RepoImagesDir, filename)
@@ -456,13 +456,4 @@ func (b RepoBuilder) Verify(ctx context.Context, root string) (RepoBuildResult, 
 		return RepoBuildResult{}, errors.New("catalog.json is stale or differs from repo.yaml and images")
 	}
 	return RepoBuildResult{Catalog: catalog, Path: target, Bytes: len(data), Scan: scan}, nil
-}
-
-func sortedNames[T any](values map[string]T) []string {
-	names := make([]string, 0, len(values))
-	for name := range values {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }

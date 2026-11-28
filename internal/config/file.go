@@ -109,10 +109,6 @@ var (
 	diskName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 )
 
-func safeDiskMount(value string) bool                { return spec.SafeDiskMount(value) }
-func unsafeGuestPathReason(value string) string      { return spec.UnsafeGuestPathReason(value) }
-func normalizeGuestPath(value string) (string, bool) { return spec.NormalizeGuestPath(value) }
-
 // label names a node the way the inventory does: by its host key.
 func (node NodeConfig) label() string {
 	if node.Address == "" {
@@ -123,18 +119,6 @@ func (node NodeConfig) label() string {
 
 func safeShareHost(value string) bool {
 	return filepath.IsAbs(value) && filepath.Clean(value) == value && value != "/" && !strings.ContainsAny(value, "\x00\r\n")
-}
-
-func safeShareGuest(value string) bool {
-	return safeDiskMount(value)
-}
-
-func cleanPathOverlap(first, second, separator string) bool {
-	return first == second || strings.HasPrefix(first, second+separator) || strings.HasPrefix(second, first+separator)
-}
-
-func guestPathOverlap(first, second string) bool {
-	return cleanPathOverlap(first, second, "/")
 }
 
 func (f *File) defaults() {
@@ -158,19 +142,19 @@ func (f *File) defaults() {
 		f.Defaults.Image = resolved.Reference
 	}
 	if f.Defaults.CPUs == 0 {
-		f.Defaults.CPUs = 1
+		f.Defaults.CPUs = defaultCPU
 	}
 	if f.Defaults.Memory == 0 {
-		f.Defaults.Memory = 2 * spec.GiB
+		f.Defaults.Memory = defaultMemMiB * (spec.GiB / 1024)
 	}
 	if f.Defaults.RootDisk == 0 {
-		f.Defaults.RootDisk = 64 * spec.GiB
+		f.Defaults.RootDisk = defaultDiskGiB * spec.GiB
 	}
 	if f.SSH.User == "" {
-		f.SSH.User = "dba"
+		f.SSH.User = defaultSSHUser
 	}
 	if f.SSH.WaitTimeout == 0 {
-		f.SSH.WaitTimeout = 180 * time.Second
+		f.SSH.WaitTimeout = spec.DefaultSSHWaitTimeout
 	}
 	if f.Network.Mode == "private" {
 		if f.Network.CIDR == "" {
@@ -390,9 +374,9 @@ func validateNodeDisks(node *NodeConfig, where string) (map[string]struct{}, err
 	mounts := make(map[string]struct{}, len(node.Disks))
 	for diskIndex := range node.Disks {
 		disk := &node.Disks[diskIndex]
-		cleaned, ok := normalizeGuestPath(disk.Mount)
+		cleaned, ok := spec.NormalizeGuestPath(disk.Mount)
 		if !ok {
-			return nil, fmt.Errorf("%s: disk mount %q %s", where, disk.Mount, unsafeGuestPathReason(disk.Mount))
+			return nil, fmt.Errorf("%s: disk mount %q %s", where, disk.Mount, spec.UnsafeGuestPathReason(disk.Mount))
 		}
 		disk.Mount = cleaned
 		switch {
@@ -400,8 +384,8 @@ func validateNodeDisks(node *NodeConfig, where string) (map[string]struct{}, err
 			return nil, fmt.Errorf("%s: invalid disk name %q", where, disk.Name)
 		case disk.Size <= 0:
 			return nil, fmt.Errorf("%s: disk %s size must be positive", where, disk.Mount)
-		case !safeDiskMount(disk.Mount):
-			return nil, fmt.Errorf("%s: disk mount %q %s", where, disk.Mount, unsafeGuestPathReason(disk.Mount))
+		case !spec.SafeDiskMount(disk.Mount):
+			return nil, fmt.Errorf("%s: disk mount %q %s", where, disk.Mount, spec.UnsafeGuestPathReason(disk.Mount))
 		case !spec.ValidFilesystem(disk.Filesystem):
 			return nil, fmt.Errorf("%s: disk %s fs %q must be auto, xfs, or ext4", where, disk.Mount, disk.Filesystem)
 		}
@@ -427,24 +411,24 @@ func (f *File) validateNodeShares(node *NodeConfig, where string, mounts map[str
 			return fmt.Errorf("%s: share host %q must name a directory other than / on a single line", where, share.Host)
 		}
 		share.Host = host
-		cleanedGuest, ok := normalizeGuestPath(share.Guest)
+		cleanedGuest, ok := spec.NormalizeGuestPath(share.Guest)
 		if !ok {
-			return fmt.Errorf("%s: share guest %q %s", where, share.Guest, unsafeGuestPathReason(share.Guest))
+			return fmt.Errorf("%s: share guest %q %s", where, share.Guest, spec.UnsafeGuestPathReason(share.Guest))
 		}
 		share.Guest = cleanedGuest
-		if !safeShareGuest(share.Guest) {
-			return fmt.Errorf("%s: share guest %q %s", where, share.Guest, unsafeGuestPathReason(share.Guest))
+		if !spec.SafeDiskMount(share.Guest) {
+			return fmt.Errorf("%s: share guest %q %s", where, share.Guest, spec.UnsafeGuestPathReason(share.Guest))
 		}
-		if guestPathOverlap(share.Guest, sshDirectory) {
+		if spec.MountPathsOverlap(share.Guest, sshDirectory) {
 			return fmt.Errorf("%s: share guest %q overlaps the SSH directory %q", where, share.Guest, sshDirectory)
 		}
 		for _, previous := range shareGuests {
-			if guestPathOverlap(previous, share.Guest) {
+			if spec.MountPathsOverlap(previous, share.Guest) {
 				return fmt.Errorf("%s: share guests %q and %q overlap", where, previous, share.Guest)
 			}
 		}
 		for mount := range mounts {
-			if guestPathOverlap(mount, share.Guest) {
+			if spec.MountPathsOverlap(mount, share.Guest) {
 				return fmt.Errorf("%s: share guest %q overlaps disk mount %q", where, share.Guest, mount)
 			}
 		}

@@ -3,7 +3,6 @@
 package macvm
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,14 +126,6 @@ func NewStore(barnHome string) (*Store, error) {
 
 func NewInstanceID() (string, error) { return identity.NewUUID() }
 
-func validUUID(value string) bool {
-	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
-		return false
-	}
-	b, err := hex.DecodeString(strings.ReplaceAll(value, "-", ""))
-	return err == nil && len(b) == 16
-}
-
 func safeID(value string) bool {
 	if value == "" || len(value) > 180 || value == "." || value == ".." {
 		return false
@@ -229,7 +220,7 @@ func (c *Config) Validate() error {
 	if c.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("unsupported mac config schema %d", c.SchemaVersion)
 	}
-	if !validUUID(c.InstallationID) {
+	if !identity.ValidUUID(c.InstallationID) {
 		return errors.New("invalid mac installation UUID")
 	}
 	if c.DefaultBaseID != "" && !safeID(c.DefaultBaseID) {
@@ -441,7 +432,7 @@ func validateMachine(m *Machine) error {
 	if !ValidName(m.Name) {
 		return invalidName(m.Name)
 	}
-	if !validUUID(m.InstanceID) || !safeID(m.BaseID) {
+	if !identity.ValidUUID(m.InstanceID) || !safeID(m.BaseID) {
 		return errors.New("invalid instance UUID or base ID")
 	}
 	if !ValidUsername(m.User) {

@@ -44,15 +44,15 @@ type QEMULogRecord struct {
 	Argv        []string  `json:"argv,omitempty"`
 }
 
-func validateEvent(event Event) error {
-	if event.Schema != 1 || event.Time.IsZero() || len(event.OperationID) < 8 {
-		return errors.New("event schema, time, or operation identity is invalid")
+func validateRecordHeader(kind string, schema int, timestamp time.Time, operationID, level, node, action string) error {
+	if schema != 1 || timestamp.IsZero() || len(operationID) < 8 {
+		return fmt.Errorf("%s schema, time, or operation identity is invalid", kind)
 	}
-	if event.Level != "error" && event.Level != "warn" && event.Level != "info" && event.Level != "debug" {
-		return fmt.Errorf("invalid event level %q", event.Level)
+	if level != "error" && level != "warn" && level != "info" && level != "debug" {
+		return fmt.Errorf("invalid %s level %q", kind, level)
 	}
-	if !eventNamePattern.MatchString(event.Node) || !eventNamePattern.MatchString(event.Action) {
-		return errors.New("event node or action is invalid")
+	if !eventNamePattern.MatchString(node) || !eventNamePattern.MatchString(action) {
+		return fmt.Errorf("%s node or action is invalid", kind)
 	}
 	return nil
 }
@@ -163,18 +163,15 @@ func appendJSONLine(ctx context.Context, pathname, basename string, value any) (
 // AppendEvent writes one bounded JSON line under an exclusive file lock.
 // O_NOFOLLOW and strict parent/file modes keep the append target scoped.
 func AppendEvent(ctx context.Context, pathname string, event Event) error {
-	if err := validateEvent(event); err != nil {
+	if err := validateRecordHeader("event", event.Schema, event.Time, event.OperationID, event.Level, event.Node, event.Action); err != nil {
 		return err
 	}
 	return appendJSONLine(ctx, pathname, "events.jsonl", event)
 }
 
 func AppendQEMULog(ctx context.Context, pathname string, record QEMULogRecord) error {
-	if record.Schema != 1 || record.Time.IsZero() || len(record.OperationID) < 8 || !eventNamePattern.MatchString(record.Node) || !eventNamePattern.MatchString(record.Action) {
-		return errors.New("QEMU log record identity/action is invalid")
-	}
-	if record.Level != "error" && record.Level != "warn" && record.Level != "info" && record.Level != "debug" {
-		return fmt.Errorf("invalid QEMU log level %q", record.Level)
+	if err := validateRecordHeader("QEMU log", record.Schema, record.Time, record.OperationID, record.Level, record.Node, record.Action); err != nil {
+		return err
 	}
 	return appendJSONLine(ctx, pathname, "qemu.log", record)
 }

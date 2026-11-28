@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 )
 
 func fixtureEntries() []Entry {
@@ -131,7 +132,7 @@ func TestApplyHelperIsDigestBoundAndAtomic(t *testing.T) {
 	if err := os.WriteFile(staging, after, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyHelper(target, staging, ActionInstall, digest(before), digest(after), false); err != nil {
+	if err := ApplyHelper(target, staging, ActionInstall, fsutil.SHA256Bytes(before), fsutil.SHA256Bytes(after), false); err != nil {
 		t.Fatal(err)
 	}
 	actual, err := os.ReadFile(target)
@@ -164,7 +165,7 @@ func TestApplyHelperRefusesStaleTargetAndSymlink(t *testing.T) {
 	if err := os.WriteFile(target, changed, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyHelper(target, staging, ActionInstall, digest(before), digest(after), false); err == nil {
+	if err := ApplyHelper(target, staging, ActionInstall, fsutil.SHA256Bytes(before), fsutil.SHA256Bytes(after), false); err == nil {
 		t.Fatal("stale reviewed digest was accepted")
 	}
 	actual, _ := os.ReadFile(target)
@@ -175,7 +176,7 @@ func TestApplyHelperRefusesStaleTargetAndSymlink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyHelper(link, staging, ActionInstall, digest(changed), digest(after), false); err == nil {
+	if err := ApplyHelper(link, staging, ActionInstall, fsutil.SHA256Bytes(changed), fsutil.SHA256Bytes(after), false); err == nil {
 		t.Fatal("symlink target was accepted")
 	}
 }

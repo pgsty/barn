@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -289,6 +290,7 @@ func Display(binary string, args ...string) string {
 // LimitedBuffer captures up to a fixed byte budget while silently discarding
 // overflow so child processes never block on full pipes.
 type LimitedBuffer struct {
+	mu        sync.Mutex
 	buf       bytes.Buffer
 	remaining int
 	truncated bool
@@ -297,6 +299,8 @@ type LimitedBuffer struct {
 func NewLimitedBuffer(limit int) *LimitedBuffer { return &LimitedBuffer{remaining: limit} }
 
 func (b *LimitedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	original := len(p)
 	if len(p) > b.remaining {
 		p = p[:b.remaining]
@@ -309,6 +313,20 @@ func (b *LimitedBuffer) Write(p []byte) (int, error) {
 	return original, nil
 }
 
-func (b *LimitedBuffer) Bytes() []byte   { return b.buf.Bytes() }
-func (b *LimitedBuffer) String() string  { return b.buf.String() }
-func (b *LimitedBuffer) Truncated() bool { return b.truncated }
+func (b *LimitedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bytes.Clone(b.buf.Bytes())
+}
+
+func (b *LimitedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *LimitedBuffer) Truncated() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.truncated
+}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"aead.dev/minisign"
+	"github.com/pgsty/barn/internal/fsutil"
 )
 
 func main() {
@@ -67,18 +68,20 @@ func generate(directory, name, password string) error {
 	if err != nil {
 		return err
 	}
-	keyPath := filepath.Join(directory, name+".key")
-	pubPath := filepath.Join(directory, name+".pub")
-	for _, target := range []string{keyPath, pubPath} {
-		if _, err := os.Lstat(target); err == nil {
-			return fmt.Errorf("refusing to overwrite existing %s", target)
-		}
-	}
-	if err := os.WriteFile(keyPath, encrypted, 0o600); err != nil {
+	keyPath, err := fsutil.EnsureParent(filepath.Join(directory, name+".key"))
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(pubPath, append(publicText, '\n'), 0o644); err != nil {
+	pubPath, err := fsutil.EnsureParent(filepath.Join(directory, name+".pub"))
+	if err != nil {
 		return err
+	}
+	if err := fsutil.AtomicCreate(keyPath, encrypted, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", keyPath, err)
+	}
+	if err := fsutil.AtomicCreate(pubPath, append(publicText, '\n'), 0o644); err != nil {
+		_ = os.Remove(keyPath)
+		return fmt.Errorf("write %s: %w", pubPath, err)
 	}
 	fmt.Printf("wrote %s and %s\nkey ID %016X\npublic key:\n%s\n", keyPath, pubPath, publicKey.ID(), publicText)
 	return nil
@@ -97,7 +100,11 @@ func sign(keyPath, password string, files []string) error {
 		trusted := fmt.Sprintf("timestamp:%d", time.Now().Unix())
 		untrusted := "barn catalog: " + filepath.Base(file)
 		signature := minisign.SignWithComments(privateKey, data, trusted, untrusted)
-		if err := os.WriteFile(file+".minisig", signature, 0o644); err != nil {
+		sigPath, err := fsutil.ResolveParent(file + ".minisig")
+		if err != nil {
+			return err
+		}
+		if err := fsutil.AtomicWrite(sigPath, signature, 0o644); err != nil {
 			return err
 		}
 		fmt.Printf("signed %s -> %s.minisig\n", file, file)

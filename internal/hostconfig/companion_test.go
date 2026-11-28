@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/pgsty/barn/internal/fsutil"
 )
 
 func TestCompanionHelperDigestRequiresInjectedPair(t *testing.T) {
@@ -19,7 +21,7 @@ func TestCompanionHelperDigestRequiresInjectedPair(t *testing.T) {
 	if _, err := CompanionHelperDigest(helper); err == nil {
 		t.Fatal("unpaired source build accepted a privileged companion")
 	}
-	ExpectedHelperSHA256 = digest(data)
+	ExpectedHelperSHA256 = fsutil.SHA256Bytes(data)
 	actual, err := CompanionHelperDigest(helper)
 	if err != nil {
 		t.Fatal(err)

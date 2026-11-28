@@ -5,8 +5,6 @@ package hostconfig
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -88,11 +86,6 @@ func NativePath() (string, error) {
 	default:
 		return "", fmt.Errorf("hosts integration is unsupported on %s", runtime.GOOS)
 	}
-}
-
-func digest(data []byte) string {
-	value := sha256.Sum256(data)
-	return hex.EncodeToString(value[:])
 }
 
 func markers() (string, string) {
@@ -383,7 +376,7 @@ func prepare(target, action string, entries []Entry) (Plan, []byte, error) {
 	if err != nil {
 		return Plan{}, nil, err
 	}
-	return Plan{Schema: 1, Action: action, Target: target, Changed: changed, BeforeSHA256: digest(before), AfterSHA256: digest(after), Lines: lines}, after, nil
+	return Plan{Schema: 1, Action: action, Target: target, Changed: changed, BeforeSHA256: fsutil.SHA256Bytes(before), AfterSHA256: fsutil.SHA256Bytes(after), Lines: lines}, after, nil
 }
 
 func (e Executor) Execute(ctx context.Context, action string, entries []Entry, apply bool) (Report, error) {
@@ -446,7 +439,7 @@ func (e Executor) Execute(ctx context.Context, action string, entries []Entry, a
 	if err != nil {
 		return Report{}, err
 	}
-	if digest(actual) != plan.AfterSHA256 {
+	if fsutil.SHA256Bytes(actual) != plan.AfterSHA256 {
 		return Report{}, failure.New(failure.Integrity, errors.New("hosts apply returned success but target digest does not match the reviewed plan"))
 	}
 	report.Applied = true
@@ -513,7 +506,7 @@ func RootOwnedHelperDigest(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return digest(data), nil
+	return fsutil.SHA256Bytes(data), nil
 }
 
 // CompanionHelperDigest verifies an unprivileged archive/formula companion
@@ -535,7 +528,7 @@ func CompanionHelperDigest(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	actual := digest(data)
+	actual := fsutil.SHA256Bytes(data)
 	if actual != ExpectedHelperSHA256 {
 		return "", failure.New(failure.Integrity, errors.New("companion hosts helper digest differs from the packaged CLI"))
 	}
@@ -623,7 +616,7 @@ func atomicReplace(target string, data []byte, mode os.FileMode, uid, gid int, e
 	if err != nil {
 		return err
 	}
-	if digest(current) != expectedBefore {
+	if fsutil.SHA256Bytes(current) != expectedBefore {
 		return errors.New("the hosts file changed after the plan was made; rerun the command to review a fresh plan")
 	}
 	if err := os.Rename(tempPath, target); err != nil {
@@ -653,7 +646,7 @@ func ApplyHelper(target, staging, action, beforeSHA256, afterSHA256 string, requ
 	if links != 1 || info.Mode().Perm()&0o022 != 0 || (requireRootTarget && (os.Geteuid() != 0 || uid != 0 || gid != 0)) {
 		return errors.New("hosts target ownership, links, mode, or privilege is unsafe")
 	}
-	if digest(before) != beforeSHA256 {
+	if fsutil.SHA256Bytes(before) != beforeSHA256 {
 		return errors.New("the hosts file changed after the plan was made; rerun the command to review a fresh plan")
 	}
 	after, stagingInfo, err := secureRead(staging, maxHostsBytes)
@@ -673,7 +666,7 @@ func ApplyHelper(target, staging, action, beforeSHA256, afterSHA256 string, requ
 		}
 		expectedStagingUID = parsedUID
 	}
-	if stagingUID != expectedStagingUID || stagingLinks != 1 || stagingInfo.Mode().Perm() != 0o600 || digest(after) != afterSHA256 {
+	if stagingUID != expectedStagingUID || stagingLinks != 1 || stagingInfo.Mode().Perm() != 0o600 || fsutil.SHA256Bytes(after) != afterSHA256 {
 		return errors.New("hosts staging file mode, links, or digest is unsafe")
 	}
 	if err := atomicReplace(target, after, info.Mode().Perm(), uid, gid, beforeSHA256); err != nil {
@@ -687,7 +680,7 @@ func ApplyHelper(target, staging, action, beforeSHA256, afterSHA256 string, requ
 	if err != nil {
 		return err
 	}
-	if digest(final) != afterSHA256 || finalUID != uid || finalGID != gid || finalLinks != 1 || finalInfo.Mode().Perm() != info.Mode().Perm() {
+	if fsutil.SHA256Bytes(final) != afterSHA256 || finalUID != uid || finalGID != gid || finalLinks != 1 || finalInfo.Mode().Perm() != info.Mode().Perm() {
 		return errors.New("hosts target metadata or digest is wrong after atomic apply")
 	}
 	return nil

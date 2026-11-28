@@ -55,8 +55,6 @@ var knownVMKeys = map[string]struct{}{
 	"vm_scale": {}, "vm_hosts": {}, "vm_disk": {}, "vm_disks": {}, "vm_alias": {}, "vm_shares": {},
 }
 
-var derivedDiskName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-
 // varSource is one contribution layer for a host: all.vars (depth 0), each
 // group on the path to the host (depth = nesting level), and host vars
 // (maximal depth). Deeper wins; two different values at the same depth are a
@@ -437,11 +435,11 @@ func (host inventoryHost) lookupStringList(key string) ([]string, bool, error) {
 }
 
 func diskNameForPath(path string) (string, error) {
-	if !safeDiskMount(path) {
-		return "", fmt.Errorf("disk mount %q %s", path, unsafeGuestPathReason(path))
+	if !spec.SafeDiskMount(path) {
+		return "", fmt.Errorf("disk mount %q %s", path, spec.UnsafeGuestPathReason(path))
 	}
 	name := strings.ReplaceAll(strings.Trim(path, "/"), "/", "-")
-	if !derivedDiskName.MatchString(name) {
+	if !diskName.MatchString(name) {
 		// Keep existing simple names stable; other paths get a short identity
 		// independent of the characters and length of the mountpoint.
 		digest := sha256.Sum256([]byte(path))
@@ -497,9 +495,9 @@ func (host inventoryHost) lookupDisks() ([]DiskConfig, bool, error) {
 		if path == "" {
 			return nil, true, fmt.Errorf("host %s vm_disks entry requires an absolute path", host.address)
 		}
-		cleanedPath, ok := normalizeGuestPath(path)
+		cleanedPath, ok := spec.NormalizeGuestPath(path)
 		if !ok {
-			return nil, true, fmt.Errorf("host %s: disk mount %q %s", host.address, path, unsafeGuestPathReason(path))
+			return nil, true, fmt.Errorf("host %s: disk mount %q %s", host.address, path, spec.UnsafeGuestPathReason(path))
 		}
 		path = cleanedPath
 		name, nameErr := diskNameForPath(path)

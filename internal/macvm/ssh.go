@@ -187,9 +187,6 @@ func sshWaitReason(err error, password string) string {
 	return reason
 }
 
-// shellQuote preserves an argument, including an empty one, for a guest shell.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-
 // dialSSH opens an SSH client to the guest through dialGuest.
 func dialSSH(ctx context.Context, address, username string, auth []ssh.AuthMethod, verify ssh.HostKeyCallback) (*ssh.Client, error) {
 	conn, err := dialGuest(ctx, address, 22)
@@ -252,23 +249,23 @@ type SSHObservation struct{ User, Version, Build string }
 
 func guestBootstrapScript(username, publicKey, name string) string {
 	return `set -eu
-id ` + shellQuote(username) + ` | /usr/bin/grep -q '(admin)'
+id ` + fsutil.ShellQuoteStrict(username) + ` | /usr/bin/grep -q '(admin)'
 home=$(/usr/bin/dscl . -read /Users/` + username + ` NFSHomeDirectory | /usr/bin/awk '{print $2}')
 /bin/mkdir -p "$home/.ssh"
 /bin/chmod 700 "$home/.ssh"
 /usr/bin/touch "$home/.ssh/authorized_keys"
-/usr/bin/grep -qxF ` + shellQuote(strings.TrimSpace(publicKey)) + ` "$home/.ssh/authorized_keys" || /usr/bin/printf '%s\n' ` + shellQuote(strings.TrimSpace(publicKey)) + ` >> "$home/.ssh/authorized_keys"
+/usr/bin/grep -qxF ` + fsutil.ShellQuoteStrict(strings.TrimSpace(publicKey)) + ` "$home/.ssh/authorized_keys" || /usr/bin/printf '%s\n' ` + fsutil.ShellQuoteStrict(strings.TrimSpace(publicKey)) + ` >> "$home/.ssh/authorized_keys"
 /bin/chmod 600 "$home/.ssh/authorized_keys"
-/usr/sbin/chown -R ` + shellQuote(username+":staff") + ` "$home/.ssh"
+/usr/sbin/chown -R ` + fsutil.ShellQuoteStrict(username+":staff") + ` "$home/.ssh"
 /bin/mkdir -p /private/etc/sudoers.d
 sudoers=$(/usr/bin/mktemp /private/etc/sudoers.d/.barn.XXXXXX)
 trap '/bin/rm -f "$sudoers"' EXIT
-/usr/bin/printf '%s\n' ` + shellQuote(username+" ALL=(ALL) NOPASSWD: ALL") + ` > "$sudoers"
+/usr/bin/printf '%s\n' ` + fsutil.ShellQuoteStrict(username+" ALL=(ALL) NOPASSWD: ALL") + ` > "$sudoers"
 /bin/chmod 440 "$sudoers"
 /usr/sbin/visudo -cf "$sudoers" >/dev/null
 /bin/mv "$sudoers" /private/etc/sudoers.d/80-barn
-/usr/sbin/scutil --set ComputerName ` + shellQuote(name) + `
-/usr/sbin/scutil --set LocalHostName ` + shellQuote("barn-"+name) + `
+/usr/sbin/scutil --set ComputerName ` + fsutil.ShellQuoteStrict(name) + `
+/usr/sbin/scutil --set LocalHostName ` + fsutil.ShellQuoteStrict("barn-"+name) + `
 /usr/bin/pmset -a sleep 0 disksleep 0 displaysleep 0
 `
 }
