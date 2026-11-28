@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -141,6 +142,56 @@ func AvailableBytes(pathname string) (uint64, string, error) {
 		return 0, "", err
 	}
 	return uint64(statistics.Bavail) * uint64(statistics.Bsize), probe, nil
+}
+
+// UnixMode returns the permission bits of info combined with its POSIX
+// setuid (04000) and setgid (02000) mode bits.
+func UnixMode(info os.FileInfo) uint32 {
+	mode := uint32(info.Mode().Perm())
+	if info.Mode()&os.ModeSetuid != 0 {
+		mode |= 0o4000
+	}
+	if info.Mode()&os.ModeSetgid != 0 {
+		mode |= 0o2000
+	}
+	return mode
+}
+
+// ValidateRootOwnedDir verifies that path is an existing real (non-symlink)
+// directory owned by root (and group root when requireRootGID is true) and not
+// writable by group or others. When lstat is nil, os.Lstat is used.
+func ValidateRootOwnedDir(path string, requireRootGID bool, lstat func(string) (os.FileInfo, error)) error {
+	if lstat == nil {
+		lstat = os.Lstat
+	}
+	info, err := lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is not a real directory", path)
+	}
+	statistics, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || statistics.Uid != 0 || (requireRootGID && statistics.Gid != 0) || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is not root-owned and non-writable", path)
+	}
+	return nil
+}
+
+// ValidateRootOwnedParents verifies every ancestor directory of path up to the
+// filesystem root with ValidateRootOwnedDir.
+func ValidateRootOwnedParents(path string, requireRootGID bool, lstat func(string) (os.FileInfo, error)) error {
+	if lstat == nil {
+		lstat = os.Lstat
+	}
+	for parent := filepath.Dir(filepath.Clean(path)); ; parent = filepath.Dir(parent) {
+		if err := ValidateRootOwnedDir(parent, requireRootGID, lstat); err != nil {
+			return err
+		}
+		if next := filepath.Dir(parent); next == parent {
+			return nil
+		}
+	}
 }
 
 // ShellQuote quotes argument for POSIX shells, leaving safe unquoted tokens bare.

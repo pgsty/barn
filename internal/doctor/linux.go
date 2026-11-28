@@ -10,31 +10,10 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/pgsty/barn/internal/fsutil"
 	linuxnet "github.com/pgsty/barn/internal/network/linux"
 	"github.com/pgsty/barn/internal/platform"
 )
-
-func parseLinuxFamily(content string) linuxnet.Family {
-	lower := strings.ToLower(content)
-	if strings.Contains(lower, "debian") || strings.Contains(lower, "ubuntu") {
-		return linuxnet.Debian
-	}
-	if strings.Contains(lower, "rhel") || strings.Contains(lower, "fedora") || strings.Contains(lower, "rocky") || strings.Contains(lower, "almalinux") || strings.Contains(lower, "centos") {
-		return linuxnet.RPM
-	}
-	return ""
-}
-
-func unixMode(info os.FileInfo) uint32 {
-	mode := uint32(info.Mode().Perm())
-	if info.Mode()&os.ModeSetuid != 0 {
-		mode |= 0o4000
-	}
-	if info.Mode()&os.ModeSetgid != 0 {
-		mode |= 0o2000
-	}
-	return mode
-}
 
 func helperCheck(pathname string, family linuxnet.Family) Check {
 	info, err := os.Lstat(pathname)
@@ -45,7 +24,7 @@ func helperCheck(pathname string, family linuxnet.Family) Check {
 	if !ok || statistics.Uid != 0 {
 		return Check{Name: "bridge-helper", Status: Error, Evidence: pathname + " is not root-owned", Fix: "reinstall the distribution QEMU packages to restore its ownership"}
 	}
-	mode := unixMode(info)
+	mode := fsutil.UnixMode(info)
 	groupName := strconv.FormatUint(uint64(statistics.Gid), 10)
 	if group, lookupErr := user.LookupGroupId(groupName); lookupErr == nil {
 		groupName = group.Name
@@ -89,7 +68,7 @@ func (p Probe) linuxPrivateChecks(ctx context.Context) []Check {
 		checks = append(checks, Check{Name: "linux-family", Status: Error, Evidence: "cannot read /etc/os-release", Fix: "make /etc/os-release a readable file under 64 KiB"})
 		return checks
 	}
-	family := parseLinuxFamily(string(osRelease))
+	family, _ := linuxnet.ParseFamily(osRelease)
 	if family == "" {
 		checks = append(checks, Check{Name: "linux-family", Status: Error, Evidence: "this Linux distribution is outside the Debian/Ubuntu and RHEL/Fedora families", Fix: "use a Debian/Ubuntu or RHEL/Fedora-family host"})
 	} else {
@@ -114,13 +93,7 @@ func (p Probe) linuxPrivateChecks(ctx context.Context) []Check {
 		}
 	}
 
-	helperPath := ""
-	for _, candidate := range []string{"/usr/lib/qemu/qemu-bridge-helper", "/usr/libexec/qemu-bridge-helper"} {
-		if _, err := os.Lstat(candidate); err == nil {
-			helperPath = candidate
-			break
-		}
-	}
+	helperPath, _ := linuxnet.FindBridgeHelper(nil)
 	if helperPath == "" {
 		checks = append(checks, Check{Name: "bridge-helper", Status: Error, Evidence: "qemu-bridge-helper was not found in /usr/lib/qemu or /usr/libexec", Fix: "run barn setup, or reinstall the distribution QEMU packages"})
 	} else {

@@ -13,7 +13,7 @@ func TestParseLinuxFamily(t *testing.T) {
 		"ID=rocky\nID_LIKE=\"rhel centos fedora\"\n": linuxnet.RPM,
 		"ID=unknown\n": "",
 	} {
-		if actual := parseLinuxFamily(content); actual != expected {
+		if actual, _ := linuxnet.ParseFamily([]byte(content)); actual != expected {
 			t.Errorf("parse family %q = %q, want %q", content, actual, expected)
 		}
 	}

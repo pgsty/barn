@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/fsutil"
 	darwinnet "github.com/pgsty/barn/internal/network/darwin"
 	linuxnet "github.com/pgsty/barn/internal/network/linux"
 	"github.com/pgsty/barn/internal/network/subnet"
@@ -164,57 +164,6 @@ func selectDarwinBackend(version platform.Version, netdevHelp, socket string) Ba
 	return Backend{DarwinSocket: socket, ReconnectMS: 1000}
 }
 
-func linuxMode(info os.FileInfo) uint32 {
-	mode := uint32(info.Mode().Perm())
-	if info.Mode()&os.ModeSetuid != 0 {
-		mode |= 0o4000
-	}
-	return mode
-}
-
-func linuxHostFamily(data []byte) (linuxnet.Family, error) {
-	lower := strings.ToLower(string(data))
-	if strings.Contains(lower, "ubuntu") || strings.Contains(lower, "debian") {
-		return linuxnet.Debian, nil
-	}
-	if strings.Contains(lower, "rhel") || strings.Contains(lower, "fedora") || strings.Contains(lower, "rocky") || strings.Contains(lower, "almalinux") || strings.Contains(lower, "centos") {
-		return linuxnet.RPM, nil
-	}
-	return "", errors.New("unsupported Linux distribution family")
-}
-
-func validateLinuxHelperPolicy(family linuxnet.Family, mode uint32, group string) error {
-	switch family {
-	case linuxnet.Debian:
-		if mode != 0o4750 || group == "" {
-			return errors.New("debian qemu-bridge-helper must be setuid root and group-executable (mode 4750)")
-		}
-	case linuxnet.RPM:
-		if mode != 0o4755 || group != "root" {
-			return errors.New("rpm qemu-bridge-helper must retain distribution-owned root:root mode-4755")
-		}
-	default:
-		return errors.New("unsupported Linux qemu-bridge-helper family")
-	}
-	return nil
-}
-
-func validateRootOwnedHelperParents(path string) error {
-	for parent := filepath.Dir(filepath.Clean(path)); ; parent = filepath.Dir(parent) {
-		info, err := os.Lstat(parent)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 != 0 {
-			return fmt.Errorf("qemu-bridge-helper parent is unsafe: %s", parent)
-		}
-		statistics, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || statistics.Uid != 0 {
-			return fmt.Errorf("qemu-bridge-helper parent is not root-owned: %s", parent)
-		}
-		if parent == "/" {
-			return nil
-		}
-	}
-}
-
 func requireExactRootFile(path, content string, mode os.FileMode) error {
 	if _, err := rootOwned(path, mode, "file"); err != nil {
 		return err
@@ -231,26 +180,19 @@ func linuxHostPreflight(ctx context.Context, expected *spec.PrivateNetwork, runn
 	if err != nil {
 		return Backend{}, err
 	}
-	helper := ""
-	for _, candidate := range []string{"/usr/lib/qemu/qemu-bridge-helper", "/usr/libexec/qemu-bridge-helper"} {
-		if _, err := os.Lstat(candidate); err == nil {
-			helper = candidate
-			break
-		}
-	}
+	helper, helperInfo := linuxnet.FindBridgeHelper(nil)
 	if helper == "" {
 		return Backend{}, errors.New("supported qemu-bridge-helper is absent")
 	}
-	helperInfo, err := os.Lstat(helper)
-	if err != nil || !helperInfo.Mode().IsRegular() {
+	if !helperInfo.Mode().IsRegular() {
 		return Backend{}, errors.New("qemu-bridge-helper is not a regular non-symlink file")
 	}
 	statistics, ok := helperInfo.Sys().(*syscall.Stat_t)
 	if !ok || statistics.Uid != 0 {
 		return Backend{}, errors.New("qemu-bridge-helper is not root-owned")
 	}
-	if err := validateRootOwnedHelperParents(helper); err != nil {
-		return Backend{}, err
+	if err := fsutil.ValidateRootOwnedParents(helper, false, nil); err != nil {
+		return Backend{}, fmt.Errorf("qemu-bridge-helper parent is unsafe: %w", err)
 	}
 	group, err := user.LookupGroupId(strconv.FormatUint(uint64(statistics.Gid), 10))
 	if err != nil {
@@ -260,11 +202,11 @@ func linuxHostPreflight(ctx context.Context, expected *spec.PrivateNetwork, runn
 	if err != nil || len(osRelease) > 64<<10 {
 		return Backend{}, errors.New("cannot read bounded /etc/os-release")
 	}
-	family, err := linuxHostFamily(osRelease)
+	family, err := linuxnet.ParseFamily(osRelease)
 	if err != nil {
 		return Backend{}, err
 	}
-	if err := validateLinuxHelperPolicy(family, linuxMode(helperInfo), group.Name); err != nil {
+	if err := linuxnet.ValidateHelperPolicy(family, fsutil.UnixMode(helperInfo), group.Name); err != nil {
 		return Backend{}, err
 	}
 	if family == linuxnet.Debian {
@@ -316,11 +258,10 @@ func linuxHostPreflight(ctx context.Context, expected *spec.PrivateNetwork, runn
 		return Backend{}, publicErr
 	}
 	if backend == linuxnet.BackendNetworkd {
-		if err := requireExactRootFile(linuxnet.NetDevPath, "[NetDev]\nName=barn0\nKind=bridge\n", 0o644); err != nil {
+		if err := requireExactRootFile(linuxnet.NetDevPath, linuxnet.RenderNetworkdNetDev(), 0o644); err != nil {
 			return Backend{}, err
 		}
-		wantNetwork := fmt.Sprintf("[Match]\nName=barn0\n\n[Network]\nAddress=%s/24\nConfigureWithoutCarrier=yes\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[Link]\nRequiredForOnline=no\n", layout.HostAddress())
-		if err := requireExactRootFile(linuxnet.NetworkPath, wantNetwork, 0o644); err != nil {
+		if err := requireExactRootFile(linuxnet.NetworkPath, linuxnet.RenderNetworkdNetwork(layout), 0o644); err != nil {
 			return Backend{}, err
 		}
 	}
@@ -328,7 +269,7 @@ func linuxHostPreflight(ctx context.Context, expected *spec.PrivateNetwork, runn
 		return Backend{}, err
 	}
 	bridgeConf, err := os.ReadFile(linuxnet.BridgeConfPath)
-	if err != nil || !strings.Contains(string(bridgeConf), "# BEGIN BARN MANAGED: barn0\nallow barn0\n# END BARN MANAGED: barn0\n") {
+	if err != nil || !strings.Contains(string(bridgeConf), linuxnet.BridgeConfBlock) {
 		return Backend{}, errors.New("qemu bridge.conf lacks the exact Barn marker block")
 	}
 	if _, err := rootOwned("/var/lib/barn", 0o700, "directory"); err != nil {

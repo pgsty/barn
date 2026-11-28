@@ -6,14 +6,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/network/subnet"
+	"github.com/pgsty/barn/internal/platform"
 )
 
 const (
@@ -25,6 +28,7 @@ const (
 	StatePath      = "/var/lib/barn/network.json"
 	markerBegin    = "# BEGIN BARN MANAGED: barn0"
 	markerEnd      = "# END BARN MANAGED: barn0"
+	BridgeConfBlock = markerBegin + "\nallow " + BridgeName + "\n" + markerEnd + "\n"
 
 	// The backend is selected by the active host-network owner: NetworkManager
 	// when it is running, otherwise systemd-networkd.
@@ -46,6 +50,73 @@ var NetworkdUnitNames = []string{
 	"systemd-networkd.socket",
 	"systemd-network-generator.service",
 	"systemd-networkd-wait-online.service",
+}
+
+var BridgeHelperCandidates = []string{
+	"/usr/lib/qemu/qemu-bridge-helper",
+	"/usr/libexec/qemu-bridge-helper",
+}
+
+// IsBridgeHelperPath reports whether path is one of the supported distribution
+// qemu-bridge-helper locations.
+func IsBridgeHelperPath(path string) bool {
+	return slices.Contains(BridgeHelperCandidates, path)
+}
+
+// FindBridgeHelper returns the first existing candidate from
+// BridgeHelperCandidates and its os.FileInfo. When lstat is nil, os.Lstat is
+// used.
+func FindBridgeHelper(lstat func(string) (os.FileInfo, error)) (string, os.FileInfo) {
+	if lstat == nil {
+		lstat = os.Lstat
+	}
+	for _, candidate := range BridgeHelperCandidates {
+		if info, err := lstat(candidate); err == nil {
+			return candidate, info
+		}
+	}
+	return "", nil
+}
+
+// ParseFamily classifies an /etc/os-release payload into Barn's Debian or RPM
+// Linux network family.
+func ParseFamily(data []byte) (Family, error) {
+	switch platform.LinuxDistroFamily(data) {
+	case "debian":
+		return Debian, nil
+	case "fedora", "rhel":
+		return RPM, nil
+	default:
+		return "", errors.New("unsupported Linux distribution family")
+	}
+}
+
+// ValidateHelperPolicy enforces the mode and group policy for qemu-bridge-helper.
+func ValidateHelperPolicy(family Family, mode uint32, group string) error {
+	switch family {
+	case Debian:
+		if mode != 0o4750 || group == "" {
+			return errors.New("debian qemu-bridge-helper must be setuid root and group-executable (mode 4750)")
+		}
+	case RPM:
+		if mode != 0o4755 || group != "root" {
+			return errors.New("rpm qemu-bridge-helper must retain distribution-owned root:root mode-4755")
+		}
+	default:
+		return errors.New("unsupported Linux qemu-bridge-helper family")
+	}
+	return nil
+}
+
+// RenderNetworkdNetDev returns the canonical systemd-networkd .netdev unit.
+func RenderNetworkdNetDev() string {
+	return "[NetDev]\nName=" + BridgeName + "\nKind=bridge\n"
+}
+
+// RenderNetworkdNetwork returns the canonical systemd-networkd .network unit
+// for layout.
+func RenderNetworkdNetwork(layout subnet.Layout) string {
+	return fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nAddress=%s/24\nConfigureWithoutCarrier=yes\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[Link]\nRequiredForOnline=no\n", BridgeName, layout.HostAddress())
 }
 
 type Family string
@@ -325,7 +396,7 @@ func validateBridgePathState(state PathState) error {
 }
 
 func managedBridgeBlock() string {
-	return markerBegin + "\nallow " + BridgeName + "\n" + markerEnd + "\n"
+	return BridgeConfBlock
 }
 
 func ReconcileBridgeConf(existing string, install bool) (string, error) {
@@ -369,7 +440,7 @@ var accessGroupPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,63}$`)
 
 func validateHelper(facts Facts) (*Override, []Command, []string, error) {
 	helper := facts.Helper
-	if (helper.Path != "/usr/lib/qemu/qemu-bridge-helper" && helper.Path != "/usr/libexec/qemu-bridge-helper") || !filepath.IsAbs(helper.Path) || helper.OwnerUID != 0 || !helper.Regular || helper.Symlink || !helper.ParentSafe || !helper.PackageOwned {
+	if !IsBridgeHelperPath(helper.Path) || !filepath.IsAbs(helper.Path) || helper.OwnerUID != 0 || !helper.Regular || helper.Symlink || !helper.ParentSafe || !helper.PackageOwned {
 		return nil, nil, nil, errors.New("qemu-bridge-helper must be the package-owned regular non-symlink file below safe root-owned parents")
 	}
 	switch facts.Family {
@@ -614,8 +685,12 @@ func NewInstallPlan(facts Facts, config Config) (Plan, error) {
 			return Plan{}, err
 		}
 	}
-	netdev := "[NetDev]\nName=barn0\nKind=bridge\n"
-	network := fmt.Sprintf("[Match]\nName=barn0\n\n[Network]\nAddress=%s/%s\nConfigureWithoutCarrier=yes\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[Link]\nRequiredForOnline=no\n", config.HostAddress, strings.Split(config.CIDR, "/")[1])
+	layout, err := subnet.Parse(config.CIDR)
+	if err != nil {
+		return Plan{}, err
+	}
+	netdev := RenderNetworkdNetDev()
+	network := RenderNetworkdNetwork(layout)
 	return buildInstallPlan(facts, config, installBackendSpec{
 		backend:          BackendNetworkd,
 		otherBackendName: "NetworkManager",
@@ -645,7 +720,7 @@ func NewInstallPlan(facts Facts, config Config) (Plan, error) {
 
 func validateManifest(manifest Manifest) error {
 	backend := ManifestBackend(manifest)
-	if manifest.Schema != 1 || manifest.Bridge != BridgeName || (manifest.Family != Debian && manifest.Family != RPM) || (manifest.HelperPath != "/usr/lib/qemu/qemu-bridge-helper" && manifest.HelperPath != "/usr/libexec/qemu-bridge-helper") {
+	if manifest.Schema != 1 || manifest.Bridge != BridgeName || (manifest.Family != Debian && manifest.Family != RPM) || !IsBridgeHelperPath(manifest.HelperPath) {
 		return errors.New("linux network ownership manifest identity is invalid")
 	}
 	if backend != BackendNetworkd && backend != BackendNetworkManager {

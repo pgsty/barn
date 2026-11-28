@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/fsutil"
 )
 
 func hostStatIdentity(info os.FileInfo) (uint32, uint32, uint32, error) {
@@ -19,14 +20,7 @@ func hostStatIdentity(info os.FileInfo) (uint32, uint32, uint32, error) {
 	if !ok {
 		return 0, 0, 0, errors.New("unsupported Linux stat identity")
 	}
-	mode := uint32(info.Mode().Perm())
-	if info.Mode()&os.ModeSetuid != 0 {
-		mode |= 0o4000
-	}
-	if info.Mode()&os.ModeSetgid != 0 {
-		mode |= 0o2000
-	}
-	return statistics.Uid, statistics.Gid, mode, nil
+	return statistics.Uid, statistics.Gid, fsutil.UnixMode(info), nil
 }
 
 func hostGroupName(gid uint32) (string, error) {
@@ -142,20 +136,7 @@ func discoverAccessGroup() (string, error) {
 }
 
 func safeRootParents(path string) bool {
-	clean := filepath.Clean(path)
-	for parent := filepath.Dir(clean); ; parent = filepath.Dir(parent) {
-		info, err := os.Lstat(parent)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 != 0 {
-			return false
-		}
-		uid, _, _, err := hostStatIdentity(info)
-		if err != nil || uid != 0 {
-			return false
-		}
-		if parent == "/" {
-			return true
-		}
-	}
+	return fsutil.ValidateRootOwnedParents(path, false, nil) == nil
 }
 
 func discoverUnitStateMode(ctx context.Context, runner execx.Runner, name string, optional bool) (UnitState, error) {
@@ -189,14 +170,7 @@ func discoverFamily() (Family, error) {
 	if err != nil || len(data) > 64<<10 {
 		return "", errors.New("cannot read bounded /etc/os-release")
 	}
-	lower := strings.ToLower(string(data))
-	if strings.Contains(lower, "ubuntu") || strings.Contains(lower, "debian") {
-		return Debian, nil
-	}
-	if strings.Contains(lower, "rhel") || strings.Contains(lower, "fedora") || strings.Contains(lower, "rocky") || strings.Contains(lower, "almalinux") || strings.Contains(lower, "centos") || strings.Contains(lower, "oracle") {
-		return RPM, nil
-	}
-	return "", errors.New("unsupported Linux distribution family")
+	return ParseFamily(data)
 }
 
 func discoverBridgeConf() (string, PathState, error) {
@@ -223,19 +197,9 @@ func discoverBridgeConf() (string, PathState, error) {
 }
 
 func discoverHelper(ctx context.Context, runner execx.Runner, family Family) (HelperFacts, error) {
-	path := ""
-	for _, candidate := range []string{"/usr/lib/qemu/qemu-bridge-helper", "/usr/libexec/qemu-bridge-helper"} {
-		if _, err := os.Lstat(candidate); err == nil {
-			path = candidate
-			break
-		}
-	}
+	path, info := FindBridgeHelper(nil)
 	if path == "" {
 		return HelperFacts{}, errors.New("supported qemu-bridge-helper not found")
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return HelperFacts{}, err
 	}
 	uid, gid, mode, err := hostStatIdentity(info)
 	if err != nil {

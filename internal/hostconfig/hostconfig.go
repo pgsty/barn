@@ -461,18 +461,8 @@ func validateInstalledHelper(path string) error {
 	if uid != 0 || gid != 0 || links != 1 || (info.Mode().Perm() != 0o755 && info.Mode().Perm() != 0o555) || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
 		return errors.New("privileged hosts helper must be root-owned, singly linked, executable, and not writable by group or other")
 	}
-	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
-		parentInfo, err := os.Lstat(parent)
-		if err != nil || !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("privileged hosts helper parent is missing or unsafe: %s", parent)
-		}
-		parentUID, parentGID, _, err := statOwnership(parentInfo)
-		if err != nil || parentUID != 0 || parentGID != 0 || parentInfo.Mode().Perm()&0o022 != 0 {
-			return fmt.Errorf("privileged hosts helper parent is not root-owned and non-writable: %s", parent)
-		}
-		if parent == string(filepath.Separator) {
-			break
-		}
+	if err := fsutil.ValidateRootOwnedParents(path, true, nil); err != nil {
+		return fmt.Errorf("privileged hosts helper parent is unsafe: %w", err)
 	}
 	return nil
 }

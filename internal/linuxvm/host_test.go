@@ -63,7 +63,7 @@ func TestLinuxHelperPolicySupportsDebianAndRPMContracts(t *testing.T) {
 		{linuxnet.RPM, 0o4755, "kvm", false},
 		{linuxnet.RPM, 0o4750, "kvm", false},
 	} {
-		err := validateLinuxHelperPolicy(test.family, test.mode, test.group)
+		err := linuxnet.ValidateHelperPolicy(test.family, test.mode, test.group)
 		if (err == nil) != test.ok {
 			t.Errorf("family=%s mode=%04o group=%s err=%v", test.family, test.mode, test.group, err)
 		}
@@ -72,7 +72,7 @@ func TestLinuxHelperPolicySupportsDebianAndRPMContracts(t *testing.T) {
 		"ID=ubuntu\nID_LIKE=debian\n":         linuxnet.Debian,
 		"ID=rocky\nID_LIKE=\"rhel fedora\"\n": linuxnet.RPM,
 	} {
-		family, err := linuxHostFamily([]byte(input))
+		family, err := linuxnet.ParseFamily([]byte(input))
 		if err != nil || family != want {
 			t.Errorf("family(%q)=%q, %v", input, family, err)
 		}

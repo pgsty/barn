@@ -9,6 +9,7 @@ import (
 
 	"github.com/pgsty/barn/internal/execx"
 	darwinnet "github.com/pgsty/barn/internal/network/darwin"
+	linuxnet "github.com/pgsty/barn/internal/network/linux"
 	"github.com/pgsty/barn/internal/network/subnet"
 )
 
@@ -99,7 +100,7 @@ func TestActiveNetworkSharingAndLinuxFamily(t *testing.T) {
 		"ID=ubuntu\nID_LIKE=debian\n":                "debian",
 		"ID=rocky\nID_LIKE=\"rhel centos fedora\"\n": "rpm",
 	} {
-		family, err := linuxFamily([]byte(input))
+		family, err := linuxnet.ParseFamily([]byte(input))
 		if err != nil || string(family) != want {
 			t.Fatalf("family(%q)=%q, %v", input, family, err)
 		}

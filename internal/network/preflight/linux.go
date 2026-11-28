@@ -86,79 +86,26 @@ func linuxNetworkLayout(data []byte) (subnet.Layout, error) {
 	return subnet.Layout{}, errors.New("linux Barn network unit lacks an exact host .1/24 address")
 }
 
-func linuxFamily(data []byte) (linuxnet.Family, error) {
-	lower := strings.ToLower(string(data))
-	if strings.Contains(lower, "ubuntu") || strings.Contains(lower, "debian") {
-		return linuxnet.Debian, nil
-	}
-	if strings.Contains(lower, "rhel") || strings.Contains(lower, "fedora") || strings.Contains(lower, "rocky") || strings.Contains(lower, "almalinux") || strings.Contains(lower, "centos") {
-		return linuxnet.RPM, nil
-	}
-	return "", errors.New("unsupported Linux distribution family")
-}
-
-func fullLinuxMode(info os.FileInfo) uint32 {
-	mode := uint32(info.Mode().Perm())
-	if info.Mode()&os.ModeSetuid != 0 {
-		mode |= 0o4000
-	}
-	if info.Mode()&os.ModeSetgid != 0 {
-		mode |= 0o2000
-	}
-	return mode
-}
-
 func validateLinuxHelper(info os.FileInfo, family linuxnet.Family) error {
 	statistics, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || statistics.Uid != 0 || !info.Mode().IsRegular() {
 		return errors.New("helper is not a root-owned regular non-symlink file")
 	}
-	mode := fullLinuxMode(info)
-	switch family {
-	case linuxnet.Debian:
-		if mode != 0o4750 {
-			return errors.New("debian helper must be setuid root and group-executable (mode 4750)")
-		}
-		if !platform.CurrentProcessInGroup(statistics.Gid) {
-			group, _ := user.LookupGroupId(strconv.FormatUint(uint64(statistics.Gid), 10))
-			name := strconv.FormatUint(uint64(statistics.Gid), 10)
-			if group != nil {
-				name = group.Name
-			}
-			return fmt.Errorf("debian helper group %s does not include the invoking user", name)
-		}
-	case linuxnet.RPM:
-		group, err := user.LookupGroupId(strconv.FormatUint(uint64(statistics.Gid), 10))
-		if err != nil || group.Name != "root" || mode != 0o4755 {
-			return errors.New("rpm helper must retain distribution-owned root:root mode-4755")
-		}
-	default:
-		return errors.New("unsupported Linux helper family")
+	mode := fsutil.UnixMode(info)
+	groupName := strconv.FormatUint(uint64(statistics.Gid), 10)
+	if group, err := user.LookupGroupId(groupName); err == nil {
+		groupName = group.Name
+	} else if family == linuxnet.RPM {
+		groupName = ""
+	}
+	if err := linuxnet.ValidateHelperPolicy(family, mode, groupName); err != nil {
+		return err
+	}
+	if family == linuxnet.Debian && !platform.CurrentProcessInGroup(statistics.Gid) {
+		return fmt.Errorf("debian helper group %s does not include the invoking user", groupName)
 	}
 	return nil
 }
-
-func (p Probe) safeRootOwnedParents(path string) error {
-	for parent := filepath.Dir(filepath.Clean(path)); ; parent = filepath.Dir(parent) {
-		info, err := p.lstat(parent)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 != 0 {
-			return fmt.Errorf("unsafe helper parent %s", parent)
-		}
-		statistics, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || statistics.Uid != 0 {
-			return fmt.Errorf("helper parent is not root-owned: %s", parent)
-		}
-		if parent == "/" {
-			return nil
-		}
-	}
-}
-
-func exactLinuxNetwork(layout subnet.Layout) string {
-	return fmt.Sprintf("[Match]\nName=barn0\n\n[Network]\nAddress=%s/24\nConfigureWithoutCarrier=yes\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[Link]\nRequiredForOnline=no\n", layout.HostAddress())
-}
-
-const linuxBridgeMarker = "# BEGIN BARN MANAGED: barn0\nallow barn0\n# END BARN MANAGED: barn0\n"
 
 type linuxPublicTarget struct {
 	path   string
@@ -194,7 +141,7 @@ func (p Probe) collectLinux(ctx context.Context, _ Request) Snapshot {
 			invalidate(&snapshot.Installation, path+": "+err.Error())
 		}
 	}
-	if bridgeConf, err := p.readFile(linuxnet.BridgeConfPath); err == nil && strings.Contains(string(bridgeConf), linuxBridgeMarker) {
+	if bridgeConf, err := p.readFile(linuxnet.BridgeConfPath); err == nil && strings.Contains(string(bridgeConf), linuxnet.BridgeConfBlock) {
 		anchors++
 	}
 	networkdShape := false
@@ -254,7 +201,7 @@ func (p Probe) collectLinux(ctx context.Context, _ Request) Snapshot {
 // matched. layout carries the parsed network; expectBackend gates the manifest.
 func (p Probe) verifyLinuxOwnedCommon(ctx context.Context, snapshot *Snapshot, layout subnet.Layout, expectBackend string) (protectedState bool) {
 	bridgeConf, bridgeErr := p.readFile(linuxnet.BridgeConfPath)
-	if bridgeErr != nil || len(bridgeConf) > 1<<20 || strings.Count(string(bridgeConf), linuxBridgeMarker) != 1 {
+	if bridgeErr != nil || len(bridgeConf) > 1<<20 || strings.Count(string(bridgeConf), linuxnet.BridgeConfBlock) != 1 {
 		invalidate(&snapshot.Installation, linuxnet.BridgeConfPath+": exact Barn marker block is missing or duplicated")
 	}
 	p.verifyLinuxHelperOwnership(ctx, &snapshot.Installation)
@@ -285,20 +232,13 @@ func (p Probe) verifyLinuxOwnedCommon(ctx context.Context, snapshot *Snapshot, l
 
 func (p Probe) verifyLinuxHelperOwnership(ctx context.Context, installation *Installation) {
 	osRelease, familyErr := p.readFile("/etc/os-release")
-	family, parseFamilyErr := linuxFamily(osRelease)
+	family, parseFamilyErr := linuxnet.ParseFamily(osRelease)
 	if familyErr != nil || parseFamilyErr != nil {
 		invalidate(installation, "cannot identify the installed Linux network family")
 		return
 	}
 	installation.Family = string(family)
-	helper := ""
-	var helperInfo os.FileInfo
-	for _, candidate := range []string{"/usr/lib/qemu/qemu-bridge-helper", "/usr/libexec/qemu-bridge-helper"} {
-		if candidateInfo, candidateErr := p.lstat(candidate); candidateErr == nil {
-			helper, helperInfo = candidate, candidateInfo
-			break
-		}
-	}
+	helper, helperInfo := linuxnet.FindBridgeHelper(p.lstat)
 	if helper == "" {
 		invalidate(installation, "installed Linux network lacks qemu-bridge-helper")
 		return
@@ -307,7 +247,7 @@ func (p Probe) verifyLinuxHelperOwnership(ctx context.Context, installation *Ins
 		invalidate(installation, helper+": "+helperErr.Error())
 		return
 	}
-	if parentErr := p.safeRootOwnedParents(helper); parentErr != nil {
+	if parentErr := fsutil.ValidateRootOwnedParents(helper, false, p.lstat); parentErr != nil {
 		invalidate(installation, helper+": "+parentErr.Error())
 		return
 	}
@@ -372,8 +312,8 @@ func (p Probe) verifyLinuxNetworkdInstallation(ctx context.Context, snapshot *Sn
 		path    string
 		content string
 	}{
-		{linuxnet.NetDevPath, "[NetDev]\nName=barn0\nKind=bridge\n"},
-		{linuxnet.NetworkPath, exactLinuxNetwork(layout)},
+		{linuxnet.NetDevPath, linuxnet.RenderNetworkdNetDev()},
+		{linuxnet.NetworkPath, linuxnet.RenderNetworkdNetwork(layout)},
 	} {
 		if fileErr := p.exactPublicFile(exact.path, []byte(exact.content), 1<<20); fileErr != nil {
 			invalidate(&snapshot.Installation, exact.path+": "+fileErr.Error())

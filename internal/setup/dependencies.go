@@ -4,7 +4,6 @@
 package setup
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -132,39 +131,6 @@ func (p DependencyProbe) rootCommand(name string) (string, error) {
 	return secureRootCommand(name)
 }
 
-func parseOSRelease(data []byte) map[string]string {
-	values := make(map[string]string)
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		value = strings.Trim(strings.TrimSpace(value), "\"")
-		values[strings.TrimSpace(key)] = value
-	}
-	return values
-}
-
-func linuxFamily(values map[string]string) string {
-	tokens := strings.Fields(strings.ToLower(values["ID"] + " " + values["ID_LIKE"]))
-	for _, token := range tokens {
-		switch token {
-		case "debian", "ubuntu":
-			return "debian"
-		case "fedora":
-			return "fedora"
-		case "rhel", "rocky", "almalinux", "centos", "ol":
-			return "rhel"
-		}
-	}
-	return ""
-}
-
 func (p DependencyProbe) commandExists(name string) bool {
 	_, err := p.lookPath(name)
 	return err == nil
@@ -283,9 +249,9 @@ func PlanDependencies(probe DependencyProbe, private bool) (DependencyPlan, erro
 		if readErr != nil {
 			return plan, fmt.Errorf("read /etc/os-release: %w", readErr)
 		}
-		values := parseOSRelease(data)
+		values := platform.ParseOSRelease(data)
 		plan.Distribution = values["ID"]
-		family := linuxFamily(values)
+		family := platform.LinuxFamilyFromOSRelease(values)
 		switch family {
 		case "debian":
 			apt, lookErr := probe.rootCommand("apt-get")

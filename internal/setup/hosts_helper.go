@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/hostconfig"
 	"github.com/pgsty/barn/internal/identity"
 )
@@ -77,15 +77,11 @@ func EnsureHostsHelper(ctx context.Context, base execx.Runner, authorize func(re
 		return HostsHelperResult{}, false, err
 	}
 	for _, directory := range []string{"/opt", "/opt/barn", "/opt/barn/libexec"} {
-		info, statErr := os.Lstat(directory)
-		if errors.Is(statErr, os.ErrNotExist) {
+		err := fsutil.ValidateRootOwnedDir(directory, true, nil)
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if statErr != nil {
-			return HostsHelperResult{}, false, fmt.Errorf("inspect privileged helper directory %s: %w", directory, statErr)
-		}
-		statistics, ok := info.Sys().(*syscall.Stat_t)
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ok || statistics.Uid != 0 || statistics.Gid != 0 || info.Mode().Perm()&0o022 != 0 {
+		if err != nil {
 			return HostsHelperResult{}, false, fmt.Errorf("will not install the hosts helper: %s must be a root-owned directory writable only by root", directory)
 		}
 	}
