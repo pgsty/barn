@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
+	"github.com/pgsty/barn/internal/disk"
 	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
 )
@@ -45,7 +46,16 @@ func testImageStore(t *testing.T) Store {
 	if err != nil {
 		t.Skip("qemu-img is not installed")
 	}
-	return Store{DataRoot: filepath.Join(t.TempDir(), "data"), QEMUImg: qemuImg, Runner: execx.OSRunner{Timeout: 10 * time.Second}}
+	dataRoot := filepath.Join(t.TempDir(), "data")
+	return Store{
+		DataRoot:          dataRoot,
+		QEMUImg:           qemuImg,
+		Runner:            execx.OSRunner{Timeout: 10 * time.Second},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+		CheckCacheInUse: func(context.Context, Entry, string, func(context.Context, string) (disk.Info, error)) error {
+			return nil
+		},
+	}
 }
 
 func TestIntegrationImportAndValidateCache(t *testing.T) {

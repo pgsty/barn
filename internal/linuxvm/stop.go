@@ -61,9 +61,22 @@ func checkRuntimeUnused(node state.NodeState) error {
 			return fmt.Errorf("node %s runtime socket is still in use: %s", node.Node, node.Runtime.QMP)
 		}
 	}
-	if pid, err := readPIDFile(node.Runtime.PIDFile); err == nil {
-		if verdict := observeProcess(node, pid); verdict != process.Dead && verdict != process.Foreign {
-			return fmt.Errorf("node %s runtime pidfile still refers to live process %d", node.Node, pid)
+	if node.Runtime.PIDFile != "" {
+		pid, err := readPIDFile(node.Runtime.PIDFile)
+		switch {
+		case err == nil:
+			if verdict := observeProcess(node, pid); verdict != process.Dead && verdict != process.Foreign {
+				return fmt.Errorf("node %s runtime pidfile still refers to live process %d", node.Node, pid)
+			}
+		case errors.Is(err, os.ErrNotExist):
+		default:
+			// A 0-byte regular pidfile is a harmless leftover if QEMU exited
+			// before writing its PID; any symlink, directory, or malformed
+			// artifact must refuse before destroy deletes node disks.
+			info, statErr := os.Lstat(node.Runtime.PIDFile)
+			if statErr != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+				return fmt.Errorf("node %s %w", node.Node, err)
+			}
 		}
 	}
 	return nil

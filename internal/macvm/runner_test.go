@@ -72,3 +72,23 @@ func TestRPCRejectsAnotherInstance(t *testing.T) {
 		t.Fatalf("status %+v %v", status, err)
 	}
 }
+
+func TestRunnerCallPreservesStderrTailBeyondOutputLimit(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "noisy-runner")
+	script := `#!/bin/sh
+head -c 1100000 /dev/zero | tr '\0' 'x' >&2
+printf '\nFINAL_CRASH_DIAGNOSTIC_SENTINEL\n' >&2
+exit 1
+`
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := (Runner{Binary: path}).Call(context.Background(), nil, nil, "restore")
+	if err == nil {
+		t.Fatal("expected runner failure")
+	}
+	if !strings.Contains(err.Error(), "FINAL_CRASH_DIAGNOSTIC_SENTINEL") {
+		t.Fatalf("tail diagnostic was dropped beyond 1 MiB stderr cap: %v", err)
+	}
+}

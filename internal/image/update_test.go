@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/pgsty/barn/internal/activity"
+	"github.com/pgsty/barn/internal/disk"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/lock"
 )
@@ -150,10 +151,14 @@ func TestUpdateImagesDryRunApplyDeprecatedRetiredMultiArchAndPrune(t *testing.T)
 	}
 
 	service := Service{
-		DataRoot:   dataRoot,
-		Repository: repoRoot,
-		QEMUImg:    "/fake/qemu-img",
-		Runner:     pruneRunner{virtualSize: 1 << 30},
+		DataRoot:          dataRoot,
+		Repository:        repoRoot,
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+		CheckCacheInUse: func(context.Context, Entry, string, func(context.Context, string) (disk.Info, error)) error {
+			return nil
+		},
 	}
 
 	// 1. Dry-run with --prune must be strictly read-only: no manifest state written, no downloads, no deletions.
@@ -288,7 +293,16 @@ func TestUpdateImagesSelectorsArchFilterAndValidation(t *testing.T) {
 	store := Store{DataRoot: dataRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
 	_, _ = writeCachedFixture(t, store, "d13", "d13-20261103.2651.1-amd64.qcow2", "d13-old-amd")
 	_, _ = writeCachedFixture(t, store, "d13", "d13-20261103.2651.1-arm64.qcow2", "d13-old-arm")
-	service := Service{DataRoot: dataRoot, Repository: repoRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	service := Service{
+		DataRoot:          dataRoot,
+		Repository:        repoRoot,
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+		CheckCacheInUse: func(context.Context, Entry, string, func(context.Context, string) (disk.Info, error)) error {
+			return nil
+		},
+	}
 
 	// A bare family with an empty cache uses the same architecture as image pull.
 	report, err := service.UpdateImages(context.Background(), ImageUpdateOptions{Selectors: []string{"d13a", "el9"}})
@@ -372,7 +386,16 @@ func TestUpdateImagesContinuesOnPartialFailure(t *testing.T) {
 	store := Store{DataRoot: dataRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
 	_, _ = writeCachedFixture(t, store, "d13", "d13-20261103.2651.1-arm64.qcow2", "d13-old")
 	_, _ = writeCachedFixture(t, store, "el9", "el9-9.8.20260525.2-arm64.qcow2", "el9-old")
-	service := Service{DataRoot: dataRoot, Repository: repoRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	service := Service{
+		DataRoot:          dataRoot,
+		Repository:        repoRoot,
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+		CheckCacheInUse: func(context.Context, Entry, string, func(context.Context, string) (disk.Info, error)) error {
+			return nil
+		},
+	}
 
 	report, err := service.UpdateImages(context.Background(), ImageUpdateOptions{Prune: true})
 	class, reason, _ := failure.Classify(err)
@@ -387,7 +410,17 @@ func TestUpdateImagesContinuesOnPartialFailure(t *testing.T) {
 func TestImageUpdatePruneProtectsConcurrentRefresh(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	service := Service{DataRoot: t.TempDir(), Repository: repo, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	dataRoot := t.TempDir()
+	service := Service{
+		DataRoot:          dataRoot,
+		Repository:        repo,
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+		CheckCacheInUse: func(context.Context, Entry, string, func(context.Context, string) (disk.Info, error)) error {
+			return nil
+		},
+	}
 	publish := func(revision uint64, release string) {
 		artifact := writeUpdateRepoArtifact(t, repo, "images/d13-"+release+"-arm64.qcow2", "release "+release)
 		writeCustomCatalog(t, repo, Catalog{

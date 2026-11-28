@@ -47,8 +47,38 @@ func TestCachePermissionRecoveryVerifiesBytes(t *testing.T) {
 	if err := os.WriteFile(path, []byte("damaged"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := store.repairCachePermissions(context.Background(), entry); !errors.Is(err, ErrIntegrity) {
+	if err := store.repairCachePermissions(context.Background(), entry); !errors.Is(err, ErrIntegrity) {
 		t.Fatalf("damaged bytes accepted: %v", err)
+	}
+}
+
+func TestCacheRecoveryFailsClosedWithoutReferenceGuard(t *testing.T) {
+	t.Parallel()
+	store := testImageStore(t)
+	artifact := testHTTPArtifact(t)
+	entry := artifact.entry("https://unreachable.invalid/image.qcow2")
+	path, err := store.Path(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("damaged"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	noLock := store
+	noLock.ReferenceLockPath = ""
+	if err := noLock.quarantineCache(context.Background(), entry); err == nil || !strings.Contains(err.Error(), "reference lock path") {
+		t.Fatalf("quarantine succeeded without reference lock: %v", err)
+	}
+	noCheck := store
+	noCheck.CheckCacheInUse = nil
+	if err := noCheck.quarantineCache(context.Background(), entry); err == nil || !strings.Contains(err.Error(), "active reference check") {
+		t.Fatalf("quarantine succeeded without reference check: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "damaged" {
+		t.Fatalf("damaged file was modified on fail-closed quarantine: %q %v", data, err)
 	}
 }
 

@@ -71,3 +71,22 @@ func TestValidateCachedSizeMismatchIsIntegrityError(t *testing.T) {
 		t.Fatalf("size mismatch error = %v", err)
 	}
 }
+
+func TestImportRejectsNonRegularSourceBeforeOpening(t *testing.T) {
+	t.Parallel()
+	dataRoot := t.TempDir()
+	store := Store{DataRoot: dataRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	dirSource := t.TempDir()
+	if _, _, err := store.Import(context.Background(), dirSource, ""); err == nil || !strings.Contains(err.Error(), "must be a regular file") {
+		t.Fatalf("directory import error = %v, want regular file error", err)
+	}
+	shortFile := filepath.Join(t.TempDir(), "tiny.bin")
+	if err := os.WriteFile(shortFile, []byte("no"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := store.Import(context.Background(), shortFile, "")
+	class, _, _ := failure.Classify(err)
+	if err == nil || class != failure.Usage || !strings.Contains(err.Error(), "is not a qcow2 image") {
+		t.Fatalf("short non-qcow2 error = %v (class=%s)", err, class)
+	}
+}

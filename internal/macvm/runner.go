@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -144,6 +145,39 @@ func (r Runner) CheckProtocol(ctx context.Context) error {
 	return nil
 }
 
+// tailBuffer retains the final limit bytes written to it so long-running
+// mac-runner commands that stream >1 MiB of progress lines to stderr never
+// lose their terminal error diagnostics.
+type tailBuffer struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.limit <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= t.limit {
+		t.buf = append(t.buf[:0], p[len(p)-t.limit:]...)
+		return len(p), nil
+	}
+	if overflow := len(t.buf) + len(p) - t.limit; overflow > 0 {
+		copy(t.buf, t.buf[overflow:])
+		t.buf = t.buf[:len(t.buf)-overflow]
+	}
+	t.buf = append(t.buf, p...)
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
 func (r Runner) Call(ctx context.Context, input any, result any, args ...string) error {
 	if len(args) == 0 {
 		return errors.New("mac runner command is required")
@@ -156,7 +190,12 @@ func (r Runner) Call(ctx context.Context, input any, result any, args ...string)
 		}
 		stdin = &encoded
 	}
-	res, err := (execx.OSRunner{OutputLimit: 1 << 20}).RunWithStreams(ctx, r.Binary, stdin, nil, r.Progress, args...)
+	stderrTail := &tailBuffer{limit: 8 << 10}
+	var stderrSink io.Writer = stderrTail
+	if r.Progress != nil {
+		stderrSink = io.MultiWriter(stderrTail, r.Progress)
+	}
+	res, err := (execx.OSRunner{OutputLimit: 1 << 20}).RunWithStreams(ctx, r.Binary, stdin, nil, stderrSink, args...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -180,7 +219,7 @@ func (r Runner) Call(ctx context.Context, input any, result any, args ...string)
 			}
 		}
 		if detail == "" {
-			detail = strings.TrimSpace(string(res.Stderr))
+			detail = strings.TrimSpace(stderrTail.String())
 		}
 		if len(detail) > 4096 {
 			detail = detail[len(detail)-4096:]

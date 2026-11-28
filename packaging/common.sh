@@ -24,9 +24,9 @@ barn_require_sha256_tool() {
 barn_sha256_file() {
   local path=$1
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "${path}" | awk '{print $1}'
+    sha256sum -- "${path}" | awk '{print $1}'
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "${path}" | awk '{print $1}'
+    shasum -a 256 -- "${path}" | awk '{print $1}'
   else
     printf 'required checksum tool is missing: sha256sum or shasum\n' >&2
     return 3
@@ -36,9 +36,9 @@ barn_sha256_file() {
 barn_verify_sha256_manifest() {
   local manifest=$1
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c "${manifest}"
+    sha256sum -c -- "${manifest}"
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 -c "${manifest}"
+    shasum -a 256 -c -- "${manifest}"
   else
     printf 'required checksum tool is missing: sha256sum or shasum\n' >&2
     return 3

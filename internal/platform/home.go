@@ -11,12 +11,12 @@ import (
 // and canonical path resolution. It is the single authoritative reader of
 // BARN_HOME across state and runtime-path packages.
 func BarnHome() (root, canonical, home string, err error) {
-	home, err = os.UserHomeDir()
-	if err != nil {
-		return "", "", "", err
-	}
 	raw := os.Getenv("BARN_HOME")
+	home, homeErr := os.UserHomeDir()
 	if raw == "" {
+		if homeErr != nil {
+			return "", "", "", homeErr
+		}
 		raw = filepath.Join(home, ".barn")
 	}
 	root, err = fsutil.UserPath(raw, "")

@@ -404,7 +404,11 @@ func (s Store) Import(ctx context.Context, source, expectedDigest string) (_ str
 	if err != nil {
 		return "", Metadata{}, fmt.Errorf("resolve image %s: %w", source, err)
 	}
-	if expectedDigest == "" && !qcow2File(absSource) {
+	isQCOW2, err := qcow2File(absSource)
+	if err != nil {
+		return "", Metadata{}, err
+	}
+	if expectedDigest == "" && !isQCOW2 {
 		return "", Metadata{}, failure.New(failure.Usage, fmt.Errorf("%s is not a qcow2 image", absSource))
 	}
 	digest, sourceSize, err := digestFile(absSource)
@@ -414,7 +418,7 @@ func (s Store) Import(ctx context.Context, source, expectedDigest string) (_ str
 	if expectedDigest != "" && digest != expectedDigest {
 		return "", Metadata{}, fmt.Errorf("%w: local image digest %s does not match expected %s", ErrIntegrity, digest, expectedDigest)
 	}
-	if !qcow2File(absSource) {
+	if !isQCOW2 {
 		return "", Metadata{}, failure.New(failure.Usage, fmt.Errorf("%s is not a qcow2 image", absSource))
 	}
 	// The source name is presentation, not identity: independently built images
@@ -460,17 +464,30 @@ func (s Store) Import(ctx context.Context, source, expectedDigest string) (_ str
 	return pathname, metadata, err
 }
 
-// qcow2File reports whether pathname starts with the qcow2 magic, so a wrong
-// file is rejected before it is copied into the cache.
-func qcow2File(pathname string) bool {
+// qcow2File reports whether pathname is a readable regular file starting with
+// the qcow2 magic, so wrong files are rejected before hashing or copying.
+func qcow2File(pathname string) (bool, error) {
+	info, err := os.Lstat(pathname)
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("image source must be a regular file: %s", pathname)
+	}
 	handle, err := os.Open(pathname)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer func() { _ = handle.Close() }()
 	magic := make([]byte, 4)
 	_, err = io.ReadFull(handle, magic)
-	return err == nil && string(magic) == "QFI\xfb"
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return string(magic) == "QFI\xfb", nil
 }
 
 func (s Store) httpClient() *http.Client {
@@ -781,18 +798,13 @@ func (s Store) Pull(ctx context.Context, entry Entry) (_ string, _ Metadata, ret
 	if err != nil {
 		return "", Metadata{}, err
 	}
-	if repairedPath, repairedMetadata, repaired, err := s.repairCachePermissions(ctx, entry); err != nil {
+	if err := s.repairCachePermissions(ctx, entry); err != nil {
 		if !errors.Is(err, ErrIntegrity) {
 			return "", Metadata{}, err
 		}
 		if quarantineErr := s.quarantineCache(ctx, entry); quarantineErr != nil {
 			return "", Metadata{}, errors.Join(err, quarantineErr)
 		}
-	} else if repaired {
-		s.Progress.Report(activity.Event{
-			Phase: "image-ready", Message: fmt.Sprintf("Using cached image %s %s (%s)", entry.Alias, entry.Release, entry.Arch), Done: true,
-		})
-		return repairedPath, repairedMetadata, nil
 	}
 	if target, metadata, err := s.ValidateCached(ctx, entry); err == nil {
 		s.Progress.Report(activity.Event{

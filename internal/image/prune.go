@@ -199,7 +199,7 @@ func (s Store) scanPrune(ctx context.Context, entries []Entry, apply bool) (_ Pr
 }
 
 func (s Store) Prune(ctx context.Context, apply bool, resolveReferences func() ([]Entry, error)) (_ PruneReport, returnErr error) {
-	return s.prune(ctx, apply, "", resolveReferences)
+	return s.prune(ctx, apply, s.ReferenceLockPath, resolveReferences)
 }
 
 // PruneWithReferenceLock keeps node references and the active catalog stable
@@ -227,6 +227,9 @@ func (s Store) prune(ctx context.Context, apply bool, referenceLockPath string, 
 	lockContext, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if apply {
+		if referenceLockPath == "" {
+			return PruneReport{}, errors.New("image prune apply requires a reference lock path")
+		}
 		if err := ensurePrivateDir(filepath.Dir(s.lockPath())); err != nil {
 			return PruneReport{}, err
 		}
@@ -237,19 +240,16 @@ func (s Store) prune(ctx context.Context, apply bool, referenceLockPath string, 
 		defer func() {
 			returnErr = lock.JoinRelease(returnErr, imageLock, "image prune lock")
 		}()
-	}
-	var referenceLock *lock.File
-	if referenceLockPath != "" && apply {
-		var err error
-		referenceLock, err = lock.Acquire(lockContext, referenceLockPath, false)
+		if err := ensurePrivateDir(filepath.Dir(referenceLockPath)); err != nil {
+			return PruneReport{}, err
+		}
+		referenceLock, err := lock.Acquire(lockContext, referenceLockPath, false)
 		if err != nil {
 			return PruneReport{}, err
 		}
 		defer func() {
 			returnErr = lock.JoinRelease(returnErr, referenceLock, "image reference allocator lock")
 		}()
-	}
-	if apply {
 		manager := ManifestManager{DataRoot: s.DataRoot}
 		manifestLock, err := lock.Acquire(lockContext, manager.lockPath(), true)
 		if err != nil {

@@ -16,6 +16,7 @@ fi
 script_directory=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck disable=SC1091
 source "${script_directory}/common.sh"
+barn_require_sha256_tool
 for tool in jq syft; do
   command -v "${tool}" >/dev/null || { printf 'required SBOM tool is missing: %s\n' "${tool}" >&2; exit 3; }
 done

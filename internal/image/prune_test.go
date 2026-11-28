@@ -51,7 +51,12 @@ func TestPruneDryRunAndApplyReadableImages(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dataRoot, "locks"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	store := Store{DataRoot: dataRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	store := Store{
+		DataRoot:          dataRoot,
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+	}
 	events := make(map[string]activity.Event)
 	store.Progress = func(event activity.Event) {
 		if event.Item != "" {
@@ -118,7 +123,12 @@ func TestPruneDryRunAndApplyOrphanedStagingFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store := Store{DataRoot: dataRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	store := Store{
+		DataRoot:          dataRoot,
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+	}
 	resolver := func() ([]Entry, error) { return nil, nil }
 	dryRun, err := store.Prune(context.Background(), false, resolver)
 	if err != nil || len(dryRun.Items) != 1 || dryRun.Items[0].Kind != "staging" || dryRun.Items[0].ImagePath != staging || dryRun.Items[0].Digest != "" || dryRun.Items[0].Applied {
@@ -180,7 +190,12 @@ func TestPruneDryRunAndApplyQuarantinedImages(t *testing.T) {
 	if err := os.WriteFile(quarantined, []byte("damaged image"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	store := Store{DataRoot: dataRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	store := Store{
+		DataRoot:          dataRoot,
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+	}
 	resolver := func() ([]Entry, error) { return nil, nil }
 	dryRun, err := store.Prune(context.Background(), false, resolver)
 	if err != nil || len(dryRun.Items) != 1 || dryRun.Items[0].Kind != "quarantine" || dryRun.Items[0].Digest != "" || dryRun.Items[0].Applied {
@@ -201,7 +216,12 @@ func TestPruneProtectsActiveExplicitRepositoryCatalog(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dataRoot, "locks"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	store := Store{DataRoot: dataRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	store := Store{
+		DataRoot:          dataRoot,
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+	}
 	keep, _ := writeCachedFixture(t, store, "d13", "d13-1-arm64.qcow2", "keep-custom-repo")
 	remove, _ := writeCachedFixture(t, store, "u22", "u22-1-arm64.qcow2", "remove-custom-repo")
 	repository := t.TempDir()
@@ -233,5 +253,22 @@ func TestPruneProtectsActiveExplicitRepositoryCatalog(t *testing.T) {
 	report, err := service.PruneAll(context.Background(), false, nil)
 	if err != nil || len(report.Items) != 1 || report.Items[0].Digest != remove.SHA256 || strings.Contains(report.Items[0].ImagePath, "d13-1") {
 		t.Fatalf("custom repository prune = %#v, %v", report, err)
+	}
+}
+
+func TestPruneApplyFailsClosedWithoutReferenceLockPath(t *testing.T) {
+	t.Parallel()
+	dataRoot := t.TempDir()
+	store := Store{DataRoot: dataRoot, QEMUImg: "/fake/qemu-img", Runner: pruneRunner{virtualSize: 1 << 30}}
+	_, removePath := writeCachedFixture(t, store, "u22", "u22-1-arm64.qcow2", "remove-image")
+	resolver := func() ([]Entry, error) { return nil, nil }
+	if _, err := store.Prune(context.Background(), false, resolver); err != nil {
+		t.Fatalf("dry-run prune unexpectedly required reference lock: %v", err)
+	}
+	if _, err := store.Prune(context.Background(), true, resolver); err == nil || !strings.Contains(err.Error(), "reference lock path") {
+		t.Fatalf("apply prune succeeded without reference lock path: %v", err)
+	}
+	if _, err := os.Stat(removePath); err != nil {
+		t.Fatalf("fail-closed prune removed file: %v", err)
 	}
 }

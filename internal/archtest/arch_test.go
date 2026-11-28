@@ -104,14 +104,20 @@ func fileInternalImports(file *ast.File) []string {
 	return result
 }
 
-func importLocalName(file *ast.File, targetPath string) (string, bool) {
-	for _, spec := range file.Imports {
+func importLocalName(t *testing.T, src parsedSource, targetPath string) (string, bool) {
+	t.Helper()
+	for _, spec := range src.file.Imports {
 		path, err := strconv.Unquote(spec.Path.Value)
 		if err != nil || path != targetPath {
 			continue
 		}
 		if spec.Name != nil {
-			if spec.Name.Name == "_" || spec.Name.Name == "." {
+			if spec.Name.Name == "." {
+				pos := src.fset.Position(spec.Pos())
+				t.Errorf("%s:%d must not dot-import %q", src.relPath, pos.Line, targetPath)
+				return "", false
+			}
+			if spec.Name.Name == "_" {
 				return "", false
 			}
 			return spec.Name.Name, true
@@ -294,17 +300,41 @@ func TestHTTPClientsAreConstructedOnlyInWebclient(t *testing.T) {
 		if src.pkgDir == "internal/webclient" {
 			continue
 		}
-		httpIdent, ok := importLocalName(src.file, "net/http")
+		httpIdent, ok := importLocalName(t, src, "net/http")
 		if !ok {
 			continue
+		}
+		isHTTPClientOrTransport := func(expr ast.Expr) (string, bool) {
+			sel, ok := expr.(*ast.SelectorExpr)
+			if !ok {
+				return "", false
+			}
+			x, ok := sel.X.(*ast.Ident)
+			if !ok || x.Name != httpIdent {
+				return "", false
+			}
+			if sel.Sel.Name == "Client" || sel.Sel.Name == "Transport" {
+				return sel.Sel.Name, true
+			}
+			return "", false
 		}
 		ast.Inspect(src.file, func(node ast.Node) bool {
 			switch typed := node.(type) {
 			case *ast.CompositeLit:
-				if sel, ok := typed.Type.(*ast.SelectorExpr); ok {
-					if x, ok := sel.X.(*ast.Ident); ok && x.Name == httpIdent && (sel.Sel.Name == "Client" || sel.Sel.Name == "Transport") {
+				if name, match := isHTTPClientOrTransport(typed.Type); match {
+					pos := src.fset.Position(typed.Pos())
+					t.Errorf("%s:%d constructs %s.%s directly; use internal/webclient", src.relPath, pos.Line, httpIdent, name)
+				}
+			case *ast.ValueSpec:
+				if name, match := isHTTPClientOrTransport(typed.Type); match {
+					pos := src.fset.Position(typed.Pos())
+					t.Errorf("%s:%d declares %s.%s value directly; use internal/webclient", src.relPath, pos.Line, httpIdent, name)
+				}
+			case *ast.CallExpr:
+				if fun, ok := typed.Fun.(*ast.Ident); ok && fun.Name == "new" && len(typed.Args) == 1 {
+					if name, match := isHTTPClientOrTransport(typed.Args[0]); match {
 						pos := src.fset.Position(typed.Pos())
-						t.Errorf("%s:%d constructs %s.%s directly; use internal/webclient", src.relPath, pos.Line, httpIdent, sel.Sel.Name)
+						t.Errorf("%s:%d allocates new(%s.%s) directly; use internal/webclient", src.relPath, pos.Line, httpIdent, name)
 					}
 				}
 			case *ast.SelectorExpr:
@@ -337,7 +367,7 @@ func TestDirectExecCommandIsRestrictedToAllowlist(t *testing.T) {
 	}
 	seen := make(map[string]bool, len(allowlist))
 	for _, src := range sources {
-		execIdent, ok := importLocalName(src.file, "os/exec")
+		execIdent, ok := importLocalName(t, src, "os/exec")
 		if !ok {
 			continue
 		}
@@ -378,7 +408,7 @@ func TestSingleSourceEnvironmentOwnership(t *testing.T) {
 	}
 	seen := make(map[string]bool, len(owners))
 	for _, src := range sources {
-		osIdent, ok := importLocalName(src.file, "os")
+		osIdent, ok := importLocalName(t, src, "os")
 		if !ok {
 			continue
 		}
@@ -430,7 +460,7 @@ func TestHomeTildeExpansionIsSingleSourced(t *testing.T) {
 	const owner = "internal/fsutil/userpath.go"
 	seenOwner := false
 	for _, src := range sources {
-		stringsIdent, ok := importLocalName(src.file, "strings")
+		stringsIdent, ok := importLocalName(t, src, "strings")
 		if !ok {
 			continue
 		}
@@ -490,7 +520,8 @@ func TestToolchainPinsMatchWorkflows(t *testing.T) {
 		key     string
 		pattern *regexp.Regexp
 	}{
-		{"BARN_GO_VERSION", regexp.MustCompile(`go-version:\s*"([^"]+)"`)},
+		{"BARN_GO_VERSION", regexp.MustCompile(`go-version:\s*["']?([^"'\s]+)["']?`)},
+		{"BARN_GORELEASER_VERSION", regexp.MustCompile(`goreleaser/goreleaser-action[\s\S]*?version:\s*["']?v([^"'\s]+)["']?`)},
 		{"BARN_NFPM_VERSION", regexp.MustCompile(`github\.com/goreleaser/nfpm/v2/cmd/nfpm@v([^\s"']+)`)},
 		{"BARN_DEADCODE_VERSION", regexp.MustCompile(`golang\.org/x/tools/cmd/deadcode@v([^\s"']+)`)},
 		{"BARN_GOLANGCI_LINT_VERSION", regexp.MustCompile(`github\.com/golangci/golangci-lint/v2/cmd/golangci-lint@v([^\s"']+)`)},
