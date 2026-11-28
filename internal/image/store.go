@@ -368,31 +368,15 @@ func qcow2File(pathname string) bool {
 }
 
 func (s Store) httpClient() *http.Client {
-	// No overall client deadline: image transfers are bounded by the per-read
-	// stall watchdog instead, so a slow link finishes rather than failing at an
-	// arbitrary wall-clock limit with nothing to show for it. The response-header
-	// wait stays bounded so an unresponsive server still fails fast.
-	client := *webclient.New(0)
-	if transport, ok := client.Transport.(*http.Transport); ok {
-		transport.ResponseHeaderTimeout = 60 * time.Second
+	base := s.HTTPClient
+	if base == nil {
+		// No overall client deadline: image transfers are bounded by the per-read
+		// stall watchdog instead, so a slow link finishes rather than failing at an
+		// arbitrary wall-clock limit with nothing to show for it. The response-header
+		// wait stays bounded so an unresponsive server still fails fast.
+		base = webclient.NewStreaming(60 * time.Second)
 	}
-	if s.HTTPClient != nil {
-		client = *s.HTTPClient
-	}
-	previousRedirect := client.CheckRedirect
-	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
-		if len(via) > 5 || (request.URL.Scheme != "http" && request.URL.Scheme != "https") {
-			return errors.New("image redirect scheme is invalid or exceeds five hops")
-		}
-		if len(via) > 0 && via[0].URL.Scheme == "https" && request.URL.Scheme != "https" {
-			return errors.New("image redirect attempts an HTTPS downgrade")
-		}
-		if previousRedirect != nil {
-			return previousRedirect(request, via)
-		}
-		return nil
-	}
-	return &client
+	return webclient.CloneWithRedirectPolicy(base, webclient.NoDowngradeRedirectPolicy(5, "image"))
 }
 
 // resumePartialPath names the staging file after the artifact digest so an

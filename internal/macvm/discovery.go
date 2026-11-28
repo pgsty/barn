@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/webclient"
 )
 
 func appleRestoreURL(raw string) bool {
@@ -43,12 +44,12 @@ func (discovered restoreDiscovery) installerSpec(ctx context.Context) (IPSWSpec,
 	if err != nil {
 		return IPSWSpec{}, err
 	}
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	client := webclient.NewWithRedirectPolicy(30*time.Second, func(req *http.Request, via []*http.Request) error {
 		if len(via) > 5 || !appleRestoreURL(req.URL.String()) {
 			return errors.New("IPSW metadata redirect left Apple's HTTPS servers")
 		}
 		return nil
-	}}
+	})
 	response, err := client.Do(request)
 	if err != nil {
 		return IPSWSpec{}, err

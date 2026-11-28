@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/image"
+	"github.com/pgsty/barn/internal/webclient"
 )
 
 type report struct {
@@ -43,7 +44,7 @@ func main() {
 		// but allow full streaming verification on slower mirror connections.
 		timeout = 30 * time.Minute
 	}
-	client := &http.Client{Timeout: timeout}
+	client := webclient.New(timeout)
 	for _, repository := range []string{image.GlobalRepositoryURL, image.ChinaRepositoryURL} {
 		result, err := checkRepository(context.Background(), client, repository, *verifyBytes)
 		if err != nil {

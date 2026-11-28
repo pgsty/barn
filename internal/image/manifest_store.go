@@ -380,27 +380,15 @@ func readLimitedFile(path string, limit int64) ([]byte, error) {
 }
 
 func (m ManifestManager) httpClient() *http.Client {
-	client := *webclient.New(30 * time.Second)
-	if m.HTTPClient != nil {
-		client = *m.HTTPClient
-		if client.Timeout == 0 {
-			client.Timeout = 30 * time.Second
-		}
+	base := m.HTTPClient
+	if base == nil {
+		base = webclient.New(30 * time.Second)
 	}
-	previous := client.CheckRedirect
-	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
-		if len(via) > 5 || (request.URL.Scheme != "http" && request.URL.Scheme != "https") {
-			return errors.New("catalog redirect scheme is invalid or exceeds five hops")
-		}
-		if len(via) > 0 && via[0].URL.Scheme == "https" && request.URL.Scheme != "https" {
-			return errors.New("catalog redirect attempts an HTTPS downgrade")
-		}
-		if previous != nil {
-			return previous(request, via)
-		}
-		return nil
+	client := webclient.CloneWithRedirectPolicy(base, webclient.NoDowngradeRedirectPolicy(5, "catalog"))
+	if client.Timeout == 0 {
+		client.Timeout = 30 * time.Second
 	}
-	return &client
+	return client
 }
 
 func (m ManifestManager) download(ctx context.Context, source string, limit int64) ([]byte, error) {

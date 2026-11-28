@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/lock"
 	"github.com/pgsty/barn/internal/state"
+	"github.com/pgsty/barn/internal/webclient"
 )
 
 type sourceHTTPError struct {
@@ -95,11 +95,7 @@ func (err *sourceHTTPError) Error() string {
 func retrySource(err error) bool {
 	var response *sourceHTTPError
 	if errors.As(err, &response) {
-		switch response.Status {
-		case 408, 429, 500, 502, 503, 504:
-			return true
-		}
-		return false
+		return webclient.RetryableStatus(response.Status)
 	}
 	var connection *net.OpError
 	var dns *net.DNSError
@@ -107,17 +103,12 @@ func retrySource(err error) bool {
 }
 
 func retryDelay(err error, attempt int) time.Duration {
-	delay := time.Duration(1<<attempt) * 500 * time.Millisecond
+	base := time.Duration(1<<attempt) * 500 * time.Millisecond
 	var response *sourceHTTPError
 	if errors.As(err, &response) {
-		if seconds, parseErr := strconv.Atoi(response.After); parseErr == nil && seconds >= 0 {
-			// A longer server cooldown is handled by trying the next source.
-			delay = max(delay, time.Duration(min(seconds, 31))*time.Second)
-		} else if date, parseErr := http.ParseTime(response.After); parseErr == nil {
-			delay = max(delay, time.Until(date))
-		}
+		return webclient.RetryDelay(base, response.After)
 	}
-	return delay
+	return base
 }
 
 func officialFallback(repository string) string {
@@ -148,12 +139,8 @@ func (s Store) stageWithRetry(ctx context.Context, source, directory string, ent
 			return path, received, err
 		}
 		s.Progress.Report(activity.Event{Phase: "image-retry", Message: fmt.Sprintf("Retrying image %s, attempt %d of 3", entry.Alias, attempt+2), Source: displayActivitySource(source)})
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return "", received, ctx.Err()
-		case <-timer.C:
+		if err := webclient.WaitRetry(ctx, delay); err != nil {
+			return "", received, err
 		}
 	}
 }

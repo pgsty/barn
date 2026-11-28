@@ -18,6 +18,7 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/webclient"
 )
 
 type IPSWSpec struct {
@@ -197,27 +198,22 @@ func (s *Store) DownloadIPSW(ctx context.Context, spec IPSWSpec, options Downloa
 	}
 	client := options.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = webclient.NewStreaming(60 * time.Second)
 	}
 	// Clone the client to enforce TLS on redirects without modifying a shared
 	// caller client. The transport's TLS certificate validation remains intact.
-	copyClient := *client
-	previousRedirect := client.CheckRedirect
-	copyClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+	copyClient := webclient.CloneWithRedirectPolicy(client, func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" && !(options.AllowHTTP && req.URL.Scheme == "http") {
 			return errors.New("IPSW redirect must use HTTPS")
 		}
 		if !options.AllowHTTP && !appleDownloadHost(req.URL.Hostname()) {
 			return errors.New("IPSW redirect must stay on an Apple HTTPS host")
 		}
-		if previousRedirect != nil {
-			return previousRedirect(req, via)
-		}
 		if len(via) >= 10 {
 			return errors.New("too many IPSW redirects")
 		}
 		return nil
-	}
+	})
 	for attempt := 0; attempt < 2; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URL, nil)
 		if err != nil {

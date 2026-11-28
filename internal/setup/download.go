@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,15 +35,7 @@ type DownloadResult struct {
 }
 
 func defaultHTTPClient() *http.Client {
-	return webclient.NewWithRedirectPolicy(2*time.Minute, func(request *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many socket_vmnet redirects")
-		}
-		if request.URL.Scheme != "https" {
-			return errors.New("socket_vmnet redirect is not HTTPS")
-		}
-		return nil
-	})
+	return webclient.NewWithRedirectPolicy(2*time.Minute, webclient.HTTPSRedirectPolicy(4, "socket_vmnet"))
 }
 
 func ensureCacheDirectory(path string) (string, error) {
@@ -282,22 +273,14 @@ func fetchBoundedArchive(ctx context.Context, client HTTPDoer, fetchURL string, 
 		delay := time.Duration(attempt) * 500 * time.Millisecond
 		var response *archiveHTTPError
 		if errors.As(err, &response) {
-			if seconds, parseErr := strconv.Atoi(response.After); parseErr == nil && seconds >= 0 {
-				delay = max(delay, time.Duration(min(seconds, 31))*time.Second)
-			} else if date, parseErr := http.ParseTime(response.After); parseErr == nil {
-				delay = max(delay, time.Until(date))
-			}
+			delay = webclient.RetryDelay(delay, response.After)
 		}
 		if delay > 30*time.Second {
 			return result, err // Let the caller try its next pinned source.
 		}
 		progress.Report(activity.Event{Phase: "download-retry", Message: fmt.Sprintf("Retrying socket_vmnet download (%d/3): %v", attempt+1, err)})
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return result, ctx.Err()
-		case <-timer.C:
+		if err := webclient.WaitRetry(ctx, delay); err != nil {
+			return result, err
 		}
 	}
 }
@@ -323,11 +306,7 @@ func retryArchiveDownload(err error) bool {
 	}
 	var response *archiveHTTPError
 	if errors.As(err, &response) {
-		switch response.Status {
-		case 408, 429, 500, 502, 503, 504:
-			return true
-		}
-		return false
+		return webclient.RetryableStatus(response.Status)
 	}
 	var connection *net.OpError
 	var temporary net.Error
