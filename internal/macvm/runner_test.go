@@ -48,6 +48,14 @@ func TestLaunchFailureSurfacesTheVMLimit(t *testing.T) {
 	if err := launchFailure(log, nil); err == nil || !strings.Contains(err.Error(), "vmnet_network") {
 		t.Fatalf("err=%v", err)
 	}
+	// Stale errors before startOffset must not be misattributed to a later launch.
+	stale := `{"ok":false,"error":{"code":"virtual_machine_limit","message":"old error"}}` + "\n"
+	if err := os.WriteFile(log, []byte(stale+"plain stderr line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := launchFailureFrom(log, int64(len(stale)), nil); err == nil || strings.Contains(err.Error(), "old error") {
+		t.Fatalf("stale error leaked across launch boundary: %v", err)
+	}
 }
 
 func TestRPCRejectsAnotherInstance(t *testing.T) {

@@ -351,10 +351,7 @@ final class Runtime: NSObject, @preconcurrency VZVirtualMachineDelegate, NSWindo
     // its graceful-then-forced policy.
     func requestDesktopShutdown() async throws {
         guard shutdownProcess == nil else { return }
-        let parent = Bundle.main.bundleURL.deletingLastPathComponent()
-        let candidates = [parent.appendingPathComponent("barn"),
-                          parent.deletingLastPathComponent().appendingPathComponent("bin/barn"),
-                          parent.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("bin/barn")]
+        let candidates = barnCLICandidates(bundleURL: Bundle.main.bundleURL)
         guard Bundle.main.bundleURL.pathExtension == "app",
               let cli = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
             try await requestGuestShutdown()
@@ -364,7 +361,9 @@ final class Runtime: NSObject, @preconcurrency VZVirtualMachineDelegate, NSWindo
         process.executableURL = cli
         process.arguments = ["mac", "stop", name]
         var environment = ProcessInfo.processInfo.environment
-        environment["BARN_HOME"] = slot.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+        if let barnHome = barnHomeForSlot(slot) {
+            environment["BARN_HOME"] = barnHome
+        }
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.standardError
@@ -515,11 +514,11 @@ func rpc(_ args: Arguments) throws -> [String: Any] {
 
 // vmnetFailure explains the vmnet statuses a user can act on.
 func vmnetFailure(_ status: UInt32) -> String {
-    switch status {
-    case 1009: // VMNET_SHARING_SERVICE_BUSY
-        return "Cannot create this machine's private network: the macOS network sharing service is busy (vmnet status 1009). Turn off Internet Sharing or quit the other tool that uses it, then start again"
-    case 1010: // VMNET_NOT_AUTHORIZED
-        return "macOS did not allow this machine's private network (vmnet status 1010). Check Barn.app with barn mac doctor"
+    switch vmnet_return_t(rawValue: status) {
+    case .VMNET_SHARING_SERVICE_BUSY:
+        return "Cannot create this machine's private network: the macOS network sharing service is busy (vmnet status \(status)). Turn off Internet Sharing or quit the other tool that uses it, then start again"
+    case .VMNET_NOT_AUTHORIZED:
+        return "macOS did not allow this machine's private network (vmnet status \(status)). Check Barn.app with barn mac doctor"
     default:
         return "Cannot create this machine's private network (vmnet status \(status))"
     }

@@ -97,6 +97,38 @@ func TestPinnedHostKeyFollowsTheAlias(t *testing.T) {
 	if _, err := pinnedHostKey(path, "barn-mac-abc"); err == nil {
 		t.Fatal("an empty pin file was accepted")
 	}
+	symlink := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.Symlink(path, symlink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pinnedHostKey(symlink, "barn-mac-abc"); err == nil {
+		t.Fatal("a symlink known_hosts was accepted")
+	}
+}
+
+func TestReadPrivateSSHFileRejectsLooseModeAndSymlink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	key := filepath.Join(dir, "id_ed25519")
+	if err := os.WriteFile(key, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPrivateSSHFile(key); err == nil {
+		t.Fatal("world-readable private key was accepted")
+	}
+	if err := os.Chmod(key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readPrivateSSHFile(key); err != nil || string(got) != "secret" {
+		t.Fatalf("private key read = %q, %v", got, err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(key, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPrivateSSHFile(link); err == nil {
+		t.Fatal("symlink private key was accepted")
+	}
 }
 
 func TestGuestBootstrapNamesTheMachine(t *testing.T) {

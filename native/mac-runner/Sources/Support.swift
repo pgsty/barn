@@ -90,17 +90,49 @@ struct Arguments {
 
 func readLineJSON(fd: Int32, maximum: Int = 65536) throws -> [String: Any] {
     var data = Data()
+    var chunk = [UInt8](repeating: 0, count: 4096)
     while data.count < maximum {
-        var byte: UInt8 = 0
-        let count = Darwin.read(fd, &byte, 1)
+        let remaining = min(chunk.count, maximum - data.count)
+        let count = chunk.withUnsafeMutableBytes { raw in
+            Darwin.read(fd, raw.baseAddress!, remaining)
+        }
         if count == 0 { break }
         if count < 0 { if errno == EINTR { continue }; throw RunnerError("socket_read", String(cString: strerror(errno))) }
-        if byte == 0x0a { return try object(from: data) }
-        data.append(byte)
+        let slice = chunk[0..<count]
+        if let newline = slice.firstIndex(of: 0x0a) {
+            data.append(contentsOf: slice[0..<newline])
+            return try object(from: data)
+        }
+        data.append(contentsOf: slice)
     }
     if data.isEmpty { return [:] }
     guard data.count < maximum else { throw RunnerError("request_too_large", "Request exceeds 64 KiB") }
     return try object(from: data)
+}
+
+// barnCLICandidates mirrors Go's runnerCandidates layouts in reverse so the
+// desktop app can invoke `barn mac stop` regardless of whether Barn.app sits
+// beside barn, inside libexec/, or inside ../libexec/barn-mac/.
+func barnCLICandidates(bundleURL: URL) -> [URL] {
+    let parent = bundleURL.deletingLastPathComponent()
+    let grandParent = parent.deletingLastPathComponent()
+    return [
+        parent.appendingPathComponent("barn"),
+        grandParent.appendingPathComponent("barn"),
+        grandParent.appendingPathComponent("bin/barn"),
+        grandParent.deletingLastPathComponent().appendingPathComponent("bin/barn"),
+    ]
+}
+
+// barnHomeForSlot derives BARN_HOME from a canonical <BARN_HOME>/mac/slots/<name>
+// slot path, verifying the layout rather than blindly stripping path components.
+func barnHomeForSlot(_ slot: URL) -> String? {
+    let slotsDir = slot.deletingLastPathComponent()
+    let macDir = slotsDir.deletingLastPathComponent()
+    guard slotsDir.lastPathComponent == "slots", macDir.lastPathComponent == "mac" else {
+        return nil
+    }
+    return macDir.deletingLastPathComponent().path
 }
 
 func sendJSON(_ value: [String: Any], fd: Int32) throws {

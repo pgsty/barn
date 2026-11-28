@@ -193,14 +193,20 @@ func (r OSRunner) RunWithExtraFiles(ctx context.Context, binary string, files []
 }
 
 func (r OSRunner) run(ctx context.Context, binary string, files []*os.File, stdin io.Reader, args ...string) (Result, error) {
-	return r.runIO(ctx, binary, files, stdin, nil, args...)
+	return r.runIO(ctx, binary, files, stdin, nil, nil, args...)
 }
 
 func (r OSRunner) RunWithIO(ctx context.Context, binary string, stdin io.Reader, stdout io.Writer, args ...string) (Result, error) {
-	return r.runIO(ctx, binary, nil, stdin, stdout, args...)
+	return r.runIO(ctx, binary, nil, stdin, stdout, nil, args...)
 }
 
-func (r OSRunner) runIO(ctx context.Context, binary string, files []*os.File, stdin io.Reader, output io.Writer, args ...string) (Result, error) {
+// RunWithStreams executes binary with optional stdin and streaming stdout/stderr
+// mirrors while still capturing bounded Result.Stdout and Result.Stderr.
+func (r OSRunner) RunWithStreams(ctx context.Context, binary string, stdin io.Reader, stdout, stderr io.Writer, args ...string) (Result, error) {
+	return r.runIO(ctx, binary, nil, stdin, stdout, stderr, args...)
+}
+
+func (r OSRunner) runIO(ctx context.Context, binary string, files []*os.File, stdin io.Reader, output, errOutput io.Writer, args ...string) (Result, error) {
 	if binary == "" {
 		return Result{}, errors.New("external command binary is empty")
 	}
@@ -225,6 +231,9 @@ func (r OSRunner) runIO(ctx context.Context, binary string, files []*os.File, st
 		cmd.Stdout = io.MultiWriter(stdout, output)
 	}
 	cmd.Stderr = stderr
+	if errOutput != nil {
+		cmd.Stderr = io.MultiWriter(stderr, errOutput)
+	}
 	var terminated atomic.Bool
 	cmd.Cancel = func() error {
 		err := cmd.Process.Signal(syscall.SIGTERM)

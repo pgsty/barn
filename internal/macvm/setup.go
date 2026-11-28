@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -69,6 +70,9 @@ func availableBytes(path string) (int64, error) {
 	free, _, err := fsutil.AvailableBytes(path)
 	if err != nil {
 		return 0, err
+	}
+	if free > math.MaxInt64 {
+		return math.MaxInt64, nil
 	}
 	return int64(free), nil
 }
@@ -219,22 +223,7 @@ func (m *Manager) readyBaseFor(build string, diskBytes int64) *BaseImage {
 }
 
 func localIPSW(raw string) (string, int64, error) {
-	path, err := filepath.Abs(raw)
-	if err != nil {
-		return "", 0, err
-	}
-	if path, err = filepath.EvalSymlinks(path); err != nil {
-		return "", 0, failure.New(failure.Usage, fmt.Errorf("read local IPSW: %w", err))
-	}
-	// Refuse devices and named pipes before opening can block on them.
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", 0, failure.New(failure.Usage, fmt.Errorf("read local IPSW: %w", err))
-	}
-	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return "", 0, failure.New(failure.Usage, errors.New("the local IPSW must be a nonempty regular file"))
-	}
-	return path, info.Size(), nil
+	return resolveRegularIPSW(raw)
 }
 
 func compatibleSetupBase(base *BaseImage, metadata RestoreMetadata, diskBytes int64) bool {

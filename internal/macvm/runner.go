@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 )
@@ -55,11 +56,11 @@ func HostSupported() error {
 	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
 		return failure.New(failure.Capability, errors.New("barn mac requires Apple Silicon and macOS 27 or later")).Because("mac_host_unsupported")
 	}
-	data, err := exec.Command("/usr/bin/sw_vers", "-productVersion").Output()
+	res, err := (execx.OSRunner{Timeout: 5 * time.Second, OutputLimit: 4096}).Run(context.Background(), "/usr/bin/sw_vers", "-productVersion")
 	if err != nil {
 		return err
 	}
-	major, err := strconv.Atoi(strings.Split(strings.TrimSpace(string(data)), ".")[0])
+	major, err := strconv.Atoi(strings.Split(strings.TrimSpace(string(res.Stdout)), ".")[0])
 	if err != nil || major < 27 {
 		return failure.New(failure.Capability, errors.New("barn mac requires macOS 27 or later")).Because("mac_host_unsupported")
 	}
@@ -147,21 +148,15 @@ func (r Runner) Call(ctx context.Context, input any, result any, args ...string)
 	if len(args) == 0 {
 		return errors.New("mac runner command is required")
 	}
-	var stdin bytes.Buffer
+	var stdin io.Reader
 	if input != nil {
-		if err := json.NewEncoder(&stdin).Encode(input); err != nil {
+		var encoded bytes.Buffer
+		if err := json.NewEncoder(&encoded).Encode(input); err != nil {
 			return err
 		}
+		stdin = &encoded
 	}
-	cmd := exec.CommandContext(ctx, r.Binary, args...)
-	cmd.Stdin = &stdin
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if r.Progress != nil {
-		cmd.Stderr = io.MultiWriter(r.Progress, &stderr)
-	}
-	err := cmd.Run()
+	res, err := (execx.OSRunner{OutputLimit: 1 << 20}).RunWithStreams(ctx, r.Binary, stdin, nil, r.Progress, args...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -171,7 +166,7 @@ func (r Runner) Call(ctx context.Context, input any, result any, args ...string)
 			Error   json.RawMessage `json:"error"`
 			Message string          `json:"message"`
 		}
-		_ = json.Unmarshal(stdout.Bytes(), &response)
+		_ = json.Unmarshal(res.Stdout, &response)
 		detail := response.Message
 		if detail == "" {
 			var nested struct {
@@ -185,7 +180,7 @@ func (r Runner) Call(ctx context.Context, input any, result any, args ...string)
 			}
 		}
 		if detail == "" {
-			detail = strings.TrimSpace(stderr.String())
+			detail = strings.TrimSpace(string(res.Stderr))
 		}
 		if len(detail) > 4096 {
 			detail = detail[len(detail)-4096:]
@@ -193,7 +188,7 @@ func (r Runner) Call(ctx context.Context, input any, result any, args ...string)
 		return fmt.Errorf("mac runner %s: %w: %s", args[0], err, detail)
 	}
 	if result != nil {
-		if err := json.Unmarshal(stdout.Bytes(), result); err != nil {
+		if err := json.Unmarshal(res.Stdout, result); err != nil {
 			return fmt.Errorf("invalid mac runner %s response: %w", args[0], err)
 		}
 	}
@@ -315,6 +310,10 @@ func (r Runner) Launch(ctx context.Context, args []string, input any, logPath, s
 		return RuntimeStatus{}, err
 	}
 	defer func() { _ = log.Close() }()
+	startOffset, err := log.Seek(0, io.SeekEnd)
+	if err != nil {
+		startOffset = 0
+	}
 	cmd := exec.Command(r.Binary, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = reader, log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -351,7 +350,7 @@ func (r Runner) Launch(ctx context.Context, args []string, input any, logPath, s
 		case <-ctx.Done():
 			return RuntimeStatus{}, fmt.Errorf("the VM may still be starting in the background; check barn mac ls: %w", ctx.Err())
 		case err := <-exited:
-			return RuntimeStatus{}, launchFailure(logPath, err)
+			return RuntimeStatus{}, launchFailureFrom(logPath, startOffset, err)
 		case <-timeout.C:
 			return RuntimeStatus{}, fmt.Errorf("the VM did not start within 90 seconds; inspect %s", logPath)
 		case <-ticker.C:
@@ -359,10 +358,16 @@ func (r Runner) Launch(ctx context.Context, args []string, input any, logPath, s
 	}
 }
 
+const maxLaunchFailureTailBytes int64 = 64 << 10
+
 // launchFailure surfaces the runner's own error object from its log when it
 // exits before the VM runs, such as the host-wide macOS VM limit.
 func launchFailure(logPath string, exitErr error) error {
-	data, _ := os.ReadFile(logPath)
+	return launchFailureFrom(logPath, 0, exitErr)
+}
+
+func launchFailureFrom(logPath string, startOffset int64, exitErr error) error {
+	data := readBoundedLogTail(logPath, startOffset, maxLaunchFailureTailBytes)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-20; i-- {
 		var reply struct {
@@ -380,4 +385,25 @@ func launchFailure(logPath string, exitErr error) error {
 		}
 	}
 	return fmt.Errorf("the Mac runner exited before the VM started (%v); inspect %s", exitErr, logPath)
+}
+
+func readBoundedLogTail(path string, startOffset, maxBytes int64) []byte {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= startOffset {
+		return nil
+	}
+	handle, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = handle.Close() }()
+	seekTo := startOffset
+	if info.Size()-seekTo > maxBytes {
+		seekTo = info.Size() - maxBytes
+	}
+	if _, err := handle.Seek(seekTo, io.SeekStart); err != nil {
+		return nil
+	}
+	data, _ := io.ReadAll(io.LimitReader(handle, maxBytes))
+	return data
 }

@@ -46,18 +46,8 @@ func (m *Manager) shutdownGuestSSH(ctx context.Context, machine *Machine) error 
 
 // submitSSHShutdown runs one fixed privileged power command in the guest.
 func submitSSHShutdown(ctx context.Context, client *ssh.Client, command string) error {
-	// Cover channel creation, exec acknowledgement and completion, including a
-	// guest that stops answering before it closes the SSH connection.
-	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
-	defer stop()
-	session, err := client.NewSession()
-	if err != nil {
-		return shutdownSubmissionError(ctx, err, "")
-	}
-	defer func() { _ = session.Close() }()
 	var stderr bytes.Buffer
-	session.Stdout, session.Stderr = io.Discard, &stderr
-	err = session.Run("sudo -n " + command)
+	err := runSSHSession(ctx, client, "sudo -n "+command, nil, io.Discard, &stderr)
 	return shutdownSubmissionError(ctx, err, stderr.String())
 }
 

@@ -98,6 +98,43 @@ func validSHA256(value string) bool {
 	return err == nil && len(decoded) == sha256.Size
 }
 
+// Validate verifies installer metadata against expected build, optional
+// version, and file size.
+func (i *Installer) Validate(expectedBuild, expectedVersion string, expectedSize int64) error {
+	if i == nil || i.SchemaVersion != imageSchemaVersion || i.Build != expectedBuild || i.SizeBytes != expectedSize || !validSHA256(i.SHA256) {
+		return errors.New("installer metadata does not match its cache file")
+	}
+	if expectedVersion != "" {
+		if i.Version != expectedVersion {
+			return errors.New("installer metadata version does not match requested image")
+		}
+	} else if i.Version == "" {
+		return errors.New("installer metadata version is empty")
+	}
+	return nil
+}
+
+// resolveRegularIPSW resolves a caller-supplied local IPSW path and rejects
+// non-regular files (devices, pipes, directories) and empty files.
+func resolveRegularIPSW(raw string) (string, int64, error) {
+	path, err := filepath.Abs(raw)
+	if err != nil {
+		return "", 0, err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", 0, failure.New(failure.Usage, fmt.Errorf("read local IPSW: %w", err))
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil {
+		return "", 0, failure.New(failure.Usage, fmt.Errorf("read local IPSW: %w", err))
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", 0, failure.New(failure.Usage, errors.New("the local IPSW must be a nonempty regular file"))
+	}
+	return resolved, info.Size(), nil
+}
+
 func (spec IPSWSpec) validate(allowHTTP bool) error {
 	if err := spec.validateIdentity(); err != nil {
 		return err
@@ -419,7 +456,7 @@ func cachedInstaller(ctx context.Context, path string, spec IPSWSpec) (*Installe
 		// Recover a crash between publishing the complete file and metadata only
 		// when there is an independently expected digest, never merely a length.
 		cached = Installer{SchemaVersion: imageSchemaVersion, Version: spec.Version, Build: spec.Build, URL: spec.URL, SizeBytes: spec.SizeBytes, SHA256: strings.ToLower(spec.SHA256), Path: path, CreatedAt: time.Now().UTC()}
-	} else if cached.SchemaVersion != imageSchemaVersion || cached.Build != spec.Build || cached.Version != spec.Version || cached.SizeBytes != spec.SizeBytes || !validSHA256(cached.SHA256) {
+	} else if cached.Validate(spec.Build, spec.Version, spec.SizeBytes) != nil {
 		return nil, errors.New("cached IPSW metadata differs from the requested image; inspect with barn mac image ls, then run barn mac image prune --installers --yes before retrying")
 	}
 	digest, err := hashFile(ctx, path, spec.SizeBytes)
@@ -527,21 +564,14 @@ func (s *Store) ImportIPSW(ctx context.Context, source string, spec IPSWSpec, op
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	absSource, err := filepath.Abs(source)
+	absSource, size, err := resolveRegularIPSW(source)
 	if err != nil {
 		return nil, err
-	}
-	if resolved, err := filepath.EvalSymlinks(absSource); err == nil {
-		absSource = resolved
 	}
 	if absSource == partial || absSource == final {
 		return nil, errors.New("import source must be outside the managed installer paths")
 	}
-	info, err := os.Lstat(absSource)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() != spec.SizeBytes {
+	if size != spec.SizeBytes {
 		return nil, errors.New("imported IPSW must be a regular file matching the expected size")
 	}
 	placeholder, err := os.CreateTemp(filepath.Dir(final), ".import-*.partial")

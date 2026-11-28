@@ -64,29 +64,8 @@ func (s *Store) readRecreateJournal(name string) (recreateJournal, string, error
 }
 
 func (s *Store) removeMachineDirectory(path string) error {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("mac recreate slot is unsafe: %s", path)
-	}
-	runnerLock := filepath.Join(path, "runner.lock")
-	if _, err := os.Lstat(runnerLock); err == nil {
-		proof, acquireErr := lock.TryAcquire(runnerLock, false)
-		if errors.Is(acquireErr, lock.ErrBusy) {
-			return fmt.Errorf("%s runner is still active", filepath.Base(path))
-		}
-		if acquireErr != nil {
-			return acquireErr
-		}
-		if releaseErr := proof.Release(); releaseErr != nil {
-			return releaseErr
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return os.RemoveAll(path)
+	_, err := removeSlotDirectory(path, "mac recreate slot", false)
+	return err
 }
 
 // recoverRecreate repairs a process that died while replacing a machine. A

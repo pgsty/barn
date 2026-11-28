@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -269,7 +270,7 @@ func (s *Store) ImageList() ([]ImageEntry, error) {
 			var installer Installer
 			if err := readJSON(path+".json", &installer); err != nil {
 				state, detail = "damaged", fmt.Sprintf("installer metadata unavailable: %v", err)
-			} else if installer.SchemaVersion != imageSchemaVersion || installer.Build != build || installer.Version == "" || installer.SizeBytes != size || !validSHA256(installer.SHA256) {
+			} else if installer.Validate(build, "", size) != nil {
 				state, detail = "damaged", "installer metadata does not match its cache file"
 			} else if installer.VerificationError != "" {
 				state, version, detail = "damaged", installer.Version, installer.VerificationError
@@ -303,8 +304,7 @@ func directoryFileUsage(path string) (size, allocated int64, err error) {
 		if err != nil {
 			return err
 		}
-		const maxInt64 = int64(1<<63 - 1)
-		if fileBytes > maxInt64-size || blockBytes > maxInt64-allocated {
+		if fileBytes > math.MaxInt64-size || blockBytes > math.MaxInt64-allocated {
 			return errors.New("mac image size exceeds supported counter range")
 		}
 		size += fileBytes
@@ -326,8 +326,7 @@ func regularFileUsage(path string) (size, allocated int64, err error) {
 		return 0, 0, fmt.Errorf("mac image must be a regular non-symlink file: %s", path)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	const maxInt64 = int64(1<<63 - 1)
-	if !ok || info.Size() < 0 || stat.Blocks < 0 || stat.Blocks > maxInt64/512 {
+	if !ok || info.Size() < 0 || stat.Blocks < 0 || stat.Blocks > math.MaxInt64/512 {
 		return 0, 0, fmt.Errorf("filesystem allocation is unavailable or invalid: %s", path)
 	}
 	return info.Size(), stat.Blocks * 512, nil

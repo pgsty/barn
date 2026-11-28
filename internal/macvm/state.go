@@ -369,6 +369,44 @@ func (s *Store) loadMachine(name string) (*Machine, error) {
 
 const deletingMachinePrefix = ".deleting-"
 
+// removeSlotDirectory removes a non-symlink machine slot directory after
+// proving no live runner holds its runner.lock. When skipBusy is true, an
+// active runner is left intact and (false, nil) is returned.
+func removeSlotDirectory(path, label string, skipBusy bool) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("%s is unsafe: %s", label, path)
+	}
+	lockPath := filepath.Join(path, "runner.lock")
+	if _, lockErr := os.Lstat(lockPath); lockErr == nil {
+		proof, acquireErr := lock.TryAcquire(lockPath, false)
+		if errors.Is(acquireErr, lock.ErrBusy) {
+			if skipBusy {
+				return false, nil
+			}
+			return false, fmt.Errorf("%s runner is still active", filepath.Base(path))
+		}
+		if acquireErr != nil {
+			return false, acquireErr
+		}
+		if releaseErr := proof.Release(); releaseErr != nil {
+			return false, releaseErr
+		}
+	} else if !errors.Is(lockErr, os.ErrNotExist) {
+		return false, lockErr
+	}
+	if err := os.RemoveAll(path); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // cleanupDeletedMachines finishes a machine removal whose process died after
 // renaming the slot away from its public name. A live runner keeps its lock in
 // the renamed directory, so recovery never removes files from an active VM.
@@ -393,32 +431,7 @@ func (s *Store) cleanupDeletedMachines() error {
 			continue
 		}
 		path := filepath.Join(slots, entry.Name())
-		info, err := os.Lstat(path)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return err
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("deleting machine slot is not a directory: %s", path)
-		}
-		lockPath := filepath.Join(path, "runner.lock")
-		if _, lockErr := os.Lstat(lockPath); lockErr == nil {
-			proof, acquireErr := lock.TryAcquire(lockPath, false)
-			if errors.Is(acquireErr, lock.ErrBusy) {
-				continue
-			}
-			if acquireErr != nil {
-				return acquireErr
-			}
-			if releaseErr := proof.Release(); releaseErr != nil {
-				return releaseErr
-			}
-		} else if !errors.Is(lockErr, os.ErrNotExist) {
-			return lockErr
-		}
-		if err := os.RemoveAll(path); err != nil {
+		if _, err := removeSlotDirectory(path, "deleting machine slot", true); err != nil {
 			return err
 		}
 	}

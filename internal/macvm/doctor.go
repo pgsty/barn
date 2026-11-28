@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pgsty/barn/internal/activity"
+	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
 )
 
@@ -89,9 +90,10 @@ func (m *Manager) Doctor(ctx context.Context) DoctorReport {
 	}
 	add("host", nil, "Mac host and component protocol ready")
 	checking("component", "verifying Mac component signature")
-	signature, err := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", m.Runner.Binary).CombinedOutput()
+	res, err := (execx.OSRunner{Timeout: 15 * time.Second, OutputLimit: 64 << 10}).Run(ctx, "/usr/bin/codesign", "--verify", "--strict", m.Runner.Binary)
 	if err != nil {
-		err = fmt.Errorf("the Mac component signature did not verify: %w: %s", err, strings.TrimSpace(string(signature)))
+		detail := strings.TrimSpace(strings.TrimSpace(string(res.Stdout)) + " " + strings.TrimSpace(string(res.Stderr)))
+		err = fmt.Errorf("the Mac component signature did not verify: %w: %s", err, detail)
 	}
 	add("component", err, m.Runner.Binary)
 	checking("virtualization", "checking Virtualization.framework")

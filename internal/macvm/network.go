@@ -8,10 +8,11 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/network/subnet"
 )
@@ -192,11 +193,11 @@ func parseRouteDestination(value string) (netip.Prefix, error) {
 
 // hostRoutes reads the live IPv4 routing table.
 func hostRoutes(ctx context.Context) ([]DarwinRoute, error) {
-	output, err := exec.CommandContext(ctx, "/usr/sbin/netstat", "-rn", "-f", "inet").Output()
+	res, err := (execx.OSRunner{Timeout: 10 * time.Second, OutputLimit: 1 << 20}).Run(ctx, "/usr/sbin/netstat", "-rn", "-f", "inet")
 	if err != nil {
 		return nil, fmt.Errorf("read host IPv4 routes: %w", err)
 	}
-	return ParseDarwinRouteTable(string(output))
+	return ParseDarwinRouteTable(string(res.Stdout))
 }
 
 // allocateNetwork chooses a subnet that no route and no other machine uses.

@@ -52,6 +52,22 @@ struct ImagesTest {
         try Data("invalid hardware".utf8).write(to: invalidHardware)
         do { _ = try hardwareMetadata(invalidHardware); fatalError("invalid hardware was accepted") }
         catch let e as RunnerError { precondition(e.code == "invalid_hardware") }
-        emit(["ok": true, "tests": ["independent_machine_ids", "overlay_parent_uuid", "auxiliary_copy", "preserve_slot_state", "refuse_overwrite", "reject_booted_base", "direct_and_wrapped_vm_quota", "preserve_unrelated_apple_error"], "vm_started": false])
+
+        // Verify chunked readLineJSON and CLI/BARN_HOME layout helpers.
+        var pipeFDs: [Int32] = [-1, -1]
+        precondition(pipe(&pipeFDs) == 0)
+        let payload = Data("{\"method\":\"status\",\"instance\":\"abc\"}\nignored trailing".utf8)
+        _ = payload.withUnsafeBytes { Darwin.write(pipeFDs[1], $0.baseAddress!, $0.count) }
+        close(pipeFDs[1])
+        let parsed = try readLineJSON(fd: pipeFDs[0])
+        close(pipeFDs[0])
+        precondition(parsed["method"] as? String == "status" && parsed["instance"] as? String == "abc")
+
+        let libexecApp = URL(fileURLWithPath: "/opt/barn/libexec/Barn.app")
+        precondition(barnCLICandidates(bundleURL: libexecApp).map(\.path).contains("/opt/barn/barn"))
+        precondition(barnHomeForSlot(URL(fileURLWithPath: "/Users/alice/.barn/mac/slots/mac1")) == "/Users/alice/.barn")
+        precondition(barnHomeForSlot(URL(fileURLWithPath: "/tmp/unrelated/mac1")) == nil)
+
+        emit(["ok": true, "tests": ["independent_machine_ids", "overlay_parent_uuid", "auxiliary_copy", "preserve_slot_state", "refuse_overwrite", "reject_booted_base", "direct_and_wrapped_vm_quota", "preserve_unrelated_apple_error", "buffered_read_line_json", "cli_and_barn_home_layout"], "vm_started": false])
     }
 }

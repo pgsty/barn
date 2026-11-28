@@ -42,9 +42,25 @@ func DefaultUsername() string {
 	return "barn"
 }
 
+const (
+	maxSSHPrivateKeyBytes = 64 << 10
+	maxSSHKnownHostsBytes = 1 << 20
+)
+
+func readPrivateSSHFile(path string) ([]byte, error) {
+	data, info, err := fsutil.ReadBoundedRegular(path, maxSSHPrivateKeyBytes)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("SSH private key must be private (mode 0600): %s", path)
+	}
+	return data, nil
+}
+
 func ensureSSHKey(directory string) (ssh.Signer, []byte, error) {
 	privatePath := filepath.Join(directory, "id_ed25519")
-	data, err := os.ReadFile(privatePath)
+	data, err := readPrivateSSHFile(privatePath)
 	if errors.Is(err, os.ErrNotExist) {
 		_, key, keyErr := ed25519.GenerateKey(rand.Reader)
 		if keyErr != nil {
@@ -127,7 +143,7 @@ func (m *Manager) sshIdentity(machine *Machine) (ssh.Signer, ssh.HostKeyCallback
 		return nil, nil, err
 	}
 	repair := fmt.Sprintf("barn mac start %s --no-wait, then barn mac open %s", machine.Name, machine.Name)
-	data, err := os.ReadFile(filepath.Join(dir, "id_ed25519"))
+	data, err := readPrivateSSHFile(filepath.Join(dir, "id_ed25519"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s SSH private key is unavailable; restore %s from your backup, or repair SSH access in the guest desktop (%s); no replacement key was generated: %w", machine.Name, filepath.Join(dir, "id_ed25519"), repair, err)
 	}
@@ -145,7 +161,7 @@ func (m *Manager) sshIdentity(machine *Machine) (ssh.Signer, ssh.HostKeyCallback
 // pinnedHostKey checks the server key against the instance alias. Addresses
 // may change with a subnet; the pinned instance key may not.
 func pinnedHostKey(path, alias string) (ssh.HostKeyCallback, error) {
-	data, err := os.ReadFile(path)
+	data, _, err := fsutil.ReadBoundedRegular(path, maxSSHKnownHostsBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -216,26 +232,27 @@ func dialSSH(ctx context.Context, address, username string, auth []ssh.AuthMetho
 	return ssh.NewClient(sshConn, channels, requests), nil
 }
 
-func sshScript(ctx context.Context, client *ssh.Client, command string, input io.Reader) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	// NewSession and Start also wait for remote replies. Closing the client on
-	// cancellation bounds those waits, as well as a command that never exits.
+// runSSHSession runs one command on client while closing the client on ctx
+// cancellation so NewSession and Run cannot hang past the caller's deadline.
+func runSSHSession(ctx context.Context, client *ssh.Client, command string, stdin io.Reader, stdout, stderr io.Writer) error {
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stop()
 	session, err := client.NewSession()
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		return "", err
+		return err
 	}
 	defer func() { _ = session.Close() }()
+	session.Stdin = stdin
+	session.Stdout = stdout
+	session.Stderr = stderr
+	return session.Run(command)
+}
+
+func sshScript(ctx context.Context, client *ssh.Client, command string, input io.Reader) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	var stdout, stderr bytes.Buffer
-	session.Stdin = input
-	session.Stdout = &stdout
-	session.Stderr = &stderr
-	err = session.Run(command)
+	err := runSSHSession(ctx, client, command, input, &stdout, &stderr)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -332,7 +349,7 @@ func (m *Manager) readySSH(ctx context.Context, machine *Machine, password strin
 		}
 		var captured ssh.PublicKey
 		if !machine.Initialized {
-			if _, statErr := os.Stat(hosts); statErr == nil {
+			if _, statErr := os.Lstat(hosts); statErr == nil {
 				verify, err = pinnedHostKey(hosts, alias)
 				if err != nil {
 					return SSHObservation{}, err

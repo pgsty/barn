@@ -126,16 +126,9 @@ func (m *Manager) inspectRuntime(ctx context.Context, view *MachineView, probeSS
 			view.State, view.Error = "unknown", statErr.Error()
 			return
 		}
-		proof, proofErr := m.stoppedRunnerLock(machine)
-		if proofErr != nil {
+		if proofErr := m.proveStopped(machine); proofErr != nil {
 			view.State, view.Error = "unknown", proofErr.Error()
 			return
-		}
-		if proof != nil {
-			if err := proof.Release(); err != nil {
-				view.State, view.Error = "unknown", err.Error()
-				return
-			}
 		}
 		view.SSH = "offline"
 		view.State = displayState(machine)
@@ -206,16 +199,20 @@ func (m *Manager) shouldLaunch(ctx context.Context, machine *Machine) (bool, err
 		}
 		return false, nil
 	}
-	proof, err := m.stoppedRunnerLock(machine)
-	if err != nil {
+	if err := m.proveStopped(machine); err != nil {
 		return false, err
 	}
-	if proof != nil {
-		if err = proof.Release(); err != nil {
-			return false, err
-		}
-	}
 	return true, nil
+}
+
+// proveStopped takes and immediately releases the machine's runner lock,
+// proving no live runner owns it without keeping the lock held.
+func (m *Manager) proveStopped(machine *Machine) error {
+	proof, err := m.stoppedRunnerLock(machine)
+	if err != nil || proof == nil {
+		return err
+	}
+	return proof.Release()
 }
 
 // stoppedRunnerLock proves no runner owns the machine by taking its runner

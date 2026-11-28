@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/lock"
 )
@@ -224,11 +225,11 @@ func (m *Manager) checkHostResources(ctx context.Context, cpu int, memory int64)
 }
 
 func hostLimits(ctx context.Context) (int, int64, error) {
-	output, err := exec.CommandContext(ctx, "/usr/sbin/sysctl", "-n", "hw.logicalcpu", "hw.memsize").Output()
+	res, err := (execx.OSRunner{Timeout: 5 * time.Second, OutputLimit: 4096}).Run(ctx, "/usr/sbin/sysctl", "-n", "hw.logicalcpu", "hw.memsize")
 	if err != nil {
 		return 0, 0, fmt.Errorf("read host CPU and memory limits: %w", err)
 	}
-	fields := strings.Fields(string(output))
+	fields := strings.Fields(string(res.Stdout))
 	if len(fields) != 2 {
 		return 0, 0, errors.New("could not determine host CPU and memory limits")
 	}

@@ -45,19 +45,15 @@ func (s *Store) Password(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Lstat(path)
+	data, info, err := fsutil.ReadBoundedRegular(path, 4096)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("%s has no saved GUI password; recreate the machine, or set one in the guest with barn mac exec %s -- sudo dscl . -passwd /Users/<user> <new-password>", name, name)
 	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%s password file must be a private regular file: %s: %w", name, path, err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 4096 {
+	if info.Mode().Perm()&0o077 != 0 {
 		return "", fmt.Errorf("%s password file must be a private regular file: %s", name, path)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
 	}
 	password := strings.TrimSuffix(string(data), "\n")
 	if password == "" {
