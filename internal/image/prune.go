@@ -86,31 +86,13 @@ func (s Store) scanPrune(ctx context.Context, entries []Entry, apply bool) (_ Pr
 		report.Referenced = append(report.Referenced, digest)
 	}
 	sort.Strings(report.Referenced)
-	roots, err := os.ReadDir(s.imagesRoot())
-	if errors.Is(err, os.ErrNotExist) {
-		return report, nil
-	}
+	dirs, err := s.listFamilyDirs(true)
 	if err != nil {
 		return report, err
 	}
 	candidates := make([]pruneCandidate, 0)
-	for _, root := range roots {
-		if _, skip := nonImageRoots[root.Name()]; skip {
-			continue
-		}
-		if !catalogName.MatchString(root.Name()) {
-			continue
-		}
-		rootPath := filepath.Join(s.imagesRoot(), root.Name())
-		rootInfo, statErr := os.Lstat(rootPath)
-		if statErr != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 || rootInfo.Mode().Perm()&0o022 != 0 {
-			return report, fmt.Errorf("image family directory is unsafe: %s", rootPath)
-		}
-		files, readErr := os.ReadDir(rootPath)
-		if readErr != nil {
-			return report, readErr
-		}
-		for _, file := range files {
+	for _, dir := range dirs {
+		for _, file := range dir.files {
 			extension := strings.ToLower(filepath.Ext(file.Name()))
 			kind := ""
 			switch {
@@ -122,7 +104,7 @@ func (s Store) scanPrune(ctx context.Context, entries []Entry, apply bool) (_ Pr
 				kind = "staging"
 			}
 			if kind != "" {
-				candidates = append(candidates, pruneCandidate{path: filepath.Join(rootPath, file.Name()), kind: kind})
+				candidates = append(candidates, pruneCandidate{path: filepath.Join(dir.path, file.Name()), kind: kind})
 			}
 		}
 	}
@@ -266,6 +248,8 @@ func (s Store) prune(ctx context.Context, apply bool, referenceLockPath string, 
 		defer func() {
 			returnErr = lock.JoinRelease(returnErr, referenceLock, "image reference allocator lock")
 		}()
+	}
+	if apply {
 		manager := ManifestManager{DataRoot: s.DataRoot}
 		manifestLock, err := lock.Acquire(lockContext, manager.lockPath(), true)
 		if err != nil {

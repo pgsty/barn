@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+var formalAliases = []string{"el7", "el8", "el9", "el10", "d12", "d13", "u22", "u24", "u26"}
+
+var formalMatrix = []string{
+	"el7/amd64",
+	"el8/amd64", "el8/arm64",
+	"el9/amd64", "el9/arm64",
+	"el10/amd64", "el10/arm64",
+	"d12/amd64", "d12/arm64",
+	"d13/amd64", "d13/arm64",
+	"u22/amd64", "u22/arm64",
+	"u24/amd64", "u24/arm64",
+	"u26/amd64", "u26/arm64",
+}
+
 type embeddedGolden struct {
 	release      string
 	url          string

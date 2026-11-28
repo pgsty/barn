@@ -47,6 +47,32 @@ func ResolveRepository(repository string, mirror bool) (string, bool, error) {
 	return normalized, explicit, err
 }
 
+// canonicalOfficialEndpoint matches either official production repository URL,
+// normalizing default port :443, case, trailing dot, and trailing slash.
+func canonicalOfficialEndpoint(value string) (string, bool) {
+	normalized, err := NormalizeRepository(value)
+	if err != nil || normalized == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(normalized)
+	if err != nil || parsed.Scheme != "https" || (parsed.Port() != "" && parsed.Port() != "443") || path.Clean(parsed.Path) != "/barn" {
+		return "", false
+	}
+	switch strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".") {
+	case "repo.pigsty.io":
+		return GlobalRepositoryURL, true
+	case "repo.pigsty.cc":
+		return ChinaRepositoryURL, true
+	default:
+		return "", false
+	}
+}
+
+func isOfficialRepository(value string) bool {
+	_, ok := canonicalOfficialEndpoint(value)
+	return ok
+}
+
 // RepositoryAllowsUnsigned reports whether an explicitly selected repository
 // may rely on local ownership or HTTPS rather than a detached trusted
 // signature. Both official production repositories remain in the signed trust
@@ -56,13 +82,10 @@ func RepositoryAllowsUnsigned(value string) bool {
 	if err != nil || normalized == "" {
 		return false
 	}
-	parsed, _ := url.Parse(normalized)
-	if parsed.Scheme == "https" && (parsed.Port() == "" || parsed.Port() == "443") && path.Clean(parsed.Path) == "/barn" {
-		host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
-		if host == "repo.pigsty.io" || host == "repo.pigsty.cc" {
-			return false
-		}
+	if isOfficialRepository(normalized) {
+		return false
 	}
+	parsed, _ := url.Parse(normalized)
 	return parsed.Scheme == "" || parsed.Scheme == "https"
 }
 

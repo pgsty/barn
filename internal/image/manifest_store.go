@@ -153,21 +153,12 @@ func (m ManifestManager) stateKey() (string, error) {
 	return "repo-" + hex.EncodeToString(digest[:]), nil
 }
 
-func officialRepository(value string) bool {
-	if strings.TrimSpace(value) == "" {
-		return true
-	}
-	normalized, err := NormalizeRepository(value)
+func (m ManifestManager) usesOfficialBaseline() (bool, error) {
+	key, err := m.stateKey()
 	if err != nil {
-		return false
+		return false, err
 	}
-	for _, official := range []string{GlobalRepositoryURL, ChinaRepositoryURL} {
-		candidate, candidateErr := NormalizeRepository(official)
-		if candidateErr == nil && normalized == candidate {
-			return true
-		}
-	}
-	return false
+	return key == "default" || isOfficialRepository(m.Repository), nil
 }
 
 func (m ManifestManager) unsignedAllowed() bool {
@@ -317,11 +308,11 @@ func (m ManifestManager) Current() (Catalog, ManifestState, error) {
 	if err != nil {
 		return Catalog{}, ManifestState{}, err
 	}
-	key, err := m.stateKey()
+	official, err := m.usesOfficialBaseline()
 	if err != nil {
 		return Catalog{}, ManifestState{}, err
 	}
-	if key == "default" || officialRepository(m.Repository) {
+	if official {
 		state, err = currentBaselineState(state)
 		if err != nil {
 			return Catalog{}, ManifestState{}, err
@@ -504,13 +495,13 @@ func (m ManifestManager) fetchAndVerify(ctx context.Context, source string) (ver
 }
 
 func (m ManifestManager) currentForTransition() (ManifestState, error) {
-	stateKey, err := m.stateKey()
+	official, err := m.usesOfficialBaseline()
 	if err != nil {
 		return ManifestState{}, err
 	}
 	current, err := m.readState()
 	if errors.Is(err, os.ErrNotExist) {
-		if stateKey == "default" || officialRepository(m.Repository) {
+		if official {
 			current, err = embeddedState()
 		} else {
 			current, err = ManifestState{}, nil
@@ -519,7 +510,7 @@ func (m ManifestManager) currentForTransition() (ManifestState, error) {
 	if err != nil {
 		return ManifestState{}, err
 	}
-	if stateKey == "default" || officialRepository(m.Repository) {
+	if official {
 		current, err = currentBaselineState(current)
 		if err != nil {
 			return ManifestState{}, err
@@ -669,11 +660,11 @@ func (m ManifestManager) Reset(ctx context.Context) (_ ManifestState, returnErr 
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, manifestLock, "manifest registry lock")
 	}()
-	stateKey, err := m.stateKey()
+	official, err := m.usesOfficialBaseline()
 	if err != nil {
 		return ManifestState{}, err
 	}
-	if stateKey != "default" {
+	if !official {
 		current, readErr := m.readState()
 		if errors.Is(readErr, os.ErrNotExist) {
 			embedded, embeddedErr := embeddedState()

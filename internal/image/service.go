@@ -3,7 +3,6 @@ package image
 import (
 	"context"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -18,12 +17,14 @@ import (
 // active local catalog; UpdateCatalog and SyncManifest are the explicit paths
 // that can activate new catalog bytes.
 type Service struct {
-	DataRoot   string
-	Repository string
-	Mirror     bool
-	QEMUImg    string
-	Runner     execx.Runner
-	Progress   activity.Reporter
+	DataRoot          string
+	Repository        string
+	Mirror            bool
+	QEMUImg           string
+	Runner            execx.Runner
+	Progress          activity.Reporter
+	ReferenceLockPath string
+	CheckCacheInUse   CacheReferenceCheck
 }
 
 // Info describes one catalog or local image with its cache state.
@@ -55,16 +56,30 @@ func (s Service) report(phase, message string) {
 	s.Progress.Report(activity.Event{Phase: phase, Message: message})
 }
 
+// metadataStore builds a Store without resolving qemu-img, for metadata-only
+// cache path, local-alias, and dry-run checks.
+func (s Service) metadataStore(repository string) Store {
+	return Store{
+		DataRoot:          s.DataRoot,
+		Repository:        repository,
+		QEMUImg:           s.QEMUImg,
+		Runner:            s.runner(),
+		Progress:          s.Progress,
+		ReferenceLockPath: s.ReferenceLockPath,
+		CheckCacheInUse:   s.CheckCacheInUse,
+	}
+}
+
 func (s Service) store(repository string) (Store, error) {
-	qemuImg := s.QEMUImg
-	if qemuImg == "" {
+	store := s.metadataStore(repository)
+	if store.QEMUImg == "" {
 		found, err := exec.LookPath("qemu-img")
 		if err != nil {
 			return Store{}, platform.QEMUMissing("qemu-img", err)
 		}
-		qemuImg = found
+		store.QEMUImg = found
 	}
-	return Store{DataRoot: s.DataRoot, Repository: repository, QEMUImg: qemuImg, Runner: s.runner(), Progress: s.Progress}, nil
+	return store, nil
 }
 
 func (s Service) configuredRepository() (string, bool, error) {
@@ -80,7 +95,7 @@ func (s Service) List(ctx context.Context) ([]Entry, ManifestState, error) {
 	entries := session.Entries()
 	// Listing is metadata-only. A stale or foreign-architecture local alias must
 	// not make the entire catalog undiscoverable; info/pull perform byte checks.
-	registry, err := (Store{DataRoot: s.DataRoot}).readLocalAliases()
+	registry, err := s.metadataStore("").readLocalAliases()
 	if err != nil {
 		return nil, ManifestState{}, err
 	}
@@ -256,5 +271,5 @@ func (s Service) pruneAllWithCatalog(ctx context.Context, apply bool, catalogOve
 		}
 		return entries, nil
 	}
-	return store.PruneWithReferenceLock(ctx, apply, filepath.Join(s.DataRoot, "locks", "allocator.lock"), resolve)
+	return store.PruneWithReferenceLock(ctx, apply, s.ReferenceLockPath, resolve)
 }

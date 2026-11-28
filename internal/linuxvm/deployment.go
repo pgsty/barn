@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
+	"github.com/pgsty/barn/internal/disk"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/lock"
@@ -289,4 +290,40 @@ func NodeImageReferences(dataRoot string) ([]image.Entry, error) {
 		}
 	}
 	return references, nil
+}
+
+// CheckImageCacheInUse returns an image.CacheReferenceCheck that refuses to
+// quarantine a damaged cache file while any deployment node has an unresolved
+// transaction or still references the backing file by digest, alias/release, or
+// qcow2 backing path.
+func CheckImageCacheInUse(dataRoot string) image.CacheReferenceCheck {
+	return func(ctx context.Context, entry image.Entry, cachePath string, inspect func(context.Context, string) (disk.Info, error)) error {
+		store := state.Store{Root: dataRoot}
+		nodes, err := os.ReadDir(filepath.Join(dataRoot, "nodes"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		for _, node := range nodes {
+			if _, err := store.ReadTransaction(node.Name()); !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("cannot replace cached image while node %s has an unresolved transaction", node.Name())
+			}
+			recorded, err := store.ReadNode(node.Name())
+			if err != nil {
+				return fmt.Errorf("cannot establish image references for node %s: %w", node.Name(), err)
+			}
+			// Catalog metadata may have changed since an overlay was created. Match
+			// the logical artifact as well as its digest before moving a backing file.
+			if recorded.Image.Digest == entry.SHA256 || recorded.Image.Alias == entry.Alias && recorded.Image.Release == entry.Release {
+				return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", node.Name())
+			}
+			base, err := inspect(ctx, recorded.RootDisk)
+			if err != nil {
+				return fmt.Errorf("cannot establish backing file for node %s: %w", node.Name(), err)
+			}
+			if base.FullBackingFilename == cachePath {
+				return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", node.Name())
+			}
+		}
+		return nil
+	}
 }

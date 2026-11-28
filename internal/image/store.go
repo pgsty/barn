@@ -55,13 +55,19 @@ type Metadata struct {
 	ImportedAt   time.Time `json:"imported_at"`
 }
 
+// CacheReferenceCheck verifies that no deployment node still references entry
+// or cachePath before a damaged cache file is quarantined.
+type CacheReferenceCheck func(ctx context.Context, entry Entry, cachePath string, inspect func(context.Context, string) (disk.Info, error)) error
+
 type Store struct {
-	DataRoot   string
-	Repository string
-	QEMUImg    string
-	Runner     execx.Runner
-	HTTPClient *http.Client
-	Progress   activity.Reporter
+	DataRoot          string
+	Repository        string
+	QEMUImg           string
+	Runner            execx.Runner
+	HTTPClient        *http.Client
+	Progress          activity.Reporter
+	ReferenceLockPath string
+	CheckCacheInUse   CacheReferenceCheck
 }
 
 func displayActivitySource(source string) string {
@@ -199,6 +205,110 @@ func digestFile(pathname string) (string, int64, error) {
 
 func (s Store) manager() disk.Manager { return disk.Manager{QEMUImg: s.QEMUImg, Runner: s.Runner} }
 
+type familyDir struct {
+	name  string
+	path  string
+	files []os.DirEntry
+}
+
+// listFamilyDirs enumerates verified image family subdirectories under
+// imagesRoot(), skipping non-image directories (and "local" when includeLocal
+// is false). Shared by cache pruning and cached-image update discovery.
+func (s Store) listFamilyDirs(includeLocal bool) ([]familyDir, error) {
+	roots, err := os.ReadDir(s.imagesRoot())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dirs := make([]familyDir, 0, len(roots))
+	for _, root := range roots {
+		family := root.Name()
+		if _, skip := nonImageRoots[family]; skip {
+			continue
+		}
+		if !includeLocal && family == "local" {
+			continue
+		}
+		if !catalogName.MatchString(family) {
+			continue
+		}
+		rootPath := filepath.Join(s.imagesRoot(), family)
+		rootInfo, statErr := os.Lstat(rootPath)
+		if statErr != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 || rootInfo.Mode().Perm()&0o022 != 0 {
+			return nil, fmt.Errorf("image family directory is unsafe: %s", rootPath)
+		}
+		files, readErr := os.ReadDir(rootPath)
+		if readErr != nil {
+			return nil, readErr
+		}
+		dirs = append(dirs, familyDir{name: family, path: rootPath, files: files})
+	}
+	return dirs, nil
+}
+
+func (s Store) inspectAndValidateBase(ctx context.Context, pathname string, entry Entry, label string) (disk.Info, error) {
+	imageInfo, err := s.manager().Inspect(ctx, pathname)
+	if err != nil {
+		return disk.Info{}, err
+	}
+	if err := disk.ValidateBase(imageInfo); err != nil {
+		return disk.Info{}, err
+	}
+	if entry.VirtualSize > 0 && imageInfo.VirtualSize != entry.VirtualSize {
+		return disk.Info{}, fmt.Errorf("%w: %s virtual size mismatch: got %d want %d", ErrIntegrity, label, imageInfo.VirtualSize, entry.VirtualSize)
+	}
+	return imageInfo, nil
+}
+
+func copyAndHashToTemp(source, directory, pattern string, mode os.FileMode, limit int64) (string, string, int64, error) {
+	info, err := os.Lstat(source)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", "", 0, fmt.Errorf("source must be a regular non-symlink file: %s", source)
+	}
+	if info.Size() > limit {
+		return "", "", 0, fmt.Errorf("source %s exceeds size limit %d", source, limit)
+	}
+	in, err := os.Open(source)
+	if err != nil {
+		return "", "", 0, err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.CreateTemp(directory, pattern)
+	if err != nil {
+		return "", "", 0, err
+	}
+	tempPath := out.Name()
+	cleanup := func() {
+		_ = out.Close()
+		_ = os.Remove(tempPath)
+	}
+	if err := out.Chmod(mode); err != nil {
+		cleanup()
+		return "", "", 0, err
+	}
+	hash := sha256.New()
+	written, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, limit+1))
+	if err != nil {
+		cleanup()
+		return "", "", written, err
+	}
+	if written > limit {
+		cleanup()
+		return "", "", written, fmt.Errorf("source %s grew past limit %d", source, limit)
+	}
+	if err := out.Sync(); err != nil {
+		cleanup()
+		return "", "", written, err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tempPath)
+		return "", "", written, err
+	}
+	return tempPath, hex.EncodeToString(hash.Sum(nil)), written, nil
+}
+
 func validateEntryIdentity(entry Entry) error {
 	if !digestPattern.MatchString(entry.SHA256) || entry.Format != "qcow2" || !validStoreFile(entry.CacheFile) {
 		return errors.New("catalog image digest, format, or local cache file is invalid")
@@ -237,40 +347,33 @@ func (s Store) ValidateCached(ctx context.Context, entry Entry) (string, Metadat
 	if entry.ArtifactSize > 0 && size != entry.ArtifactSize {
 		return "", Metadata{}, fmt.Errorf("%w: local image size mismatch: got %d want %d", ErrIntegrity, size, entry.ArtifactSize)
 	}
-	imageInfo, err := s.manager().Inspect(ctx, pathname)
+	imageInfo, err := s.inspectAndValidateBase(ctx, pathname, entry, "local image")
 	if err != nil {
 		return "", Metadata{}, err
-	}
-	if err := disk.ValidateBase(imageInfo); err != nil {
-		return "", Metadata{}, err
-	}
-	if entry.VirtualSize > 0 && imageInfo.VirtualSize != entry.VirtualSize {
-		return "", Metadata{}, fmt.Errorf("%w: local image virtual size mismatch: got %d want %d", ErrIntegrity, imageInfo.VirtualSize, entry.VirtualSize)
 	}
 	metadata := Metadata{Schema: MetadataSchema, Digest: actual, Format: "qcow2", VirtualSize: imageInfo.VirtualSize, ArtifactSize: size, Source: "local:" + pathname, ImportedAt: info.ModTime().UTC()}
 	return pathname, metadata, nil
 }
 
-func (s Store) publish(ctx context.Context, tempPath string, entry Entry, source string, artifactSize int64) (string, Metadata, error) {
-	actual, size, err := digestFileWithProgress(tempPath, s.Progress, activity.Event{
-		Phase:   "image-verify",
-		Message: fmt.Sprintf("Verifying downloaded image %s %s (%s)", entry.Alias, entry.Release, entry.Arch),
-	})
-	if err != nil {
-		return "", Metadata{}, err
+func (s Store) publish(ctx context.Context, tempPath string, entry Entry, source string, artifactSize int64, verifiedDigest string) (string, Metadata, error) {
+	actual := verifiedDigest
+	size := artifactSize
+	if actual == "" {
+		var err error
+		actual, size, err = digestFileWithProgress(tempPath, s.Progress, activity.Event{
+			Phase:   "image-verify",
+			Message: fmt.Sprintf("Verifying downloaded image %s %s (%s)", entry.Alias, entry.Release, entry.Arch),
+		})
+		if err != nil {
+			return "", Metadata{}, err
+		}
 	}
 	if actual != entry.SHA256 || size != artifactSize || (entry.ArtifactSize > 0 && size != entry.ArtifactSize) {
 		return "", Metadata{}, fmt.Errorf("%w: copied or downloaded image digest/size does not match catalog", ErrIntegrity)
 	}
-	imageInfo, err := s.manager().Inspect(ctx, tempPath)
+	imageInfo, err := s.inspectAndValidateBase(ctx, tempPath, entry, "copied or downloaded image")
 	if err != nil {
 		return "", Metadata{}, err
-	}
-	if err := disk.ValidateBase(imageInfo); err != nil {
-		return "", Metadata{}, err
-	}
-	if entry.VirtualSize > 0 && imageInfo.VirtualSize != entry.VirtualSize {
-		return "", Metadata{}, fmt.Errorf("%w: copied or downloaded image virtual size does not match catalog", ErrIntegrity)
 	}
 	if err := os.Chmod(tempPath, 0o444); err != nil {
 		return "", Metadata{}, err
@@ -300,6 +403,9 @@ func (s Store) Import(ctx context.Context, source, expectedDigest string) (_ str
 	absSource, err = filepath.EvalSymlinks(absSource)
 	if err != nil {
 		return "", Metadata{}, fmt.Errorf("resolve image %s: %w", source, err)
+	}
+	if expectedDigest == "" && !qcow2File(absSource) {
+		return "", Metadata{}, failure.New(failure.Usage, fmt.Errorf("%s is not a qcow2 image", absSource))
 	}
 	digest, sourceSize, err := digestFile(absSource)
 	if err != nil {
@@ -334,7 +440,7 @@ func (s Store) Import(ctx context.Context, source, expectedDigest string) (_ str
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", Metadata{}, err
 	}
-	tempPath, copied, err := fsutil.CopyToTemp(absSource, directory, ".import-*.partial", 0o600, sourceSize)
+	tempPath, copiedDigest, copied, err := copyAndHashToTemp(absSource, directory, ".import-*.partial", 0o600, sourceSize)
 	if err != nil {
 		return "", Metadata{}, err
 	}
@@ -347,7 +453,7 @@ func (s Store) Import(ctx context.Context, source, expectedDigest string) (_ str
 	if copied != sourceSize {
 		return "", Metadata{}, errors.New("local image changed while importing")
 	}
-	pathname, metadata, err := s.publish(ctx, tempPath, entry, "local:"+absSource, copied)
+	pathname, metadata, err := s.publish(ctx, tempPath, entry, "local:"+absSource, copied, copiedDigest)
 	if err == nil {
 		keep = true
 	}
@@ -675,13 +781,18 @@ func (s Store) Pull(ctx context.Context, entry Entry) (_ string, _ Metadata, ret
 	if err != nil {
 		return "", Metadata{}, err
 	}
-	if err := s.repairCachePermissions(ctx, entry); err != nil {
+	if repairedPath, repairedMetadata, repaired, err := s.repairCachePermissions(ctx, entry); err != nil {
 		if !errors.Is(err, ErrIntegrity) {
 			return "", Metadata{}, err
 		}
 		if quarantineErr := s.quarantineCache(ctx, entry); quarantineErr != nil {
 			return "", Metadata{}, errors.Join(err, quarantineErr)
 		}
+	} else if repaired {
+		s.Progress.Report(activity.Event{
+			Phase: "image-ready", Message: fmt.Sprintf("Using cached image %s %s (%s)", entry.Alias, entry.Release, entry.Arch), Done: true,
+		})
+		return repairedPath, repairedMetadata, nil
 	}
 	if target, metadata, err := s.ValidateCached(ctx, entry); err == nil {
 		s.Progress.Report(activity.Event{
@@ -737,7 +848,7 @@ func (s Store) Pull(ctx context.Context, entry Entry) (_ string, _ Metadata, ret
 			}
 			continue
 		}
-		pathname, metadata, publishErr := s.publish(ctx, tempPath, entry, candidate.kind+":"+candidate.source, copied)
+		pathname, metadata, publishErr := s.publish(ctx, tempPath, entry, candidate.kind+":"+candidate.source, copied, "")
 		if publishErr == nil {
 			s.Progress.Report(activity.Event{
 				Phase: "image-ready", Message: fmt.Sprintf("Image %s %s (%s) is ready", entry.Alias, entry.Release, entry.Arch), Done: true,

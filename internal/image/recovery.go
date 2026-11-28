@@ -3,6 +3,7 @@ package image
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,10 +16,8 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
-	"github.com/pgsty/barn/internal/disk"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/lock"
-	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/webclient"
 )
 
@@ -28,46 +27,23 @@ type sourceHTTPError struct {
 }
 
 func (s Store) quarantineCache(ctx context.Context, entry Entry) (returnErr error) {
-	lockContext, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	held, err := lock.Acquire(lockContext, filepath.Join(s.DataRoot, "locks", "allocator.lock"), false)
-	if err != nil {
-		return err
-	}
-	defer func() { returnErr = lock.JoinRelease(returnErr, held, "cache recovery allocator lock") }()
-	store := state.Store{Root: s.DataRoot}
-	nodes, err := os.ReadDir(filepath.Join(s.DataRoot, "nodes"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	for _, node := range nodes {
-		if _, err := store.ReadTransaction(node.Name()); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("cannot replace cached image while node %s has an unresolved transaction", node.Name())
-		}
-		recorded, err := store.ReadNode(node.Name())
-		if err != nil {
-			return fmt.Errorf("cannot establish image references for node %s: %w", node.Name(), err)
-		}
-		// Catalog metadata may have changed since an overlay was created. Match
-		// the logical artifact as well as its digest before moving a backing file.
-		if recorded.Image.Digest == entry.SHA256 || recorded.Image.Alias == entry.Alias && recorded.Image.Release == entry.Release {
-			return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", node.Name())
-		}
-		base, err := s.manager().Inspect(ctx, recorded.RootDisk)
-		if err != nil {
-			return fmt.Errorf("cannot establish backing file for node %s: %w", node.Name(), err)
-		}
-		path, err := s.Path(entry)
+	if s.ReferenceLockPath != "" {
+		lockContext, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		held, err := lock.Acquire(lockContext, s.ReferenceLockPath, false)
 		if err != nil {
 			return err
 		}
-		if base.FullBackingFilename == path {
-			return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", node.Name())
-		}
+		defer func() { returnErr = lock.JoinRelease(returnErr, held, "cache recovery allocator lock") }()
 	}
 	path, err := s.Path(entry)
 	if err != nil {
 		return err
+	}
+	if s.CheckCacheInUse != nil {
+		if err := s.CheckCacheInUse(ctx, entry, path, s.manager().Inspect); err != nil {
+			return err
+		}
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -112,14 +88,22 @@ func retryDelay(err error, attempt int) time.Duration {
 }
 
 func officialFallback(repository string) string {
-	switch strings.TrimSuffix(repository, "/") {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(repository), "/")
+	switch trimmed {
 	case strings.TrimSuffix(DefaultRepositoryURL, "/"):
 		return MirrorRepositoryURL
 	case strings.TrimSuffix(MirrorRepositoryURL, "/"):
 		return DefaultRepositoryURL
-	default:
-		return ""
 	}
+	if DefaultRepositoryURL == GlobalRepositoryURL && MirrorRepositoryURL == ChinaRepositoryURL {
+		if canonical, ok := canonicalOfficialEndpoint(repository); ok {
+			if canonical == GlobalRepositoryURL {
+				return MirrorRepositoryURL
+			}
+			return DefaultRepositoryURL
+		}
+	}
+	return ""
 }
 
 func (s Store) stageWithRetry(ctx context.Context, source, directory string, entry Entry) (string, int64, error) {
@@ -147,61 +131,62 @@ func (s Store) stageWithRetry(ctx context.Context, source, directory string, ent
 
 // Only fix permissions after proving the bytes and the owned file descriptor.
 // Corrupt or shared backing files must never be made usable by skipping checks.
-func (s Store) repairCachePermissions(ctx context.Context, entry Entry) error {
+// Returns repaired=true with verified metadata when a writable cache file was
+// proven intact and hardened to 0444, avoiding a second multi-GB hash pass.
+func (s Store) repairCachePermissions(ctx context.Context, entry Entry) (string, Metadata, bool, error) {
 	path, err := s.Path(entry)
 	if err != nil {
-		return err
+		return "", Metadata{}, false, err
 	}
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return "", Metadata{}, false, nil
 	}
 	if err != nil {
-		return err
+		return "", Metadata{}, false, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
-		return nil
+		return "", Metadata{}, false, nil
 	}
 	handle, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return err
+		return "", Metadata{}, false, err
 	}
 	defer func() { _ = handle.Close() }()
 	opened, err := handle.Stat()
 	if err != nil {
-		return err
+		return "", Metadata{}, false, err
 	}
 	metadata, ok := opened.Sys().(*syscall.Stat_t)
 	if !ok || metadata.Uid != uint32(os.Getuid()) || metadata.Nlink != 1 || !os.SameFile(info, opened) {
-		return errors.New("cache permission repair requires an owned, unshared regular file")
+		return "", Metadata{}, false, errors.New("cache permission repair requires an owned, unshared regular file")
 	}
 	hash := sha256.New()
 	if opened.Size() > MaxArtifactSize {
-		return errors.New("cached image size exceeds supported byte counter range")
+		return "", Metadata{}, false, errors.New("cached image size exceeds supported byte counter range")
 	}
 	size, err := activity.CopyWithProgress(hash, handle, opened.Size()+1, s.Progress, activity.Event{Phase: "image-verify", Message: "Checking cache permissions and image bytes", TotalBytes: opened.Size()})
 	if err != nil {
-		return err
+		return "", Metadata{}, false, err
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return "", Metadata{}, false, ctx.Err()
 	}
-	if fmt.Sprintf("%x", hash.Sum(nil)) != entry.SHA256 || entry.ArtifactSize > 0 && size != entry.ArtifactSize {
-		return fmt.Errorf("%w: cached image bytes differ from the catalog", ErrIntegrity)
+	actual := hex.EncodeToString(hash.Sum(nil))
+	if actual != entry.SHA256 || entry.ArtifactSize > 0 && size != entry.ArtifactSize {
+		return "", Metadata{}, false, fmt.Errorf("%w: cached image bytes differ from the catalog", ErrIntegrity)
 	}
-	imageInfo, err := s.manager().Inspect(ctx, path)
+	imageInfo, err := s.inspectAndValidateBase(ctx, path, entry, "cached")
 	if err != nil {
-		return err
-	}
-	if err := disk.ValidateBase(imageInfo); err != nil {
-		return err
-	}
-	if entry.VirtualSize > 0 && imageInfo.VirtualSize != entry.VirtualSize {
-		return fmt.Errorf("%w: cached virtual size differs from the catalog", ErrIntegrity)
+		return "", Metadata{}, false, err
 	}
 	current, err := os.Lstat(path)
 	if err != nil || !os.SameFile(opened, current) {
-		return errors.New("cached image changed during permission repair")
+		return "", Metadata{}, false, errors.New("cached image changed during permission repair")
 	}
-	return handle.Chmod(0o444)
+	if err := handle.Chmod(0o444); err != nil {
+		return "", Metadata{}, false, err
+	}
+	verified := Metadata{Schema: MetadataSchema, Digest: actual, Format: "qcow2", VirtualSize: imageInfo.VirtualSize, ArtifactSize: size, Source: "local:" + path, ImportedAt: current.ModTime().UTC()}
+	return path, verified, true, nil
 }

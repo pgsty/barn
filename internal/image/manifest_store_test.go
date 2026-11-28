@@ -506,10 +506,15 @@ func TestExplicitUnsignedLocalRepositoriesKeepIndependentHighWaterState(t *testi
 
 func TestOfficialMirrorInheritsEmbeddedHighWaterMark(t *testing.T) {
 	t.Parallel()
-	manager := ManifestManager{DataRoot: filepath.Join(t.TempDir(), "data"), Repository: ChinaRepositoryURL, Keys: testManifestRoots(t)}
-	path := signedCatalog(t, t.TempDir(), EmbeddedManifestVersion-1, privateKey(t, developmentPrivateRoot1), nil)
-	if _, err := manager.Sync(context.Background(), path, false); err == nil || !strings.Contains(err.Error(), "below accepted high-water mark") {
-		t.Fatalf("old official mirror catalog was accepted: %v", err)
+	for _, repo := range []string{ChinaRepositoryURL, "https://repo.pigsty.cc:443/barn/"} {
+		manager := ManifestManager{DataRoot: filepath.Join(t.TempDir(), "data"), Repository: repo, Keys: testManifestRoots(t)}
+		path := signedCatalog(t, t.TempDir(), EmbeddedManifestVersion-1, privateKey(t, developmentPrivateRoot1), nil)
+		if _, err := manager.Sync(context.Background(), path, false); err == nil || !strings.Contains(err.Error(), "below accepted high-water mark") {
+			t.Fatalf("old official mirror catalog (%s) was accepted: %v", repo, err)
+		}
+		if got := officialFallback(repo); got != DefaultRepositoryURL {
+			t.Fatalf("officialFallback(%q) = %q, want %q", repo, got, DefaultRepositoryURL)
+		}
 	}
 }
 

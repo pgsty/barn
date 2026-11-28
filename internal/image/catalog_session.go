@@ -77,7 +77,7 @@ func (session *CatalogSession) locate(ctx context.Context, alias, arch string) (
 	if !strings.HasPrefix(name, localAliasPrefix) {
 		return located{}, entryErr
 	}
-	registry, err := (Store{DataRoot: session.service.DataRoot}).readLocalAliases()
+	registry, err := session.service.metadataStore(session.repository).readLocalAliases()
 	if err != nil {
 		return located{}, fmt.Errorf("read local image registry: %w", err)
 	}
@@ -116,7 +116,7 @@ func (session *CatalogSession) InfoArch(ctx context.Context, alias, arch string)
 	}
 	// An absent cache is a metadata-only lookup. QEMU is needed only when
 	// there are image bytes to inspect; do not install tools just to browse.
-	cachePath, err := (Store{DataRoot: session.service.DataRoot}).Path(found.Entry)
+	cachePath, err := session.service.metadataStore(session.repository).Path(found.Entry)
 	if err != nil {
 		return Info{}, err
 	}

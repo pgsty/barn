@@ -27,7 +27,14 @@ func imageService(repository string, mirror bool, progress activity.Reporter) (i
 	if err != nil {
 		return image.Service{}, err
 	}
-	return image.Service{DataRoot: dataRoot, Repository: repository, Mirror: mirror, Progress: progress}, nil
+	return image.Service{
+		DataRoot:          dataRoot,
+		Repository:        repository,
+		Mirror:            mirror,
+		Progress:          progress,
+		ReferenceLockPath: state.AllocatorLockPath(dataRoot),
+		CheckCacheInUse:   linuxvm.CheckImageCacheInUse(dataRoot),
+	}, nil
 }
 
 // catalogOrigin names where the active catalog came from in words a user

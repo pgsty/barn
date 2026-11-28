@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -424,7 +423,14 @@ func (m *Manager) ensureImageSession() error {
 	if err != nil {
 		return err
 	}
-	service := image.Service{DataRoot: dataRoot, Repository: m.Repository, Runner: m.Runner, Progress: m.Progress}
+	service := image.Service{
+		DataRoot:          dataRoot,
+		Repository:        m.Repository,
+		Runner:            m.Runner,
+		Progress:          m.Progress,
+		ReferenceLockPath: state.AllocatorLockPath(dataRoot),
+		CheckCacheInUse:   CheckImageCacheInUse(dataRoot),
+	}
 	session, err := service.OpenCatalog()
 	if err != nil {
 		return err
@@ -945,7 +951,7 @@ func (m Manager) Up(ctx context.Context, requested spec.Resolved) (_ Status, ret
 	if err := validatePrivatePersistentDesired(deploymentValue, requested); err != nil {
 		return Status{}, err
 	}
-	allocator, err := waitForLock(ctx, filepath.Join(deploymentValue.Root, "locks", "allocator.lock"), false, m.Progress)
+	allocator, err := waitForLock(ctx, state.AllocatorLockPath(deploymentValue.Root), false, m.Progress)
 	if err != nil {
 		return Status{}, err
 	}

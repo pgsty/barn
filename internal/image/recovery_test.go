@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
-	"github.com/pgsty/barn/internal/state"
+	"github.com/pgsty/barn/internal/disk"
 )
 
 func TestCachePermissionRecoveryVerifiesBytes(t *testing.T) {
@@ -47,7 +47,7 @@ func TestCachePermissionRecoveryVerifiesBytes(t *testing.T) {
 	if err := os.WriteFile(path, []byte("damaged"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.repairCachePermissions(context.Background(), entry); !errors.Is(err, ErrIntegrity) {
+	if _, _, _, err := store.repairCachePermissions(context.Background(), entry); !errors.Is(err, ErrIntegrity) {
 		t.Fatalf("damaged bytes accepted: %v", err)
 	}
 }
@@ -89,7 +89,7 @@ func TestDamagedUnreferencedCacheIsPreservedAndFetchedAgain(t *testing.T) {
 	}
 }
 
-func TestCacheRecoveryPreservesReferencedBackingEvenAfterCatalogDigestChange(t *testing.T) {
+func TestCacheRecoveryPreservesReferencedBackingWhenGuardRejects(t *testing.T) {
 	t.Parallel()
 	store := testImageStore(t)
 	artifact := testHTTPArtifact(t)
@@ -105,13 +105,15 @@ func TestCacheRecoveryPreservesReferencedBackingEvenAfterCatalogDigestChange(t *
 	if err := os.WriteFile(path, []byte("damaged"), 0444); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
-	node := state.NodeState{Schema: state.NodeSchema, BarnVersion: "test", Node: "meta", VMUUID: "instance", Phase: state.Running, Generation: 1, SpecHash: "fixture", CreatedAt: now, UpdatedAt: now, Image: state.Image{Alias: entry.Alias, Release: entry.Release, Digest: strings.Repeat("a", 64)}}
-	if err := (state.Store{Root: store.DataRoot}).WriteNode(node); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.MkdirAll(filepath.Join(store.DataRoot, "locks"), 0700); err != nil {
 		t.Fatal(err)
+	}
+	store.ReferenceLockPath = filepath.Join(store.DataRoot, "locks", "allocator.lock")
+	store.CheckCacheInUse = func(_ context.Context, gotEntry Entry, gotPath string, _ func(context.Context, string) (disk.Info, error)) error {
+		if gotEntry.SHA256 != entry.SHA256 || gotPath != path {
+			t.Fatalf("guard args = (%s, %s), want (%s, %s)", gotEntry.SHA256, gotPath, entry.SHA256, path)
+		}
+		return errors.New("cached image is still referenced by node meta; its backing file was preserved")
 	}
 	if err := store.quarantineCache(context.Background(), entry); err == nil || !strings.Contains(err.Error(), "still referenced") {
 		t.Fatalf("referenced backing moved: %v", err)

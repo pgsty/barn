@@ -193,6 +193,10 @@ func writeJSON(path string, value any) error {
 
 func (s Store) deploymentPath() string { return filepath.Join(s.Root, "state.json") }
 
+// AllocatorLockPath returns the shared lock path coordinating deployment node
+// allocation with image cache pruning and damaged-cache recovery.
+func AllocatorLockPath(root string) string { return filepath.Join(root, "locks", "allocator.lock") }
+
 func (s Store) nodePath(name, filename string) (string, error) {
 	directory, err := s.NodeDir(name)
 	if err != nil {

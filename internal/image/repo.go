@@ -145,13 +145,14 @@ func (s RepoSpec) Validate() error {
 		return fmt.Errorf("repo.yaml default image %q does not exist", s.Defaults.Image)
 	}
 	names := make(map[string]struct{})
-	for name := range s.Images {
+	for _, name := range sortedKeys(s.Images) {
 		if !catalogName.MatchString(name) || reservedLocalNamespace(name) {
 			return fmt.Errorf("invalid or reserved repository image %q", name)
 		}
 		names[name] = struct{}{}
 	}
-	for name, imageRecord := range s.Images {
+	for _, name := range sortedKeys(s.Images) {
+		imageRecord := s.Images[name]
 		if imageRecord.Boot != "" && !validBoot(imageRecord.Boot) {
 			return fmt.Errorf("image %s has invalid boot mode %q", name, imageRecord.Boot)
 		}
@@ -167,7 +168,8 @@ func (s RepoSpec) Validate() error {
 			}
 			names[alias] = struct{}{}
 		}
-		for channel, version := range imageRecord.Channels {
+		for _, channel := range sortedKeys(imageRecord.Channels) {
+			version := imageRecord.Channels[channel]
 			if !channelName.MatchString(channel) || !releaseName.MatchString(version) {
 				return fmt.Errorf("image %s has invalid channel mapping %q -> %q", name, channel, version)
 			}
@@ -178,14 +180,16 @@ func (s RepoSpec) Validate() error {
 		if _, ok := imageRecord.Channels[s.Defaults.Channel]; !ok {
 			return fmt.Errorf("image %s has no default channel %s", name, s.Defaults.Channel)
 		}
-		for versionName, version := range imageRecord.Versions {
+		for _, versionName := range sortedKeys(imageRecord.Versions) {
+			version := imageRecord.Versions[versionName]
 			if !releaseName.MatchString(versionName) || len(version.Variants) == 0 {
 				return fmt.Errorf("image %s has invalid version %q", name, versionName)
 			}
 			if version.Status != "" && !validStatus(version.Status) {
 				return fmt.Errorf("image %s version %s has invalid status %q", name, versionName, version.Status)
 			}
-			for arch, variant := range version.Variants {
+			for _, arch := range sortedKeys(version.Variants) {
+				variant := version.Variants[arch]
 				if arch != "amd64" && arch != "arm64" {
 					return fmt.Errorf("image %s version %s has invalid architecture %s", name, versionName, arch)
 				}
@@ -212,9 +216,12 @@ func (s RepoSpec) Validate() error {
 
 func expectedRepoFiles(spec RepoSpec) (map[string]string, error) {
 	result := make(map[string]string)
-	for imageName, imageRecord := range spec.Images {
-		for versionName, version := range imageRecord.Versions {
-			for arch, variant := range version.Variants {
+	for _, imageName := range sortedKeys(spec.Images) {
+		imageRecord := spec.Images[imageName]
+		for _, versionName := range sortedKeys(imageRecord.Versions) {
+			version := imageRecord.Versions[versionName]
+			for _, arch := range sortedKeys(version.Variants) {
+				variant := version.Variants[arch]
 				filename, err := repoVariantFilename(imageName, versionName, arch, variant)
 				if err != nil {
 					return nil, err

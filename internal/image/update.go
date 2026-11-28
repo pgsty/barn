@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/platform"
 )
 
 // ImageUpdateOptions configures a catalog-and-cache update run.
@@ -108,50 +108,21 @@ func scanCachedImages(dataRoot string) (map[cachedImageKey][]string, error) {
 	if dataRoot == "" || !filepath.IsAbs(dataRoot) {
 		return nil, errors.New("image data root must be absolute")
 	}
-	imagesRoot := (Store{DataRoot: dataRoot}).imagesRoot()
-	roots, err := os.ReadDir(imagesRoot)
-	if errors.Is(err, os.ErrNotExist) {
-		return result, nil
-	}
+	dirs, err := (Store{DataRoot: dataRoot}).listFamilyDirs(false)
 	if err != nil {
 		return nil, err
 	}
-	for _, root := range roots {
-		family := root.Name()
-		if _, skip := nonImageRoots[family]; skip || family == "local" {
-			continue
-		}
-		rootPath := filepath.Join(imagesRoot, family)
-		rootInfo, statErr := os.Lstat(rootPath)
-		if statErr != nil {
-			return nil, statErr
-		}
-		if rootInfo.Mode()&os.ModeSymlink != 0 {
-			if catalogName.MatchString(family) {
-				return nil, fmt.Errorf("image family directory is unsafe: %s", rootPath)
-			}
-			continue
-		}
-		if !rootInfo.IsDir() || !catalogName.MatchString(family) {
-			continue
-		}
-		if rootInfo.Mode().Perm()&0o022 != 0 {
-			return nil, fmt.Errorf("image family directory is unsafe: %s", rootPath)
-		}
-		files, readErr := os.ReadDir(rootPath)
-		if readErr != nil {
-			return nil, readErr
-		}
-		for _, file := range files {
+	for _, dir := range dirs {
+		for _, file := range dir.files {
 			name := file.Name()
 			if stagingImageName(name) || quarantinedImageName(name) {
 				continue
 			}
-			release, arch, ok := parseCachedImageFilename(family, name)
+			release, arch, ok := parseCachedImageFilename(dir.name, name)
 			if !ok {
 				continue
 			}
-			fullPath := filepath.Join(rootPath, name)
+			fullPath := filepath.Join(dir.path, name)
 			info, fileStatErr := os.Lstat(fullPath)
 			if fileStatErr != nil {
 				return nil, fileStatErr
@@ -159,7 +130,7 @@ func scanCachedImages(dataRoot string) (map[cachedImageKey][]string, error) {
 			if !info.Mode().IsRegular() {
 				return nil, fmt.Errorf("managed image cache entry is not a regular non-symlink file: %s", fullPath)
 			}
-			key := cachedImageKey{alias: family, arch: arch}
+			key := cachedImageKey{alias: dir.name, arch: arch}
 			result[key] = append(result[key], release)
 		}
 	}
@@ -227,7 +198,7 @@ func prevalidateUpdateSelectors(selectors []string) ([]Reference, error) {
 	return parsed, nil
 }
 
-func buildUpdateTargets(catalog Catalog, cached map[cachedImageKey][]string, parsedSelectors []Reference, archFilter string) ([]updateTarget, error) {
+func buildUpdateTargets(catalog Catalog, cached map[cachedImageKey][]string, parsedSelectors []Reference, archFilter, defaultArch string) ([]updateTarget, error) {
 	if len(parsedSelectors) == 0 {
 		keys := make([]cachedImageKey, 0, len(cached))
 		for key := range cached {
@@ -307,7 +278,7 @@ func buildUpdateTargets(catalog Catalog, cached map[cachedImageKey][]string, par
 				}
 			}
 			if len(arches) == 0 {
-				arches = []string{runtime.GOARCH}
+				arches = []string{defaultArch}
 			}
 		}
 		for _, arch := range arches {
@@ -411,7 +382,11 @@ func (s Service) UpdateImages(ctx context.Context, options ImageUpdateOptions) (
 	if err != nil {
 		return report, err
 	}
-	targets, err := buildUpdateTargets(catalog, cached, parsedSelectors, options.Arch)
+	profile, err := platform.Native()
+	if err != nil {
+		return report, err
+	}
+	targets, err := buildUpdateTargets(catalog, cached, parsedSelectors, options.Arch, profile.Arch)
 	if err != nil {
 		return report, err
 	}
@@ -424,7 +399,7 @@ func (s Service) UpdateImages(ctx context.Context, options ImageUpdateOptions) (
 		}
 	}
 
-	store := Store{DataRoot: s.DataRoot, Progress: s.Progress}
+	store := s.metadataStore(update.Repository)
 	if !options.DryRun && needsStore {
 		store, err = s.store(update.Repository)
 		if err != nil {
