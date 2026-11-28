@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qmp"
 	"github.com/pgsty/barn/internal/runtimepath"
@@ -40,18 +39,15 @@ func recordProcess(value process.Identity) state.ProcessIdentity {
 // observeProcess classifies whatever holds pid now against the node's
 // recorded QEMU. Any other PID (a pidfile's) has no recorded start time, so
 // only a non-QEMU executable proves it foreign.
-func observeProcess(ctx context.Context, runner execx.Runner, node state.NodeState, pid int) process.Verdict {
+func observeProcess(node state.NodeState, pid int) process.Verdict {
 	if pid != node.Process.PID {
-		return process.Observe(ctx, runner, process.Identity{PID: pid, Executable: node.Invocation.Binary}, node.Invocation)
+		return process.Observe(process.Identity{PID: pid, Executable: node.Invocation.Binary}, node.Invocation)
 	}
 	recorded := process.Identity{PID: pid, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
-	return process.Observe(ctx, runner, recorded, node.Invocation)
+	return process.Observe(recorded, node.Invocation)
 }
 
-func captureRuntimeProcess(ctx context.Context, runner execx.Runner, node state.NodeState) (process.Identity, error) {
-	if runner == nil {
-		return process.Identity{}, errors.New("runtime process capture requires a command runner")
-	}
+func captureRuntimeProcess(node state.NodeState) (process.Identity, error) {
 	if err := runtimepath.Validate(node.Runtime.Directory, node.Node, os.Getuid()); err != nil {
 		return process.Identity{}, err
 	}
@@ -70,14 +66,14 @@ func captureRuntimeProcess(ctx context.Context, runner execx.Runner, node state.
 	if err != nil || pid <= 0 || !process.Alive(pid) {
 		return process.Identity{}, errors.New("runtime pidfile does not identify a live process")
 	}
-	identity, err := process.Capture(ctx, runner, node.Invocation, pid)
+	identity, err := process.Capture(node.Invocation, pid)
 	if err != nil {
 		return process.Identity{}, err
 	}
 	if identity.ArgvHash != process.ExpectedArgvHash(node.Invocation) {
 		return process.Identity{}, errors.New("runtime process command does not match the persisted invocation")
 	}
-	second, err := process.Capture(ctx, runner, node.Invocation, pid)
+	second, err := process.Capture(node.Invocation, pid)
 	if err != nil || second != identity {
 		return process.Identity{}, errors.New("runtime process identity changed during capture")
 	}
@@ -87,14 +83,11 @@ func captureRuntimeProcess(ctx context.Context, runner execx.Runner, node state.
 // RuntimeIdentityAuditor audits by authority order: matching QMP name+UUID,
 // then the full process identity tuple, then the pidfile. A live-but-unproven
 // runtime is an error.
-func RuntimeIdentityAuditor(runner execx.Runner, timeout time.Duration) RuntimeAuditor {
+func RuntimeIdentityAuditor(timeout time.Duration) RuntimeAuditor {
 	if timeout <= 0 {
 		timeout = time.Second
 	}
 	return func(ctx context.Context, node state.NodeState) (Observation, error) {
-		if runner == nil {
-			return Observation{}, errors.New("runtime identity auditor requires a command runner")
-		}
 		if node.Runtime.QMP == "" {
 			return Observation{Node: node.Node, Authority: "dead", Evidence: "node has no runtime paths"}, nil
 		}
@@ -122,12 +115,12 @@ func RuntimeIdentityAuditor(runner execx.Runner, timeout time.Duration) RuntimeA
 			}
 		}
 		recorded := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
-		if completeProcess(node.Process) && process.MatchesLive(ctx, runner, recorded, node.Invocation) {
+		if completeProcess(node.Process) && process.MatchesLive(recorded, node.Invocation) {
 			return Observation{Node: node.Node, Live: true, Authority: "process", Evidence: "matching executable, start time, and argv identity"}, nil
 		}
 		processEvidence := "recorded process identity is dead"
 		if node.Process.PID > 0 {
-			switch observeProcess(ctx, runner, node, node.Process.PID) {
+			switch observeProcess(node, node.Process.PID) {
 			case process.Unknown, process.Ours:
 				return Observation{}, fmt.Errorf("node %s recorded PID %d is alive but its identity cannot be verified", node.Node, node.Process.PID)
 			case process.Foreign:
@@ -147,7 +140,7 @@ func RuntimeIdentityAuditor(runner execx.Runner, timeout time.Duration) RuntimeA
 			if parseErr != nil || pid <= 0 {
 				return Observation{}, fmt.Errorf("node %s pidfile is malformed", node.Node)
 			}
-			switch observeProcess(ctx, runner, node, pid) {
+			switch observeProcess(node, pid) {
 			case process.Dead:
 				pidEvidence = fmt.Sprintf("pidfile PID %d is dead", pid)
 			case process.Foreign:

@@ -141,7 +141,7 @@ func startResizeProcess(t *testing.T, node *state.NodeState) {
 	if ready, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || ready != "ready\n" {
 		t.Fatalf("resize process not ready: %q %v", ready, err)
 	}
-	identity, err := process.Capture(context.Background(), resizeGuestRunner{}, node.Invocation, child.Process.Pid)
+	identity, err := process.Capture(node.Invocation, child.Process.Pid)
 	if err != nil {
 		t.Fatal(err)
 	}

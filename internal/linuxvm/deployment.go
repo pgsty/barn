@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
-	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/lock"
@@ -208,7 +207,7 @@ func DeploymentInUse(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	audit := RuntimeIdentityAuditor(execx.OSRunner{Timeout: 15 * time.Second, OutputLimit: 1 << 20}, time.Second)
+	audit := RuntimeIdentityAuditor(time.Second)
 	for _, entry := range entries {
 		node, readErr := store.ReadNode(entry.Name())
 		if readErr != nil {

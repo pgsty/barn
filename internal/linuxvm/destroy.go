@@ -336,7 +336,7 @@ func (m Manager) collectDestroyTargets(ctx context.Context, deploymentValue Depl
 			return destroyTargets{}, interruptedPhaseError(node)
 		}
 		identityValue := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
-		if process.MatchesLive(ctx, m.runner(), identityValue, node.Invocation) || process.Alive(node.Process.PID) {
+		if process.MatchesLive(identityValue, node.Invocation) || process.Alive(node.Process.PID) {
 			return destroyTargets{}, fmt.Errorf("will not destroy node %s while its QEMU process is running", node.Node)
 		}
 		if err := checkRuntimeUnused(node); err != nil {

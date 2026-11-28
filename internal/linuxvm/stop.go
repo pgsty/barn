@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
-	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/runtimepath"
@@ -73,7 +72,7 @@ func checkRuntimeUnused(node state.NodeState) error {
 	}
 	if data, err := os.ReadFile(node.Runtime.PIDFile); err == nil {
 		pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-		if verdict := observeProcess(context.Background(), execx.OSRunner{Timeout: 5 * time.Second}, node, pid); pid > 0 && verdict != process.Dead && verdict != process.Foreign {
+		if verdict := observeProcess(node, pid); pid > 0 && verdict != process.Dead && verdict != process.Foreign {
 			return fmt.Errorf("node %s runtime pidfile still refers to live process %d", node.Node, pid)
 		}
 	}

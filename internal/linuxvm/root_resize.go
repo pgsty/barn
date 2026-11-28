@@ -287,7 +287,7 @@ func (m Manager) buildRootResizeActions(ctx context.Context, deployment Deployme
 			if err != nil {
 				return err
 			}
-			observation, err := RuntimeIdentityAuditor(m.runner(), time.Second)(ctx, node)
+			observation, err := RuntimeIdentityAuditor(time.Second)(ctx, node)
 			if err != nil {
 				return err
 			}

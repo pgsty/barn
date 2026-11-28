@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/state"
@@ -337,7 +336,7 @@ func TestStatusResumesAnInterruptedStopWhoseProcessStillRuns(t *testing.T) {
 	node.Invocation = qemu.Invocation{Binary: sleep, Args: []string{"31"}}
 	var identity process.Identity
 	for attempt := 0; attempt < 100; attempt++ {
-		if identity, err = process.Capture(context.Background(), execx.OSRunner{}, node.Invocation, survivor.Process.Pid); err == nil {
+		if identity, err = process.Capture(node.Invocation, survivor.Process.Pid); err == nil {
 			break
 		}
 	}

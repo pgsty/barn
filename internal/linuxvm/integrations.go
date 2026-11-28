@@ -129,7 +129,7 @@ func (m Manager) ConnectionsLocked(ctx context.Context, deploymentValue Deployme
 		if err := lifecycle.ValidateIdentity(ctx, node.Runtime.QMP, node.Node, node.VMUUID); err != nil {
 			return nil, fmt.Errorf("node %s QMP identity does not match: %w", node.Node, err)
 		}
-		if !process.MatchesLive(ctx, m.runner(), identity, node.Invocation) {
+		if !process.MatchesLive(identity, node.Invocation) {
 			return nil, fmt.Errorf("node %s recorded process identity does not match", node.Node)
 		}
 		connections = append(connections, Connection{

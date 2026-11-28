@@ -4,7 +4,6 @@ package process
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -15,7 +14,6 @@ import (
 	"regexp"
 	"syscall"
 
-	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/qemu"
 )
 
@@ -49,9 +47,9 @@ func hashArgv(argv []string) string {
 }
 
 // Capture records a locale- and timezone-independent process birth identity.
-func Capture(ctx context.Context, runner execx.Runner, invocation qemu.Invocation, pid int) (Identity, error) {
-	if runner == nil || pid <= 0 {
-		return Identity{}, errors.New("process runner and positive PID are required")
+func Capture(invocation qemu.Invocation, pid int) (Identity, error) {
+	if pid <= 0 {
+		return Identity{}, errors.New("positive PID is required")
 	}
 	argv, err := processArgv(pid)
 	if err != nil {
@@ -87,14 +85,14 @@ func Alive(pid int) bool {
 	return err == nil || errors.Is(err, os.ErrPermission)
 }
 
-func MatchesLive(ctx context.Context, runner execx.Runner, identity Identity, invocation qemu.Invocation) bool {
+func MatchesLive(identity Identity, invocation qemu.Invocation) bool {
 	if !Alive(identity.PID) || identity.Executable == "" || identity.Started == "" || identity.ArgvHash == "" {
 		return false
 	}
 	if !numericStartPattern.MatchString(identity.Started) {
 		return false
 	}
-	current, err := Capture(ctx, runner, invocation, identity.PID)
+	current, err := Capture(invocation, identity.PID)
 	return err == nil && current == identity
 }
 
@@ -112,11 +110,11 @@ const (
 // proves reuse (any PID's start time is readable, even after a reboot); only
 // an unreadable live process stays Unknown, and callers keep refusing to act
 // on it.
-func Observe(ctx context.Context, runner execx.Runner, identity Identity, invocation qemu.Invocation) Verdict {
+func Observe(identity Identity, invocation qemu.Invocation) Verdict {
 	if !Alive(identity.PID) {
 		return Dead
 	}
-	if MatchesLive(ctx, runner, identity, invocation) {
+	if MatchesLive(identity, invocation) {
 		return Ours
 	}
 	if numericStartPattern.MatchString(identity.Started) {

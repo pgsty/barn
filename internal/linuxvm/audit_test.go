@@ -3,7 +3,6 @@ package linuxvm
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,15 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/state"
 )
-
-type rejectingAuditRunner struct{}
-
-func (rejectingAuditRunner) Run(context.Context, string, ...string) (execx.Result, error) {
-	return execx.Result{}, errors.New("runner should not be called")
-}
 
 func auditNodeFixture() state.NodeState {
 	return state.NodeState{Node: "meta", VMUUID: "11111111-1111-4111-8111-111111111111"}
@@ -75,7 +67,7 @@ func TestRuntimeIdentityAuditorQMPFirstAuthority(t *testing.T) {
 	node := auditNodeFixture()
 	node.Runtime = state.RuntimePaths{Directory: directory, QMP: filepath.Join(directory, "qmp.sock"), PIDFile: filepath.Join(directory, "qemu.pid")}
 	serveQMPIdentity(t, node.Runtime.QMP, node.Node, node.VMUUID)
-	observation, err := RuntimeIdentityAuditor(rejectingAuditRunner{}, time.Second)(context.Background(), node)
+	observation, err := RuntimeIdentityAuditor(time.Second)(context.Background(), node)
 	if err != nil || !observation.Live || observation.Authority != "qmp" {
 		t.Fatalf("QMP observation = %#v, %v", observation, err)
 	}
@@ -89,7 +81,7 @@ func TestRuntimeIdentityAuditorDeadAndUnverifiedPID(t *testing.T) {
 	if err := os.WriteFile(node.Runtime.PIDFile, []byte("999999\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	auditor := RuntimeIdentityAuditor(rejectingAuditRunner{}, 100*time.Millisecond)
+	auditor := RuntimeIdentityAuditor(100 * time.Millisecond)
 	observation, err := auditor(context.Background(), node)
 	if err != nil || observation.Live || observation.Authority != "dead" {
 		t.Fatalf("dead observation = %#v, %v", observation, err)
@@ -104,7 +96,7 @@ func TestRuntimeIdentityAuditorDeadAndUnverifiedPID(t *testing.T) {
 
 func TestRuntimeIdentityAuditorNodeWithoutRuntimeIsDead(t *testing.T) {
 	t.Parallel()
-	observation, err := RuntimeIdentityAuditor(rejectingAuditRunner{}, time.Second)(context.Background(), auditNodeFixture())
+	observation, err := RuntimeIdentityAuditor(time.Second)(context.Background(), auditNodeFixture())
 	if err != nil || observation.Live || observation.Authority != "dead" {
 		t.Fatalf("runtime-less observation = %#v, %v", observation, err)
 	}

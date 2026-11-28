@@ -32,9 +32,9 @@ type Lifecycle struct {
 	// The hooks below keep process signalling tests deterministic. Production
 	// callers leave them nil and use the conservative process package plus the
 	// operating system's signal primitive.
-	matchesProcess func(context.Context, execx.Runner, process.Identity, qemu.Invocation) bool
-	observeProcess func(context.Context, execx.Runner, process.Identity, qemu.Invocation) process.Verdict
-	captureProcess func(context.Context, execx.Runner, qemu.Invocation, int) (process.Identity, error)
+	matchesProcess func(process.Identity, qemu.Invocation) bool
+	observeProcess func(process.Identity, qemu.Invocation) process.Verdict
+	captureProcess func(qemu.Invocation, int) (process.Identity, error)
 	processAlive   func(int) bool
 	signalProcess  func(int, syscall.Signal) error
 	waitProcess    func(context.Context, int, time.Duration) (bool, error)
@@ -220,11 +220,11 @@ func (l Lifecycle) compensateStartFailure(ctx context.Context, socket, pidfile, 
 	return fmt.Errorf("%w; start compensation completed", startErr)
 }
 
-func (l Lifecycle) capture(ctx context.Context, invocation qemu.Invocation, pid int) (process.Identity, error) {
+func (l Lifecycle) capture(_ context.Context, invocation qemu.Invocation, pid int) (process.Identity, error) {
 	if l.captureProcess != nil {
-		return l.captureProcess(ctx, l.Runner, invocation, pid)
+		return l.captureProcess(invocation, pid)
 	}
-	return process.Capture(ctx, l.Runner, invocation, pid)
+	return process.Capture(invocation, pid)
 }
 
 func (l Lifecycle) captureAbortIdentity(ctx context.Context, pidfile string, invocation qemu.Invocation) (*process.Identity, error) {
@@ -497,22 +497,22 @@ func (l Lifecycle) stopWithSignalsTimeout(ctx context.Context, identity process.
 	return nil
 }
 
-func (l Lifecycle) matchesLive(ctx context.Context, identity process.Identity, invocation qemu.Invocation) bool {
+func (l Lifecycle) matchesLive(_ context.Context, identity process.Identity, invocation qemu.Invocation) bool {
 	if l.matchesProcess != nil {
-		return l.matchesProcess(ctx, l.Runner, identity, invocation)
+		return l.matchesProcess(identity, invocation)
 	}
-	return process.MatchesLive(ctx, l.Runner, identity, invocation)
+	return process.MatchesLive(identity, invocation)
 }
 
-func (l Lifecycle) observe(ctx context.Context, identity process.Identity, invocation qemu.Invocation) process.Verdict {
+func (l Lifecycle) observe(_ context.Context, identity process.Identity, invocation qemu.Invocation) process.Verdict {
 	if l.observeProcess != nil {
-		return l.observeProcess(ctx, l.Runner, identity, invocation)
+		return l.observeProcess(identity, invocation)
 	}
 	if l.matchesProcess != nil {
 		// Tests that fake identity matching must also fake reuse evidence.
 		return process.Unknown
 	}
-	return process.Observe(ctx, l.Runner, identity, invocation)
+	return process.Observe(identity, invocation)
 }
 
 func (l Lifecycle) alive(pid int) bool {

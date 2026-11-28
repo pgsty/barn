@@ -248,7 +248,7 @@ type stopRecorder struct {
 	waitTimeouts []time.Duration
 }
 
-func (recorder *stopRecorder) match(context.Context, execx.Runner, process.Identity, qemu.Invocation) bool {
+func (recorder *stopRecorder) match(process.Identity, qemu.Invocation) bool {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	if len(recorder.matches) == 0 {
@@ -347,7 +347,7 @@ func TestAbortUnavailableQMPUsesInvocationBoundSignals(t *testing.T) {
 	identity.Started = "kinfo:1.000000"
 	identity.ArgvHash = process.ExpectedArgvHash(testInvocation)
 	lifecycle := testStopLifecycle(fake, recorder)
-	lifecycle.captureProcess = func(context.Context, execx.Runner, qemu.Invocation, int) (process.Identity, error) {
+	lifecycle.captureProcess = func(qemu.Invocation, int) (process.Identity, error) {
 		return identity, nil
 	}
 	pidfile := filepath.Join(t.TempDir(), "qemu.pid")
@@ -491,7 +491,7 @@ func TestStopTreatsAReusedPIDAsAlreadyStopped(t *testing.T) {
 	fake := &lifecycleQMP{names: []qmpResult[qmp.Name]{{err: errors.New("socket unavailable")}}}
 	recorder := &stopRecorder{matches: []bool{false}}
 	lifecycle := testStopLifecycle(fake, recorder)
-	lifecycle.observeProcess = func(context.Context, execx.Runner, process.Identity, qemu.Invocation) process.Verdict {
+	lifecycle.observeProcess = func(process.Identity, qemu.Invocation) process.Verdict {
 		return process.Foreign
 	}
 	if err := lifecycle.Stop(context.Background(), "/qmp", testVMName, testVMUUID, testIdentity, testInvocation, time.Second); err != nil {

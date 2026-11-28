@@ -395,7 +395,7 @@ func (m Manager) resizeOnline(ctx context.Context, desired spec.Node) (applied, 
 		return false, false, err
 	}
 	identity := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
-	if !process.MatchesLive(ctx, m.runner(), identity, node.Invocation) {
+	if !process.MatchesLive(identity, node.Invocation) {
 		return false, false, fmt.Errorf("node %s process identity does not match the recorded QEMU invocation", node.Node)
 	}
 	client := qmpResizeClient()

@@ -215,7 +215,7 @@ func (m Manager) auditRunningNode(ctx context.Context, lifecycle vm.Lifecycle, n
 	if err := ctx.Err(); err != nil {
 		return "inactive", false, err
 	}
-	processMatches := process.MatchesLive(ctx, m.runner(), identity, node.Invocation)
+	processMatches := process.MatchesLive(identity, node.Invocation)
 	if err := ctx.Err(); err != nil {
 		return "inactive", false, err
 	}
@@ -232,7 +232,7 @@ func (m Manager) auditRunningNode(ctx context.Context, lifecycle vm.Lifecycle, n
 		return "inactive", false, fmt.Errorf("node %s is recorded running with incomplete runtime identity; recreate is required", node.Node)
 	case !completeProcess(node.Process):
 		return "inactive", false, fmt.Errorf("node %s is recorded running with incomplete process identity; recreate is required", node.Node)
-	case observeProcess(ctx, m.runner(), *node, node.Process.PID) == process.Unknown:
+	case observeProcess(*node, node.Process.PID) == process.Unknown:
 		// A reused PID (after a reboot, or another exit) is proven
 		// foreign and converges below; only an unreadable one blocks.
 		return "inactive", false, fmt.Errorf("node %s recorded PID %d is alive but its identity cannot be read; Barn will not treat it as stopped", node.Node, node.Process.PID)
@@ -241,7 +241,7 @@ func (m Manager) auditRunningNode(ctx context.Context, lifecycle vm.Lifecycle, n
 		// socket from a live endpoint whose name responded but UUID query
 		// failed. Require the stricter runtime auditor to prove the whole
 		// QMP/process/pidfile identity dead before converging.
-		observation, auditErr := RuntimeIdentityAuditor(m.runner(), time.Second)(ctx, *node)
+		observation, auditErr := RuntimeIdentityAuditor(time.Second)(ctx, *node)
 		if auditErr != nil {
 			return "inactive", false, fmt.Errorf("node %s runtime death audit is inconclusive: %w", node.Node, auditErr)
 		}
@@ -271,7 +271,7 @@ func (m Manager) auditRunningNode(ctx context.Context, lifecycle vm.Lifecycle, n
 // a killed CLI. A QMP-bound starting process is adopted; other live transitions
 // resume only with complete process identity; proven-dead runtimes are cleaned.
 func (m Manager) auditInterruptedNode(ctx context.Context, node *state.NodeState, resultMessage *string) (string, bool, error) {
-	observation, auditErr := RuntimeIdentityAuditor(m.runner(), time.Second)(ctx, *node)
+	observation, auditErr := RuntimeIdentityAuditor(time.Second)(ctx, *node)
 	if auditErr != nil {
 		return "inactive", false, fmt.Errorf("node %s was interrupted mid-%s and its runtime death audit is inconclusive: %w", node.Node, node.Phase, auditErr)
 	}
@@ -280,7 +280,7 @@ func (m Manager) auditInterruptedNode(ctx context.Context, node *state.NodeState
 		if observation.Authority != "qmp" {
 			return "inactive", false, fmt.Errorf("node %s interrupted start lacks matching QMP authority", node.Node)
 		}
-		identityValue, captureErr := captureRuntimeProcess(ctx, m.runner(), *node)
+		identityValue, captureErr := captureRuntimeProcess(*node)
 		if captureErr != nil {
 			return "inactive", false, fmt.Errorf("adopt interrupted private start for %s: %w", node.Node, captureErr)
 		}

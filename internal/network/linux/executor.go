@@ -236,8 +236,8 @@ func (e Executor) helperAttachSmoke(ctx context.Context, helper string) (returnE
 	if err != nil {
 		return err
 	}
-	identityValue, err := process.Capture(ctx, e.User, invocation, pid)
-	if err != nil || !process.MatchesLive(ctx, e.User, identityValue, invocation) {
+	identityValue, err := process.Capture(invocation, pid)
+	if err != nil || !process.MatchesLive(identityValue, invocation) {
 		return errors.New("could not verify the test VM process")
 	}
 	members, err := e.User.Run(ctx, "/usr/sbin/ip", "-o", "link", "show", "master", BridgeName)
