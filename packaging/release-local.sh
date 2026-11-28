@@ -3,6 +3,8 @@ set -euo pipefail
 
 script_directory=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+# shellcheck disable=SC1091
 source "${script_directory}/semver.sh"
 
 usage() {
@@ -111,11 +113,7 @@ source_epoch=$(git -C "${repo}" show -s --format=%ct "${commit}")
 }
 BARN_MAC_REQUIRE_NOTARIZATION=1 python3 "${repo}/packaging/mac-release.py" check \
   "${version}" "${commit}" "${BARN_MAC_PAYLOAD}"
-if build_date=$(date -u -r "${source_epoch}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); then
-  :
-else
-  build_date=$(date -u -d "@${source_epoch}" +%Y-%m-%dT%H:%M:%SZ)
-fi
+build_date=$(barn_format_epoch "${source_epoch}")
 
 [[ ! -e ${goreleaser_dist} && ! -L ${goreleaser_dist} ]] || {
   printf 'refuse existing GoReleaser work output: %s\n' "${goreleaser_dist}" >&2

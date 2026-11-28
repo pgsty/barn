@@ -3,6 +3,8 @@ set -euo pipefail
 
 script_directory=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+# shellcheck disable=SC1091
 source "${script_directory}/semver.sh"
 
 if [[ $# -ne 4 ]]; then
@@ -30,10 +32,10 @@ linux_amd64=${archive_directory}/barn_${version}_linux_amd64.tar.gz
 for archive in "${darwin_arm64}" "${darwin_amd64}" "${linux_arm64}" "${linux_amd64}"; do
   [[ -s ${archive} && ! -L ${archive} ]] || { printf 'missing formula archive: %s\n' "${archive}" >&2; exit 1; }
 done
-sha_darwin_arm64=$(shasum -a 256 "${darwin_arm64}" | awk '{print $1}')
-sha_darwin_amd64=$(shasum -a 256 "${darwin_amd64}" | awk '{print $1}')
-sha_linux_arm64=$(shasum -a 256 "${linux_arm64}" | awk '{print $1}')
-sha_linux_amd64=$(shasum -a 256 "${linux_amd64}" | awk '{print $1}')
+sha_darwin_arm64=$(barn_sha256_file "${darwin_arm64}")
+sha_darwin_amd64=$(barn_sha256_file "${darwin_amd64}")
+sha_linux_arm64=$(barn_sha256_file "${linux_arm64}")
+sha_linux_amd64=$(barn_sha256_file "${linux_amd64}")
 
 # Homebrew infers plain versions, but can mistake a suffix for the architecture.
 version_filter=''

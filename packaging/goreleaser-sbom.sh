@@ -13,20 +13,15 @@ if [[ ! ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]+$ ]] || (( SOURCE_DATE_EPOCH <= 0 )); t
   printf 'SOURCE_DATE_EPOCH must be positive for reproducible SBOMs\n' >&2
   exit 2
 fi
+script_directory=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck disable=SC1091
+source "${script_directory}/common.sh"
 for tool in jq syft; do
   command -v "${tool}" >/dev/null || { printf 'required SBOM tool is missing: %s\n' "${tool}" >&2; exit 3; }
 done
 
-if date -u -r "${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ >/dev/null 2>&1; then
-  created=$(date -u -r "${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)
-else
-  created=$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)
-fi
-if command -v sha256sum >/dev/null 2>&1; then
-  artifact_sha=$(sha256sum "${artifact}" | awk '{print $1}')
-else
-  artifact_sha=$(shasum -a 256 "${artifact}" | awk '{print $1}')
-fi
+created=$(barn_format_epoch "${SOURCE_DATE_EPOCH}")
+artifact_sha=$(barn_sha256_file "${artifact}")
 [[ ${artifact_sha} =~ ^[0-9a-f]{64}$ ]] || { printf 'invalid artifact SHA-256\n' >&2; exit 1; }
 
 raw=${document}.raw

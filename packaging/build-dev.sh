@@ -15,7 +15,10 @@ goarch=$2
 case ${goos} in darwin|linux) ;; *) usage; exit 2 ;; esac
 case ${goarch} in amd64|arm64) ;; *) usage; exit 2 ;; esac
 
-repo=$(cd "$(dirname "$0")/.." && pwd -P)
+script_directory=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+repo=$(cd "${script_directory}/.." && pwd -P)
 output=${3:-bin/${goos}_${goarch}}
 if [[ ${output} != /* ]]; then
   output=${repo}/${output}
@@ -103,14 +106,7 @@ case ${output} in
   "${resolved_bin_root}"|"${resolved_bin_root}"/*) ;;
   *) printf 'development output resolves outside bin: %s\n' "${output}" >&2; exit 7 ;;
 esac
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256_file() { sha256sum "$1" | awk '{print $1}'; }
-elif command -v shasum >/dev/null 2>&1; then
-  sha256_file() { shasum -a 256 "$1" | awk '{print $1}'; }
-else
-  printf 'required development build tool is missing: sha256sum or shasum\n' >&2
-  exit 3
-fi
+barn_require_sha256_tool
 
 version=${BARN_VERSION:-dev}
 [[ ${version} =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || {
@@ -261,7 +257,7 @@ sign_macos_binary() {
       -o "${helper}" ./cmd/barn-hosts-helper
 )
 sign_macos_binary "${helper}"
-helper_sha=$(sha256_file "${helper}")
+helper_sha=$(barn_sha256_file "${helper}")
 (
   cd "${repo}"
   CGO_ENABLED=0 GOOS=${goos} GOARCH=${goarch} GOFLAGS=-mod=readonly \
@@ -275,7 +271,7 @@ grep -a -F "${helper_sha}" "${binary}" >/dev/null || {
   exit 1
 }
 
-binary_sha=$(sha256_file "${binary}")
+binary_sha=$(barn_sha256_file "${binary}")
 releases=${output}/.barn-releases
 if [[ -L ${releases} || (-e ${releases} && ! -d ${releases}) ]]; then
   printf 'development release root is unsafe: %s\n' "${releases}" >&2
@@ -339,7 +335,7 @@ done
 rmdir "${link_stage}"
 link_stage=
 
-installed_helper_sha=$(sha256_file "${output}/barn-hosts-helper")
+installed_helper_sha=$(barn_sha256_file "${output}/barn-hosts-helper")
 [[ ${installed_helper_sha} == "${helper_sha}" ]]
 grep -a -F "${installed_helper_sha}" "${output}/barn" >/dev/null
 for name in barn barn-hosts-helper; do

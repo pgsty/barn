@@ -13,7 +13,10 @@ case ${goos}/${goarch} in
   darwin/amd64|darwin/arm64|linux/amd64|linux/arm64) ;;
   *) printf 'unsupported companion target: %s/%s\n' "${goos}" "${goarch}" >&2; exit 2 ;;
 esac
-repo=$(cd "$(dirname "$0")/.." && pwd -P)
+script_directory=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+repo=$(cd "${script_directory}/.." && pwd -P)
 if [[ ${staging_root} != /* ]]; then
   staging_root=${repo}/${staging_root}
 fi
@@ -68,11 +71,7 @@ helper=${stage}/barn-hosts-helper
     go build -trimpath -buildvcs=false -ldflags '-buildid= -s -w' \
       -o "${helper}" ./cmd/barn-hosts-helper
 )
-if command -v sha256sum >/dev/null 2>&1; then
-  helper_sha=$(sha256sum "${helper}" | awk '{print $1}')
-else
-  helper_sha=$(shasum -a 256 "${helper}" | awk '{print $1}')
-fi
+helper_sha=$(barn_sha256_file "${helper}")
 [[ ${helper_sha} =~ ^[0-9a-f]{64}$ ]] || { printf 'invalid companion digest\n' >&2; exit 1; }
 
 generated=${stage}/companion_digest_release.go

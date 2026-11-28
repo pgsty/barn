@@ -28,6 +28,8 @@ esac
 script_directory=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "${script_directory}/.." && pwd -P)
 # shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+# shellcheck disable=SC1091
 source "${script_directory}/semver.sh"
 barn_is_semver "${version}" || { printf 'invalid package SBOM version: %s\n' "${version}" >&2; exit 2; }
 sbom_root=${repo}/.goreleaser-companion/linux_${goarch}/sbom-root
@@ -39,12 +41,8 @@ for tool in awk basename chmod date jq mv rm shasum syft; do
   command -v "${tool}" >/dev/null || { printf 'required package SBOM tool is missing: %s\n' "${tool}" >&2; exit 3; }
 done
 
-if date -u -r "${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ >/dev/null 2>&1; then
-  created=$(date -u -r "${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)
-else
-  created=$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)
-fi
-package_sha=$(shasum -a 256 "${artifact}" | awk '{print $1}')
+created=$(barn_format_epoch "${SOURCE_DATE_EPOCH}")
+package_sha=$(barn_sha256_file "${artifact}")
 raw=${document}.raw
 normalized=${document}.normalized
 cleanup() { rm -f -- "${raw}" "${normalized}"; }

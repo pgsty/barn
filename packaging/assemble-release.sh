@@ -3,6 +3,8 @@ set -euo pipefail
 
 script_directory=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+# shellcheck disable=SC1091
 source "${script_directory}/semver.sh"
 
 if [[ $# -ne 6 ]]; then
@@ -27,11 +29,7 @@ done
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck disable=SC1091
 source "${repo}/packaging/toolchain.env"
-if date -u -r "${source_epoch}" +%Y-%m-%dT%H:%M:%SZ >/dev/null 2>&1; then
-  build_date=$(date -u -r "${source_epoch}" +%Y-%m-%dT%H:%M:%SZ)
-else
-  build_date=$(date -u -d "@${source_epoch}" +%Y-%m-%dT%H:%M:%SZ)
-fi
+build_date=$(barn_format_epoch "${source_epoch}")
 channel=stable
 barn_is_stable_release "${version}" || channel=prerelease
 install -d -m 0755 "${output}"

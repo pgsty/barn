@@ -3,6 +3,10 @@ set -euo pipefail
 
 script_directory=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+# shellcheck disable=SC1091
+source "${script_directory}/binary-format.sh"
+# shellcheck disable=SC1091
 source "${script_directory}/semver.sh"
 
 if [[ $# -ne 4 ]]; then
@@ -23,11 +27,7 @@ fi
 for tool in awk bsdtar cmp date diff file find go grep jq rpm sed shasum sort stat; do
   command -v "${tool}" >/dev/null || { printf 'required verification tool is missing: %s\n' "${tool}" >&2; exit 3; }
 done
-if date -u -r "${source_epoch}" +%Y-%m-%dT%H:%M:%SZ >/dev/null 2>&1; then
-  build_date=$(date -u -r "${source_epoch}" +%Y-%m-%dT%H:%M:%SZ)
-else
-  build_date=$(date -u -d "@${source_epoch}" +%Y-%m-%dT%H:%M:%SZ)
-fi
+build_date=$(barn_format_epoch "${source_epoch}")
 debian_version=${version}
 if barn_is_prerelease_semver "${version}"; then
   debian_version=${version%%-*}~${version#*-}
@@ -57,22 +57,6 @@ while IFS= read -r path; do
 done <<<"${inventory}"
 expected_list=$(printf '%s\n' "${expected_paths[@]}" | LC_ALL=C sort)
 
-file_mode() {
-  if stat -c '%a' "$1" >/dev/null 2>&1; then
-    stat -c '%a' "$1"
-  else
-    stat -f '%Lp' "$1"
-  fi
-}
-
-file_mtime() {
-  if stat -c '%Y' "$1" >/dev/null 2>&1; then
-    stat -c '%Y' "$1"
-  else
-    stat -f '%m' "$1"
-  fi
-}
-
 verify_archive_member_mtimes() {
   local archive=$1
   local root=$2
@@ -87,7 +71,7 @@ verify_archive_member_mtimes() {
     [[ -n ${normalized} ]] || continue
     path=${root}/${normalized}
     [[ -e ${path} && ! -L ${path} ]] || { printf 'archive member was not extracted as a regular path: %s (%s)\n' "${member}" "${label}" >&2; exit 1; }
-    [[ $(file_mtime "${path}") == "${expected_mtime}" ]] || {
+    [[ $(barn_file_mtime "${path}") == "${expected_mtime}" ]] || {
       printf 'package member mtime differs from canonical value %s: %s (%s)\n' "${expected_mtime}" "${member}" "${label}" >&2
       exit 1
     }
@@ -235,15 +219,11 @@ package_checksum_names=$(
 )
 [[ ${package_checksum_names} == "${expected_checksum_names}" ]] || { printf 'unexpected Linux package checksum inventory\n' >&2; exit 1; }
 for arch in amd64 arm64; do
-  case ${arch} in
-    amd64) architecture_pattern='x86-64' ;;
-    arm64) architecture_pattern='ARM aarch64' ;;
-  esac
   for format in deb rpm; do
     package=${directory}/barn_${version}_linux_${arch}.${format}
     sbom=${package}.spdx.json
     [[ -s ${package} && -s ${sbom} ]] || { printf 'missing package/SBOM: %s\n' "${package}" >&2; exit 1; }
-    package_sha=$(shasum -a 256 "${package}" | awk '{print $1}')
+    package_sha=$(barn_sha256_file "${package}")
     namespace=https://github.com/pgsty/barn/sbom/${version}/${arch}/${format}/${package_sha}
     jq -e --arg name "$(basename "${package}")" --arg version "${version}" --arg digest "${package_sha}" \
       --arg created "${build_date}" --arg namespace "${namespace}" --arg go_version "go${BARN_GO_VERSION}" '
@@ -265,21 +245,21 @@ for arch in amd64 arm64; do
     [[ -z $(find "${root}" -type l -print -quit) ]] || { printf 'package contains a symbolic link: %s\n' "${package}" >&2; exit 1; }
     actual_list=$(cd "${root}" && find . -type f -print | sed 's#^\./##' | LC_ALL=C sort)
     [[ ${actual_list} == "${expected_list}" ]] || { printf 'unexpected package payload in %s\n' "${package}" >&2; diff -u <(printf '%s\n' "${expected_list}") <(printf '%s\n' "${actual_list}") >&2 || true; exit 1; }
-    [[ $(file_mode "${root}/usr/bin/barn") == 755 ]]
-    [[ $(file_mode "${root}/opt/barn/libexec/barn-hosts-helper") == 755 ]]
+    [[ $(barn_file_mode "${root}/usr/bin/barn") == 755 ]]
+    [[ $(barn_file_mode "${root}/opt/barn/libexec/barn-hosts-helper") == 755 ]]
     for path in opt/barn opt/barn/libexec usr/share/doc/barn usr/share/doc/barn/licenses; do
-      [[ -d ${root}/${path} && $(file_mode "${root}/${path}") == 755 ]] || { printf 'unexpected package directory mode for %s in %s\n' "${path}" "${package}" >&2; exit 1; }
+      [[ -d ${root}/${path} && $(barn_file_mode "${root}/${path}") == 755 ]] || { printf 'unexpected package directory mode for %s in %s\n' "${path}" "${package}" >&2; exit 1; }
     done
     for path in "${expected_paths[@]}"; do
       case ${path} in opt/barn/libexec/barn-hosts-helper|usr/bin/barn) continue ;; esac
-      [[ $(file_mode "${root}/${path}") == 644 ]] || { printf 'unexpected mode for %s in %s\n' "${path}" "${package}" >&2; exit 1; }
+      [[ $(barn_file_mode "${root}/${path}") == 644 ]] || { printf 'unexpected mode for %s in %s\n' "${path}" "${package}" >&2; exit 1; }
     done
-    file -b "${root}/usr/bin/barn" | grep -F "${architecture_pattern}" >/dev/null
-    file -b "${root}/opt/barn/libexec/barn-hosts-helper" | grep -F "${architecture_pattern}" >/dev/null
+    barn_verify_binary_format "${root}/usr/bin/barn" "linux/${arch}"
+    barn_verify_binary_format "${root}/opt/barn/libexec/barn-hosts-helper" "linux/${arch}"
     go version -m "${root}/usr/bin/barn" | sed -n '1p' | grep -F "go${BARN_GO_VERSION}" >/dev/null
     go version -m "${root}/opt/barn/libexec/barn-hosts-helper" | sed -n '1p' | grep -F "go${BARN_GO_VERSION}" >/dev/null
-    barn_sha=$(shasum -a 256 "${root}/usr/bin/barn" | awk '{print $1}')
-    helper_sha=$(shasum -a 256 "${root}/opt/barn/libexec/barn-hosts-helper" | awk '{print $1}')
+    barn_sha=$(barn_sha256_file "${root}/usr/bin/barn")
+    helper_sha=$(barn_sha256_file "${root}/opt/barn/libexec/barn-hosts-helper")
     grep -a -F "${helper_sha}" "${root}/usr/bin/barn" >/dev/null
     grep -a -F "${commit}" "${root}/usr/bin/barn" >/dev/null
     grep -a -F "${build_date}" "${root}/usr/bin/barn" >/dev/null

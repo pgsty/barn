@@ -8,18 +8,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck disable=SC1091
 source "${repo}/packaging/toolchain.env"
 [[ $(go env GOVERSION) == "go${BARN_GO_VERSION}" ]] || { printf 'Go toolchain version differs from the license-review pin\n' >&2; exit 1; }
-expected=$(printf '%s\n' \
-  $'aead.dev/minisign\tv0.3.0' \
-  $'github.com/diskfs/go-diskfs\tv1.9.4' \
-  $'github.com/djherbis/times\tv1.6.0' \
-  $'github.com/spf13/cobra\tv1.10.2' \
-  $'github.com/spf13/pflag\tv1.1.0' \
-  $'go.yaml.in/yaml/v4\tv4.0.0' \
-  $'golang.org/x/crypto\tv0.59.0' \
-  $'golang.org/x/net\tv0.63.0' \
-  $'golang.org/x/sys\tv0.50.0' \
-  $'golang.org/x/term\tv0.48.0' \
-  $'golang.org/x/text\tv0.44.0' | LC_ALL=C sort)
+expected=$("${repo}/packaging/dependency-licenses.sh" modules)
 actual=$(
   cd "${repo}"
   go list -deps -json ./cmd/barn ./cmd/barn-hosts-helper |

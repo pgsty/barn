@@ -27,11 +27,27 @@ license_names() {
   done < <(license_source_mappings)
 }
 
+license_modules() {
+  local name kind source module version
+  while IFS='|' read -r name kind source; do
+    [[ ${kind} == module ]] || continue
+    module=${source%@*}
+    version=${source#*@}
+    version=${version%%/*}
+    printf '%s\t%s\n' "${module}" "${version}"
+  done < <(license_source_mappings)
+}
+
 action=${1:-}
 case ${action} in
   list)
     [[ $# -eq 1 ]] || { printf 'usage: %s list\n' "$0" >&2; exit 2; }
     license_names | LC_ALL=C sort
+    exit 0
+    ;;
+  modules)
+    [[ $# -eq 1 ]] || { printf 'usage: %s modules\n' "$0" >&2; exit 2; }
+    license_modules | LC_ALL=C sort -u
     exit 0
     ;;
   clean)
@@ -53,7 +69,7 @@ case ${action} in
     [[ $# -eq 2 ]] || { printf 'usage: %s stage <empty-destination-directory>\n' "$0" >&2; exit 2; }
     ;;
   *)
-    printf 'usage: %s list | stage <empty-destination-directory> | clean .goreleaser-licenses\n' "$0" >&2
+    printf 'usage: %s list | modules | stage <empty-destination-directory> | clean .goreleaser-licenses\n' "$0" >&2
     exit 2
     ;;
 esac

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+
+# Shared portable shell helpers for Barn build, packaging, and verification
+# scripts. Standalone user-downloaded scripts (packaging/install.sh) remain
+# self-contained and do not source this file.
+
+barn_format_epoch() {
+  local epoch=$1
+  if date -u -r "${epoch}" +%Y-%m-%dT%H:%M:%SZ >/dev/null 2>&1; then
+    date -u -r "${epoch}" +%Y-%m-%dT%H:%M:%SZ
+  else
+    date -u -d "@${epoch}" +%Y-%m-%dT%H:%M:%SZ
+  fi
+}
+
+barn_require_sha256_tool() {
+  if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1; then
+    return 0
+  fi
+  printf 'required checksum tool is missing: sha256sum or shasum\n' >&2
+  return 3
+}
+
+barn_sha256_file() {
+  local path=$1
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${path}" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${path}" | awk '{print $1}'
+  else
+    printf 'required checksum tool is missing: sha256sum or shasum\n' >&2
+    return 3
+  fi
+}
+
+barn_file_mode() {
+  if stat -c '%a' "$1" >/dev/null 2>&1; then
+    stat -c '%a' "$1"
+  else
+    stat -f '%Lp' "$1"
+  fi
+}
+
+barn_file_mtime() {
+  if stat -c '%Y' "$1" >/dev/null 2>&1; then
+    stat -c '%Y' "$1"
+  else
+    stat -f '%m' "$1"
+  fi
+}

@@ -162,7 +162,8 @@ has no Make, workflow, or inventory reference.
 - GoReleaser hooks: `packaging/goreleaser-package-sbom.sh`,
   `packaging/goreleaser-package-stage.sh`, and `packaging/goreleaser-sbom.sh`.
 - Archive/package composition: `packaging/binary-format.sh`,
-  `packaging/payload-inventory.sh`, `packaging/render-homebrew.sh`,
+  `packaging/common.sh`, `packaging/payload-inventory.sh`,
+  `packaging/render-homebrew.sh`,
   `packaging/homebrew/barn.rb.tmpl`, `packaging/install.sh`, and
   `packaging/nfpm.yaml`.
 - Native Mac composition: `packaging/mac-release.py`, `packaging/build-mac.sh`,

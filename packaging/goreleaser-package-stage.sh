@@ -25,6 +25,8 @@ fi
 script_directory=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "${script_directory}/.." && pwd -P)
 # shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+# shellcheck disable=SC1091
 source "${script_directory}/semver.sh"
 barn_is_semver "${version}" || { printf 'invalid package version: %s\n' "${version}" >&2; exit 2; }
 if [[ ${staging_root} != /* ]]; then
@@ -65,8 +67,8 @@ install -m 0755 "${helper}" "${package_content}/opt/barn/libexec/barn-hosts-help
 install -m 0644 "${repo}/LICENSE" "${repo}/README.md" "${package_content}/usr/share/doc/barn/"
 "${repo}/packaging/dependency-licenses.sh" stage "${package_content}/usr/share/doc/barn/licenses"
 
-binary_sha=$(shasum -a 256 "${binary}" | awk '{print $1}')
-helper_sha=$(shasum -a 256 "${helper}" | awk '{print $1}')
+binary_sha=$(barn_sha256_file "${binary}")
+helper_sha=$(barn_sha256_file "${helper}")
 grep -a -F "${helper_sha}" "${binary}" >/dev/null || { printf 'package binary does not contain its helper digest\n' >&2; exit 1; }
 jq -n \
   --arg version "${version}" --arg commit "${commit}" --arg date "${build_date}" \

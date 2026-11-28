@@ -3,6 +3,8 @@ set -euo pipefail
 
 script_directory=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck disable=SC1091
+source "${script_directory}/common.sh"
+# shellcheck disable=SC1091
 source "${script_directory}/semver.sh"
 
 if [[ $# -ne 2 ]]; then
@@ -27,11 +29,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 source "${repo}/packaging/payload-inventory.sh"
 # shellcheck disable=SC1091
 source "${repo}/packaging/toolchain.env"
-if date -u -r "${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ >/dev/null 2>&1; then
-  created=$(date -u -r "${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)
-else
-  created=$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)
-fi
+created=$(barn_format_epoch "${SOURCE_DATE_EPOCH}")
 
 temporary_parent=$(cd "${TMPDIR:-/tmp}" && pwd -P)
 temporary=$(mktemp -d "${temporary_parent}/barn-goreleaser-verify.XXXXXX")
@@ -51,22 +49,6 @@ while IFS= read -r path; do
   expected_paths+=("${path}")
 done <<<"${inventory}"
 common_paths=("${expected_paths[@]}")
-
-file_mode() {
-  if stat -c '%a' "$1" >/dev/null 2>&1; then
-    stat -c '%a' "$1"
-  else
-    stat -f '%Lp' "$1"
-  fi
-}
-
-file_mtime() {
-  if stat -c '%Y' "$1" >/dev/null 2>&1; then
-    stat -c '%Y' "$1"
-  else
-    stat -f '%m' "$1"
-  fi
-}
 
 (cd "${directory}" && shasum -a 256 -c checksums.txt)
 checksum_names=$(awk '{print $2}' "${directory}/checksums.txt" | LC_ALL=C sort)
@@ -134,7 +116,7 @@ for os_name in darwin linux; do
     [[ -z $(find "${root}" ! -type f ! -type d -print -quit) ]] || { printf 'archive contains a special entry: %s\n' "${archive}" >&2; exit 1; }
     actual_list=$(cd "${root}" && find . -type f -print | sed 's#^\./##' | LC_ALL=C sort)
     [[ ${actual_list} == "${expected_list}" ]] || { printf 'unexpected archive payload in %s\n' "${archive}" >&2; diff -u <(printf '%s\n' "${expected_list}") <(printf '%s\n' "${actual_list}") >&2 || true; exit 1; }
-    [[ $(file_mode "${root}/bin/barn") == 755 && $(file_mode "${root}/bin/barn-hosts-helper") == 755 ]] || {
+    [[ $(barn_file_mode "${root}/bin/barn") == 755 && $(barn_file_mode "${root}/bin/barn-hosts-helper") == 755 ]] || {
       printf 'archive binaries are not mode 755 in %s\n' "${archive}" >&2
       exit 1
     }
@@ -142,13 +124,13 @@ for os_name in darwin linux; do
       case ${path} in bin/barn|bin/barn-hosts-helper) continue ;; esac
       case ${path} in
         "bin/Barn.app/Contents/MacOS/barn-mac-runner")
-          [[ $(file_mode "${root}/${path}") == 755 ]] || { printf 'native Mac entry point is not executable: %s\n' "${path}" >&2; exit 1; }
+          [[ $(barn_file_mode "${root}/${path}") == 755 ]] || { printf 'native Mac entry point is not executable: %s\n' "${path}" >&2; exit 1; }
           continue ;;
       esac
-      [[ $(file_mode "${root}/${path}") == 644 ]] || { printf 'unexpected archive mode: %s/%s\n' "${archive}" "${path}" >&2; exit 1; }
+      [[ $(barn_file_mode "${root}/${path}") == 644 ]] || { printf 'unexpected archive mode: %s/%s\n' "${archive}" "${path}" >&2; exit 1; }
     done
     for path in "${expected_paths[@]}"; do
-      [[ $(file_mtime "${root}/${path}") == "${SOURCE_DATE_EPOCH}" ]] || { printf 'archive member mtime is not the fixed source epoch: %s/%s\n' "${archive}" "${path}" >&2; exit 1; }
+      [[ $(barn_file_mtime "${root}/${path}") == "${SOURCE_DATE_EPOCH}" ]] || { printf 'archive member mtime is not the fixed source epoch: %s/%s\n' "${archive}" "${path}" >&2; exit 1; }
     done
     for binary in bin/barn bin/barn-hosts-helper; do
       barn_verify_binary_format "${root}/${binary}" "${os_name}/${arch}"
@@ -157,12 +139,12 @@ for os_name in darwin linux; do
         exit 1
       }
     done
-    helper_sha=$(shasum -a 256 "${root}/bin/barn-hosts-helper" | awk '{print $1}')
+    helper_sha=$(barn_sha256_file "${root}/bin/barn-hosts-helper")
     grep -a -F "${helper_sha}" "${root}/bin/barn" >/dev/null || {
       printf 'the CLI in %s does not carry the digest of its paired helper %s\n' "${archive}" "${helper_sha}" >&2
       exit 1
     }
-    archive_sha=$(shasum -a 256 "${archive}" | awk '{print $1}')
+    archive_sha=$(barn_sha256_file "${archive}")
     jq -e --arg name "${archive_name}" --arg created "${created}" --arg go_version "go${BARN_GO_VERSION}" \
       --arg namespace "https://github.com/pgsty/barn/sbom/${archive_name}/${archive_sha}" '
       .spdxVersion == "SPDX-2.3" and .name == $name and
