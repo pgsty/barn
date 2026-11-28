@@ -4,6 +4,11 @@
 // is a runtime failure.
 package failure
 
+import (
+	"context"
+	"errors"
+)
+
 // Class is the closed set of failure categories shown to users and scripts.
 type Class string
 
@@ -32,6 +37,18 @@ func (e *Error) Unwrap() error { return e.Err }
 
 // New classifies err.
 func New(class Class, err error) *Error { return &Error{Class: class, Err: err} }
+
+// Fallback classifies err with class only when err is not already classified
+// and is not a context cancellation.
+func Fallback(class Class, err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	if existing, _, _ := Classify(err); existing != "" {
+		return err
+	}
+	return New(class, err)
+}
 
 // Because sets a stable snake_case reason for automation.
 func (e *Error) Because(reason string) *Error { e.Reason = reason; return e }

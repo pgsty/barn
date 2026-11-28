@@ -164,9 +164,9 @@ func TestOSRunnerCancellationSendsSIGTERM(t *testing.T) {
 	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "terminated")
 	script := "trap 'echo term > \"$1\"; exit 0' TERM; /bin/sleep 5 & wait"
-	_, err := (OSRunner{Timeout: 200 * time.Millisecond, WaitDelay: 500 * time.Millisecond}).Run(context.Background(), "/bin/sh", "-c", script, "sh", marker)
+	_, err := (OSRunner{Timeout: 500 * time.Millisecond, WaitDelay: time.Second}).Run(context.Background(), "/bin/sh", "-c", script, "sh", marker)
 	var commandErr *CommandError
-	if !errors.As(err, &commandErr) || commandErr.Timeout != 200*time.Millisecond {
+	if !errors.As(err, &commandErr) || commandErr.Timeout != 500*time.Millisecond {
 		t.Fatalf("clean exit after SIGTERM was not reported as a timeout: %v", err)
 	}
 	if data, readErr := os.ReadFile(marker); readErr != nil || strings.TrimSpace(string(data)) != "term" {

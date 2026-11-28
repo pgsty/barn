@@ -1,6 +1,7 @@
 package failure
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -42,6 +43,23 @@ func TestClassifyTypedErrorsAndOuterOverrides(t *testing.T) {
 	class, reason, _ = Classify(outer)
 	if class != Conflict || reason != "override" {
 		t.Fatalf("outer override = %q %q", class, reason)
+	}
+}
+
+func TestFallbackPreservesInnerClassAndCancellation(t *testing.T) {
+	inner := New(Conflict, errors.New("busy")).Because("deployment_busy").Then("retry")
+	wrapped := Fallback(Integrity, fmt.Errorf("outer: %w", inner))
+	if class, reason, next := Classify(wrapped); class != Conflict || reason != "deployment_busy" || next != "retry" {
+		t.Fatalf("Fallback clobbered inner error: %q %q %q", class, reason, next)
+	}
+	if class, _, _ := Classify(Fallback(Conflict, fmt.Errorf("canceled: %w", context.Canceled))); class != "" {
+		t.Fatalf("Fallback classified context.Canceled as %q", class)
+	}
+	if class, _, _ := Classify(Fallback(Integrity, errors.New("plain"))); class != Integrity {
+		t.Fatalf("Fallback did not classify plain error: %q", class)
+	}
+	if Fallback(Integrity, nil) != nil {
+		t.Fatal("Fallback(nil) must be nil")
 	}
 }
 

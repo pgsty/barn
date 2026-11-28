@@ -27,8 +27,13 @@ type networkPreflightFunc func(context.Context, platform.Profile, netpreflight.R
 
 type NetworkPreflightError struct{ Report netpreflight.Report }
 
-func (e *NetworkPreflightError) FailureClass() failure.Class { return e.Report.FailureClass() }
-func (e *NetworkPreflightError) FailureReason() string       { return "network_preflight" }
+func (e *NetworkPreflightError) FailureClass() failure.Class {
+	if class := e.Report.FailureClass(); class != "" {
+		return class
+	}
+	return failure.Runtime
+}
+func (e *NetworkPreflightError) FailureReason() string { return "network_preflight" }
 
 func (e *NetworkPreflightError) Error() string {
 	for _, finding := range e.Report.Findings {

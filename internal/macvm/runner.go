@@ -185,7 +185,12 @@ func (r Runner) Call(ctx context.Context, input any, result any, args ...string)
 		if len(detail) > 4096 {
 			detail = detail[len(detail)-4096:]
 		}
-		return fmt.Errorf("mac runner %s: %w: %s", args[0], err, detail)
+		cause := err
+		var commandErr *execx.CommandError
+		if errors.As(err, &commandErr) && commandErr.Cause != nil {
+			cause = commandErr.Cause
+		}
+		return fmt.Errorf("mac runner %s: %w: %s", args[0], cause, detail)
 	}
 	if result != nil {
 		if err := json.Unmarshal(res.Stdout, result); err != nil {

@@ -20,14 +20,14 @@ import (
 )
 
 const (
-	BridgeName     = "barn0"
-	QEMUConfigDir  = "/etc/qemu"
-	BridgeConfPath = "/etc/qemu/bridge.conf"
-	NetDevPath     = "/etc/systemd/network/80-barn0.netdev"
-	NetworkPath    = "/etc/systemd/network/80-barn0.network"
-	StatePath      = "/var/lib/barn/network.json"
-	markerBegin    = "# BEGIN BARN MANAGED: barn0"
-	markerEnd      = "# END BARN MANAGED: barn0"
+	BridgeName      = "barn0"
+	QEMUConfigDir   = "/etc/qemu"
+	BridgeConfPath  = "/etc/qemu/bridge.conf"
+	NetDevPath      = "/etc/systemd/network/80-barn0.netdev"
+	NetworkPath     = "/etc/systemd/network/80-barn0.network"
+	StatePath       = "/var/lib/barn/network.json"
+	markerBegin     = "# BEGIN BARN MANAGED: barn0"
+	markerEnd       = "# END BARN MANAGED: barn0"
 	BridgeConfBlock = markerBegin + "\nallow " + BridgeName + "\n" + markerEnd + "\n"
 
 	// The backend is selected by the active host-network owner: NetworkManager

@@ -48,9 +48,10 @@ stage=${resolved_stage}
 helper=${stage}/barn-hosts-helper
 [[ -f ${helper} && ! -L ${helper} ]] || { printf 'paired package helper is missing: %s\n' "${helper}" >&2; exit 1; }
 
-for tool in awk chmod cp find grep install jq rm shasum touch; do
+for tool in awk chmod cp find grep install jq rm touch; do
   command -v "${tool}" >/dev/null || { printf 'required package staging tool is missing: %s\n' "${tool}" >&2; exit 3; }
 done
+barn_require_sha256_tool
 package_content=${stage}/package-content
 sbom_root=${stage}/sbom-root
 for path in "${package_content}" "${sbom_root}"; do

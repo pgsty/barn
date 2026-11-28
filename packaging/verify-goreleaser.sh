@@ -21,9 +21,10 @@ if [[ ! ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]+$ ]] || (( SOURCE_DATE_EPOCH <= 0 )); t
 fi
 # shellcheck disable=SC1091
 source "${script_directory}/binary-format.sh"
-for tool in awk cmp date diff file find go grep jq python3 sed shasum stat tar tr; do
+for tool in awk cmp date diff file find go grep jq python3 sed stat tar tr; do
   command -v "${tool}" >/dev/null || { printf 'required GoReleaser verification tool is missing: %s\n' "${tool}" >&2; exit 3; }
 done
+barn_require_sha256_tool
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck disable=SC1091
 source "${repo}/packaging/payload-inventory.sh"
@@ -50,7 +51,7 @@ while IFS= read -r path; do
 done <<<"${inventory}"
 common_paths=("${expected_paths[@]}")
 
-(cd "${directory}" && shasum -a 256 -c checksums.txt)
+(cd "${directory}" && barn_verify_sha256_manifest checksums.txt)
 checksum_names=$(awk '{print $2}' "${directory}/checksums.txt" | LC_ALL=C sort)
 expected_checksum_names=$(
   {

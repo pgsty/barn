@@ -106,12 +106,13 @@ func newRemoteExitError(code int, err error, payload any) *commandBoundaryError 
 // action. Only error identity is consulted, never message text.
 func classifyError(err error, fallback int) (code int, reason, next string) {
 	class, reason, next := failure.Classify(err)
+	if errors.Is(err, ErrCancelled) || errors.Is(err, context.Canceled) {
+		return exitCancelled, "", next
+	}
 	if class != "" {
 		return classExit(class), reason, next
 	}
 	switch {
-	case errors.Is(err, ErrCancelled) || errors.Is(err, context.Canceled):
-		return exitCancelled, "", next
 	case linuxvm.IsolatedPartial(err) != nil:
 		return exitPartial, "", next
 	case errors.Is(err, syscall.ENOSPC):

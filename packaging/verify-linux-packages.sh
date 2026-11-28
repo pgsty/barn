@@ -24,9 +24,10 @@ if [[ ! ${source_epoch} =~ ^[0-9]+$ ]] || (( source_epoch <= 0 )); then
   exit 2
 fi
 [[ ${directory} == /* && -d ${directory} ]] || { printf 'package directory must be absolute\n' >&2; exit 2; }
-for tool in awk bsdtar cmp date diff file find go grep jq rpm sed shasum sort stat; do
+for tool in awk bsdtar cmp date diff file find go grep jq rpm sed sort stat; do
   command -v "${tool}" >/dev/null || { printf 'required verification tool is missing: %s\n' "${tool}" >&2; exit 3; }
 done
+barn_require_sha256_tool
 build_date=$(barn_format_epoch "${source_epoch}")
 debian_version=${version}
 if barn_is_prerelease_semver "${version}"; then
@@ -197,7 +198,7 @@ verify_rpm_dependencies() {
   done
 }
 
-(cd "${directory}" && shasum -a 256 -c checksums.txt)
+(cd "${directory}" && barn_verify_sha256_manifest checksums.txt)
 checksum_names=$(awk '{print $2}' "${directory}/checksums.txt" | LC_ALL=C sort)
 expected_checksum_names=$(
   for arch in amd64 arm64; do

@@ -13,7 +13,6 @@ import (
 	netpreflight "github.com/pgsty/barn/internal/network/preflight"
 	"github.com/pgsty/barn/internal/network/subnet"
 	"github.com/pgsty/barn/internal/platform"
-	"github.com/pgsty/barn/internal/spec"
 )
 
 type CapabilityError struct {
@@ -24,20 +23,6 @@ type CapabilityError struct {
 func (e *CapabilityError) Error() string               { return e.Reason }
 func (e *CapabilityError) Unwrap() error               { return e.Cause }
 func (e *CapabilityError) FailureClass() failure.Class { return failure.Capability }
-
-func expectedPrivateLayout(expected *spec.PrivateNetwork) (subnet.Layout, error) {
-	if expected == nil {
-		return subnet.Layout{}, errors.New("host preflight requires an expected network")
-	}
-	layout, err := subnet.Parse(expected.CIDR)
-	if err != nil {
-		return subnet.Layout{}, err
-	}
-	if expected.HostAddress != layout.HostAddress() || expected.DHCPEnd != layout.DHCPEnd() {
-		return subnet.Layout{}, errors.New("expected private network does not match its /24 layout")
-	}
-	return layout, nil
-}
 
 func qemuVersionPreflight(ctx context.Context, profile platform.Profile, runner execx.Runner) (string, platform.Version, error) {
 	if profile.QEMUBinary == "" {
@@ -112,25 +97,5 @@ func resolveBackendFromPreflight(ctx context.Context, profile platform.Profile, 
 	if err != nil {
 		return networkBackend{}, &CapabilityError{Reason: err.Error(), Cause: err}
 	}
-	return resolveBackend(ctx, profile, layout, report, qemuPath, qemuVersion, runner)
-}
-
-func preflightHost(ctx context.Context, profile platform.Profile, expected *spec.PrivateNetwork, runner execx.Runner) (networkBackend, error) {
-	if runner == nil {
-		return networkBackend{}, &CapabilityError{Reason: "host preflight requires a command runner"}
-	}
-	if profile.OS != "darwin" && profile.OS != "linux" {
-		return networkBackend{}, &CapabilityError{Reason: fmt.Sprintf("host preflight does not support %s", profile.OS)}
-	}
-	layout, err := expectedPrivateLayout(expected)
-	if err != nil {
-		return networkBackend{}, &CapabilityError{Reason: err.Error()}
-	}
-	qemuPath, qemuVersion, err := qemuVersionPreflight(ctx, profile, runner)
-	if err != nil {
-		return networkBackend{}, &CapabilityError{Reason: err.Error(), Cause: err}
-	}
-	request := netpreflight.Request{OS: profile.OS, Arch: profile.Arch, Purpose: netpreflight.Use, Layout: layout}
-	report := netpreflight.Run(ctx, request, netpreflight.Probe{Runner: runner})
 	return resolveBackend(ctx, profile, layout, report, qemuPath, qemuVersion, runner)
 }

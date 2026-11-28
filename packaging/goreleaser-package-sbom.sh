@@ -37,9 +37,10 @@ sbom_root=${repo}/.goreleaser-companion/linux_${goarch}/sbom-root
 resolved_sbom_root=$(cd "${sbom_root}" && pwd -P)
 [[ ${resolved_sbom_root} == "${sbom_root}" ]] || { printf 'package SBOM root resolves outside the repository stage: %s\n' "${resolved_sbom_root}" >&2; exit 1; }
 sbom_root=${resolved_sbom_root}
-for tool in awk basename chmod date jq mv rm shasum syft; do
+for tool in awk basename chmod date jq mv rm syft; do
   command -v "${tool}" >/dev/null || { printf 'required package SBOM tool is missing: %s\n' "${tool}" >&2; exit 3; }
 done
+barn_require_sha256_tool
 
 created=$(barn_format_epoch "${SOURCE_DATE_EPOCH}")
 package_sha=$(barn_sha256_file "${artifact}")

@@ -47,8 +47,13 @@ func TestNetworkHostChecksNeverRunAcceleratorSmoke(t *testing.T) {
 			return "", nil
 		},
 	}
-	osName, arch, _ := probe.NetworkHostChecks(context.Background())
+	osName, arch, checks := probe.NetworkHostChecks(context.Background())
 	if osName == "" || arch == "" {
 		t.Fatalf("missing host identity: os=%q arch=%q", osName, arch)
+	}
+	for _, check := range checks {
+		if check.Name != "kvm" && check.Class != ClassNetwork {
+			t.Errorf("check %q missing ClassNetwork: %+v", check.Name, check)
+		}
 	}
 }

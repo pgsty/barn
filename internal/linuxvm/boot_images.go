@@ -3,8 +3,8 @@ package linuxvm
 import (
 	"context"
 	"fmt"
-	"github.com/pgsty/barn/internal/failure"
 
+	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/platform"
 	"github.com/pgsty/barn/internal/spec"

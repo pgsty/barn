@@ -216,7 +216,7 @@ func (m Manager) PurgeResidual(ctx context.Context) (ResidualPurgeResult, error)
 	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing retained persistent disks"})
 	deleted, err := m.DeletePersistent(ctx)
 	if err != nil {
-		return ResidualPurgeResult{}, failure.New(failure.Integrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", err))
+		return ResidualPurgeResult{}, failure.Fallback(failure.Integrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", err))
 	}
 	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing deployment keys and state"})
 	if err := m.PurgeDeployment(ctx); err != nil {

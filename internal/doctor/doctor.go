@@ -255,7 +255,7 @@ func (p Probe) NetworkHostChecks(ctx context.Context) (string, string, []Check) 
 		p.reportCheck(check)
 	}
 	add(kvmCheck())
-	for _, check := range p.linuxHostNetworkChecks(ctx) {
+	for _, check := range markClass(p.linuxHostNetworkChecks(ctx), ClassNetwork) {
 		add(check)
 	}
 	return runtime.GOOS, runtime.GOARCH, checks

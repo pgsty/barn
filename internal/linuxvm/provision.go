@@ -11,7 +11,6 @@ import (
 
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/provision"
-	"github.com/pgsty/barn/internal/sshkeys"
 	"github.com/pgsty/barn/internal/state"
 )
 
@@ -45,7 +44,7 @@ func (m Manager) Provision(parent context.Context, script provision.Script, opti
 	defer cancel()
 	deploymentLock, err := acquireDeploymentLock(ctx, deployment.Root, false, nil)
 	if err != nil {
-		return provision.Report{}, failure.New(failure.Conflict, err)
+		return provision.Report{}, failure.Fallback(failure.Conflict, err)
 	}
 	locked := true
 	defer func() {
@@ -63,10 +62,6 @@ func (m Manager) Provision(parent context.Context, script provision.Script, opti
 	addresses := resolvedNodeAddresses(deploymentState.Resolved)
 	connections, connectionErr := m.connectionsLocked(ctx, deployment, deploymentLock)
 	if connectionErr != nil {
-		var artifactError *sshkeys.SSHArtifactError
-		if errors.As(connectionErr, &artifactError) {
-			return provision.Report{}, failure.New(failure.Integrity, connectionErr)
-		}
 		return provision.Report{}, connectionErr
 	}
 	targets := make([]provision.Target, 0, len(connections))

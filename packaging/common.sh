@@ -6,10 +6,10 @@
 
 barn_format_epoch() {
   local epoch=$1
-  if date -u -r "${epoch}" +%Y-%m-%dT%H:%M:%SZ >/dev/null 2>&1; then
-    date -u -r "${epoch}" +%Y-%m-%dT%H:%M:%SZ
-  else
+  if date -u -d "@${epoch}" +%Y-%m-%dT%H:%M:%SZ >/dev/null 2>&1; then
     date -u -d "@${epoch}" +%Y-%m-%dT%H:%M:%SZ
+  else
+    date -u -r "${epoch}" +%Y-%m-%dT%H:%M:%SZ
   fi
 }
 
@@ -27,6 +27,18 @@ barn_sha256_file() {
     sha256sum "${path}" | awk '{print $1}'
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "${path}" | awk '{print $1}'
+  else
+    printf 'required checksum tool is missing: sha256sum or shasum\n' >&2
+    return 3
+  fi
+}
+
+barn_verify_sha256_manifest() {
+  local manifest=$1
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c "${manifest}"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 -c "${manifest}"
   else
     printf 'required checksum tool is missing: sha256sum or shasum\n' >&2
     return 3

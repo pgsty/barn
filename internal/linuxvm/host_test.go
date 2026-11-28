@@ -10,8 +10,9 @@ import (
 
 	"github.com/pgsty/barn/internal/execx"
 	linuxnet "github.com/pgsty/barn/internal/network/linux"
+	netpreflight "github.com/pgsty/barn/internal/network/preflight"
+	"github.com/pgsty/barn/internal/network/subnet"
 	"github.com/pgsty/barn/internal/platform"
-	"github.com/pgsty/barn/internal/spec"
 )
 
 type qemuVersionRunner struct {
@@ -91,8 +92,11 @@ func TestPrivatePreflightRejectsQEMUBelowProfileMinimum(t *testing.T) {
 		MinimumQEMU: platform.Version{Major: 6, Minor: 2},
 	}
 	runner := &qemuVersionRunner{result: execx.Result{Stdout: []byte("QEMU emulator version 6.1.0\n")}}
-	expected := &spec.PrivateNetwork{CIDR: "10.10.10.0/24", HostAddress: "10.10.10.1", DHCPEnd: "10.10.10.8"}
-	_, err := preflightHost(context.Background(), profile, expected, runner)
+	layout, err := subnet.Parse("10.10.10.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = resolveBackendFromPreflight(context.Background(), profile, layout, netpreflight.Report{Ready: true}, runner)
 	var capability *CapabilityError
 	if !errors.As(err, &capability) || !strings.Contains(err.Error(), "minimum is 6.2.0") {
 		t.Fatalf("version preflight error = %T %v", err, err)

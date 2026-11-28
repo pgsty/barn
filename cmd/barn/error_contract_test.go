@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/image"
+	"github.com/pgsty/barn/internal/linuxvm"
+	netpreflight "github.com/pgsty/barn/internal/network/preflight"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
 )
@@ -163,5 +166,21 @@ func TestRemoteErrorsGiveRelevantHints(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestClassifyErrorCancellationAndNetworkPreflightFallback(t *testing.T) {
+	t.Parallel()
+	canceled := &linuxvm.CapabilityError{Reason: "probing QEMU", Cause: context.Canceled}
+	if code, reason, _ := classifyError(canceled, exitRuntime); code != exitCancelled || reason != "" {
+		t.Fatalf("wrapped cancellation = (%d, %q), want (%d, \"\")", code, reason, exitCancelled)
+	}
+	preflightZero := &linuxvm.NetworkPreflightError{Report: netpreflight.Report{}}
+	if code, reason, _ := classifyError(preflightZero, exitRuntime); code != exitRuntime || reason != "network_preflight" {
+		t.Fatalf("zero-exit preflight = (%d, %q), want (%d, \"network_preflight\")", code, reason, exitRuntime)
+	}
+	preflightResource := &linuxvm.NetworkPreflightError{Report: netpreflight.Report{ExitCode: exitResource}}
+	if code, reason, _ := classifyError(preflightResource, exitRuntime); code != exitResource || reason != "network_preflight" {
+		t.Fatalf("resource preflight = (%d, %q), want (%d, \"network_preflight\")", code, reason, exitResource)
 	}
 }

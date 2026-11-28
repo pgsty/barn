@@ -372,7 +372,7 @@ const deletingMachinePrefix = ".deleting-"
 // removeSlotDirectory removes a non-symlink machine slot directory after
 // proving no live runner holds its runner.lock. When skipBusy is true, an
 // active runner is left intact and (false, nil) is returned.
-func removeSlotDirectory(path, label string, skipBusy bool) (bool, error) {
+func removeSlotDirectory(path, label string, skipBusy bool) (removed bool, returnErr error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -395,9 +395,9 @@ func removeSlotDirectory(path, label string, skipBusy bool) (bool, error) {
 		if acquireErr != nil {
 			return false, acquireErr
 		}
-		if releaseErr := proof.Release(); releaseErr != nil {
-			return false, releaseErr
-		}
+		defer func() {
+			returnErr = lock.JoinRelease(returnErr, proof, label+" runner lock")
+		}()
 	} else if !errors.Is(lockErr, os.ErrNotExist) {
 		return false, lockErr
 	}
