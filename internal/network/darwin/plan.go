@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"regexp"
@@ -270,16 +271,9 @@ func (p InstallPlan) StateJSON() ([]byte, error) {
 }
 
 func xmlEscape(value string) string {
-	replacements := map[rune]string{'&': "&amp;", '<': "&lt;", '>': "&gt;", '"': "&quot;", 39: "&apos;"}
-	result := ""
-	for _, char := range value {
-		if replacement, ok := replacements[char]; ok {
-			result += replacement
-		} else {
-			result += string(char)
-		}
-	}
-	return result
+	var out bytes.Buffer
+	_ = xml.EscapeText(&out, []byte(value))
+	return out.String()
 }
 
 func (p InstallPlan) Plist() ([]byte, error) {

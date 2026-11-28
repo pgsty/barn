@@ -1,5 +1,5 @@
-// Package darwin contains the pinned socket_vmnet supply-chain and install
-// plan for macOS private networking. Privileged execution is kept separate.
+// Package darwin contains the pinned socket_vmnet supply-chain, install plan,
+// and privileged executor for macOS private networking.
 package darwin
 
 import (

@@ -203,7 +203,12 @@ func runNetworkInstall(parent context.Context, options networkInstallOptions, st
 				return darwinInstallOutcome(report, next), report.Action != "none" && !report.Applied, err
 			})
 		}
-		executor := linuxnet.Executor{User: baseRunner, Root: rootRunner, InUse: linuxvm.DeploymentInUse}
+		executor := linuxnet.Executor{
+			User:         baseRunner,
+			Root:         rootRunner,
+			InUse:        linuxvm.DeploymentInUse,
+			VerifyAttach: linuxvm.BridgeAttachVerifier(baseRunner, nil),
+		}
 		linuxConfig, configErr := linuxnet.ConfigForCIDR(layout.CIDR())
 		if configErr != nil {
 			return commandOutcome{}, false, newUsageError(configErr)
@@ -238,7 +243,12 @@ func runNetworkUninstall(parent context.Context, apply bool, stderr io.Writer) (
 				return networkRemovalOutcome(report, report.RemoveFiles, report.RemoveDirs, report.Applied, next), !report.Applied, err
 			})
 		}
-		executor := linuxnet.Executor{User: baseRunner, Root: rootRunner, InUse: linuxvm.DeploymentInUse}
+		executor := linuxnet.Executor{
+			User:         baseRunner,
+			Root:         rootRunner,
+			InUse:        linuxvm.DeploymentInUse,
+			VerifyAttach: linuxvm.BridgeAttachVerifier(baseRunner, nil),
+		}
 		return networkStep(ctx, parent, stderr, "uninstall", doApply, func(reporter activity.Reporter) (commandOutcome, bool, error) {
 			executor.Progress = reporter
 			report, err := executor.Uninstall(ctx, doApply)

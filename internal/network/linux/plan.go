@@ -1,5 +1,5 @@
-// Package linux defines the reversible root-owned Linux private bridge plan.
-// It does not execute privileged operations.
+// Package linux defines and executes the reversible root-owned Linux bridge
+// network plan for Barn.
 package linux
 
 import (

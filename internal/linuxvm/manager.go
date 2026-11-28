@@ -232,7 +232,7 @@ func (m Manager) preflight(ctx context.Context, profile platform.Profile, resolv
 	if m.HostPreflight != nil {
 		backend, err = m.HostPreflight(ctx, profile, resolved.Private, m.runner())
 	} else {
-		backend, err = PreflightHost(ctx, profile, resolved.Private, m.runner())
+		backend, err = resolveBackendFromPreflight(ctx, profile, layout, report, m.runner())
 	}
 	if err != nil {
 		return Backend{}, err

@@ -487,6 +487,12 @@ func (e Executor) waitNewExactHostInterface(ctx context.Context, layout subnet.L
 	return "", fmt.Errorf("socket_vmnet did not create exactly one new interface with %s/24", layout.HostAddress())
 }
 
+// IsSharingBusyLog reports whether a socket_vmnet log excerpt shows macOS
+// vmnet error 1009 (VMNET_SHARING_SERVICE_BUSY).
+func IsSharingBusyLog(text string) bool {
+	return strings.Contains(text, "[1009]") || strings.Contains(text, "VMNET_SHARING_SERVICE_BUSY")
+}
+
 func (e Executor) waitSocket(ctx context.Context) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
@@ -499,7 +505,7 @@ func (e Executor) waitSocket(ctx context.Context) error {
 			}
 		}
 		logResult, _ := e.Root.Run(ctx, "/usr/bin/tail", "-n", "80", filepath.Join(LogDir, "stderr.log"))
-		if strings.Contains(string(logResult.Stdout), "[1009]") {
+		if IsSharingBusyLog(string(logResult.Stdout) + string(logResult.Stderr)) {
 			return ErrVMNetSharingBusy
 		}
 		select {
@@ -671,25 +677,8 @@ func (e Executor) install(ctx context.Context, origin installOrigin, interfaceID
 	if err != nil {
 		return report, err
 	}
-	interfaceJSON, err := report.Plan.InterfaceJSON()
-	if err != nil {
-		return report, err
-	}
-	interfaceSource := filepath.Join(staging, "network-interface.json")
-	if err := os.WriteFile(interfaceSource, interfaceJSON, 0o600); err != nil {
-		return report, err
-	}
-	for _, target := range []struct{ path, mode string }{{InterfaceStatePath, "0600"}, {InterfaceMarkerPath, "0644"}} {
-		if _, err := e.Root.Run(ctx, "/usr/bin/install", "-o", "root", "-g", "wheel", "-m", target.mode, interfaceSource, target.path); err != nil {
-			return report, err
-		}
-	}
-	verified, installed, err := e.readInstalled(ctx)
-	if err != nil {
+	if err := e.publishInterfaceIdentity(ctx, staging, report.Plan); err != nil {
 		return report, fmt.Errorf("darwin network post-install verification failed: %w", err)
-	}
-	if !installed || verified.State != report.Plan.State || verified.Interface != report.Plan.Interface {
-		return report, errors.New("darwin network post-install verification did not reproduce installed ownership state")
 	}
 	steps.Done("ready", bsdName+" "+report.Plan.State.HostAddress+"/24; ownership verified")
 	rollback = false
@@ -700,6 +689,30 @@ func (e Executor) install(ctx context.Context, origin installOrigin, interfaceID
 		"state": "exact pinned plan and byte-identical public/protected interface identity",
 	}
 	return report, nil
+}
+
+func (e Executor) publishInterfaceIdentity(ctx context.Context, staging string, plan InstallPlan) error {
+	interfaceJSON, err := plan.InterfaceJSON()
+	if err != nil {
+		return err
+	}
+	interfaceSource := filepath.Join(staging, "network-interface.json")
+	if err := os.WriteFile(interfaceSource, interfaceJSON, 0o600); err != nil {
+		return err
+	}
+	for _, target := range []struct{ path, mode string }{{InterfaceStatePath, "0600"}, {InterfaceMarkerPath, "0644"}} {
+		if _, err := e.Root.Run(ctx, "/usr/bin/install", "-o", "root", "-g", "wheel", "-m", target.mode, interfaceSource, target.path); err != nil {
+			return err
+		}
+	}
+	verified, installed, err := e.readInstalled(ctx)
+	if err != nil {
+		return err
+	}
+	if !installed || verified.State != plan.State || verified.Interface != plan.Interface {
+		return errors.New("installed ownership state did not match the published interface identity")
+	}
+	return nil
 }
 
 func (e Executor) rollbackFreshInstall(ctx context.Context, bootstrapped bool, createdDirs []string) error {

@@ -23,6 +23,9 @@ func TestInstallProgressMarksPlanFailureBeforeMutation(t *testing.T) {
 	if err == nil || report.Applied || len(events) != 2 {
 		t.Fatalf("report=%+v err=%v events=%+v", report, err, events)
 	}
+	if !errors.Is(err, ErrNoHostChanges) {
+		t.Fatalf("expected ErrNoHostChanges before mutation, got %v", err)
+	}
 	last := events[len(events)-1]
 	if last.Item != "plan" || last.State != "failed" || !last.Done || last.Message != err.Error() {
 		t.Fatalf("lost plan failure: %+v", last)

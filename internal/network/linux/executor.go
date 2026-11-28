@@ -5,29 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/execx"
-	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/network/subnet"
-	"github.com/pgsty/barn/internal/platform"
-	"github.com/pgsty/barn/internal/process"
-	"github.com/pgsty/barn/internal/qemu"
-	"github.com/pgsty/barn/internal/qmp"
 )
 
 type Executor struct {
 	// InUse, when set, refuses uninstall while the deployment still has
 	// live or recorded VMs.
-	InUse         func(context.Context) error
+	InUse func(context.Context) error
+	// VerifyAttach, required when applying an install, proves that a non-root
+	// VM can attach a tap device to barn0 via qemu-bridge-helper.
+	VerifyAttach  func(ctx context.Context, helper string) error
 	User          execx.Runner
 	Root          execx.Runner
-	LookPath      func(string) (string, error)
 	StagingParent string
 	Progress      activity.Reporter
 }
@@ -49,18 +44,28 @@ type UninstallReport struct {
 // the executor verified that its owned host changes were removed/restored.
 var ErrInstallRolledBack = errors.New("installing the Barn network failed and was rolled back")
 
+// ErrNoHostChanges marks a failure that stopped before modifying host network
+// files or configuration.
+var ErrNoHostChanges = errors.New("host network unchanged")
+
+type unchangedError struct{ err error }
+
+func (e unchangedError) Error() string        { return e.err.Error() }
+func (e unchangedError) Unwrap() error        { return e.err }
+func (e unchangedError) Is(target error) bool { return target == ErrNoHostChanges }
+
+func noHostChanges(err error) error {
+	if err == nil {
+		return nil
+	}
+	return unchangedError{err: err}
+}
+
 func (e Executor) validate() error {
 	if e.User == nil || e.Root == nil {
 		return errors.New("linux network executor requires user and privileged runners")
 	}
 	return nil
-}
-
-func (e Executor) lookPath(name string) (string, error) {
-	if e.LookPath != nil {
-		return e.LookPath(name)
-	}
-	return exec.LookPath(name)
 }
 
 func (e Executor) PlanInstallConfig(ctx context.Context, config Config) (Plan, error) {
@@ -135,136 +140,13 @@ func (e Executor) runInstallPhases(ctx context.Context, phases []CommandPhase, p
 	return nil
 }
 
-func waitQMPIdentity(ctx context.Context, client *qmp.Client, socket, name, uuid string) error {
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		actualName, nameErr := client.QueryName(ctx, socket)
-		actualUUID, uuidErr := client.QueryUUID(ctx, socket)
-		if nameErr == nil && uuidErr == nil && actualName.Name == name && strings.EqualFold(actualUUID.UUID, uuid) {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	return errors.New("the test VM did not answer on QMP")
-}
-
-func readSmokePID(path string) (int, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, err
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid <= 0 {
-		return 0, errors.New("the test VM wrote an invalid pidfile")
-	}
-	return pid, nil
-}
-
-func (e Executor) helperAttachSmoke(ctx context.Context, helper string) (returnErr error) {
-	profile, err := platform.Native()
-	if err != nil || profile.OS != "linux" {
-		return errors.New("the bridge attach test requires native Linux")
-	}
-	qemuPath, err := platform.FindQEMUBinary(profile, e.lookPath)
-	if err != nil {
-		return err
-	}
-	runtimeDir, err := os.MkdirTemp("/tmp", "barn-network-smoke-")
-	if err != nil {
-		return err
-	}
-	if err := os.Chmod(runtimeDir, 0o700); err != nil {
-		return err
-	}
-	qmpPath := filepath.Join(runtimeDir, "qmp.sock")
-	pidfile := filepath.Join(runtimeDir, "qemu.pid")
-	uuid, err := identity.NewUUID()
-	if err != nil {
-		return err
-	}
-	mac, err := identity.MAC("169.254.250.250", identity.NICPrivate)
-	if err != nil {
-		return err
-	}
-	name := "barn-network-smoke"
-	invocation := qemu.Invocation{Binary: qemuPath, Args: []string{
-		"-name", name, "-uuid", uuid, "-machine", profile.Machine,
-		"-accel", profile.Accelerator, "-cpu", profile.CPU, "-m", "128",
-		"-display", "none", "-nodefaults", "-no-user-config", "-S",
-		"-qmp", "unix:" + qmpPath + ",server=on,wait=off", "-pidfile", pidfile, "-daemonize",
-		"-netdev", "bridge,id=private,br=" + BridgeName + ",helper=" + helper,
-		"-device", "virtio-net-pci,netdev=private,mac=" + mac,
-	}}
-	client := &qmp.Client{Timeout: 5 * time.Second}
-	pid := 0
-	defer func() {
-		if pid > 0 && process.Alive(pid) {
-			actualName, nameErr := client.QueryName(context.Background(), qmpPath)
-			actualUUID, uuidErr := client.QueryUUID(context.Background(), qmpPath)
-			if nameErr == nil && uuidErr == nil && actualName.Name == name && strings.EqualFold(actualUUID.UUID, uuid) {
-				_ = client.Quit(context.Background(), qmpPath)
-			}
-			deadline := time.Now().Add(10 * time.Second)
-			for process.Alive(pid) && time.Now().Before(deadline) {
-				time.Sleep(100 * time.Millisecond)
-			}
-			if process.Alive(pid) && returnErr == nil {
-				returnErr = errors.New("could not confirm that the test VM exited")
-				return
-			}
-		}
-		for _, path := range []string{qmpPath, pidfile} {
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && returnErr == nil {
-				returnErr = err
-			}
-		}
-		if err := os.Remove(runtimeDir); err != nil && !errors.Is(err, os.ErrNotExist) && returnErr == nil {
-			returnErr = err
-		}
-	}()
-	if _, err := e.User.Run(ctx, invocation.Binary, invocation.Args...); err != nil {
-		return err
-	}
-	if err := waitQMPIdentity(ctx, client, qmpPath, name, uuid); err != nil {
-		return err
-	}
-	pid, err = readSmokePID(pidfile)
-	if err != nil {
-		return err
-	}
-	identityValue, err := process.Capture(invocation, pid)
-	if err != nil || !process.MatchesLive(identityValue, invocation) {
-		return errors.New("could not verify the test VM process")
-	}
-	members, err := e.User.Run(ctx, "/usr/sbin/ip", "-o", "link", "show", "master", BridgeName)
-	if err != nil || !strings.Contains(string(members.Stdout), "tap") {
-		return errors.New("qemu-bridge-helper attached no tap device to barn0")
-	}
-	if err := client.Quit(ctx, qmpPath); err != nil {
-		return err
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for process.Alive(pid) && time.Now().Before(deadline) {
-		time.Sleep(100 * time.Millisecond)
-	}
-	if process.Alive(pid) {
-		return errors.New("the test VM did not exit after QMP quit")
-	}
-	pid = 0
-	return nil
-}
-
 func (e Executor) InstallConfig(ctx context.Context, config Config, apply bool) (_ InstallReport, returnErr error) {
 	steps := activity.Steps{Reporter: e.Progress, Phase: "network"}
 	steps.Start("plan", "checking", "checking network ownership and installation plan")
 	defer func() { steps.Fail(returnErr) }()
 	plan, err := e.PlanInstallConfig(ctx, config)
 	if err != nil {
-		return InstallReport{}, err
+		return InstallReport{}, noHostChanges(err)
 	}
 	report := InstallReport{Plan: plan, Checks: make(map[string]string)}
 	if layout, layoutErr := subnet.Parse(config.CIDR); layoutErr == nil {
@@ -276,6 +158,9 @@ func (e Executor) InstallConfig(ctx context.Context, config Config, apply bool) 
 		steps.Done("planned", "installation plan reviewed; no changes applied")
 		return report, nil
 	}
+	if e.VerifyAttach == nil {
+		return report, noHostChanges(errors.New("linux network executor requires a bridge-attach verifier"))
+	}
 	steps.Done("ok", "installation plan checked")
 	steps.Start("files", "installing", "installing bridge and helper configuration")
 	parent := e.StagingParent
@@ -284,10 +169,10 @@ func (e Executor) InstallConfig(ctx context.Context, config Config, apply bool) 
 	}
 	staging, err := os.MkdirTemp(parent, "barn-linux-network-")
 	if err != nil {
-		return report, err
+		return report, noHostChanges(err)
 	}
 	if err := os.Chmod(staging, 0o700); err != nil {
-		return report, err
+		return report, noHostChanges(err)
 	}
 	defer func() {
 		if err := os.RemoveAll(staging); err != nil {
@@ -296,12 +181,14 @@ func (e Executor) InstallConfig(ctx context.Context, config Config, apply bool) 
 	}()
 	staged, err := StageInstallPlan(plan, staging)
 	if err != nil {
-		return report, err
+		return report, noHostChanges(err)
 	}
 	for _, directory := range plan.Directories {
 		if directory.Owner != "root:root" {
-			return report, fmt.Errorf("unexpected directory owner in Linux network plan: %s", directory.Path)
+			return report, noHostChanges(fmt.Errorf("unexpected directory owner in Linux network plan: %s", directory.Path))
 		}
+	}
+	for _, directory := range plan.Directories {
 		if _, err := e.Root.Run(ctx, "/usr/bin/install", "-d", "-o", "root", "-g", "root", "-m", directory.Mode, directory.Path); err != nil {
 			return report, err
 		}
@@ -328,7 +215,7 @@ func (e Executor) InstallConfig(ctx context.Context, config Config, apply bool) 
 	}
 	steps.Done("ready", "barn0 "+config.HostAddress+"/24")
 	steps.Start("helper", "checking", "testing that a non-root VM can attach to barn0")
-	if err := e.helperAttachSmoke(ctx, plan.Manifest.HelperPath); err != nil {
+	if err := e.VerifyAttach(ctx, plan.Manifest.HelperPath); err != nil {
 		return e.rollbackInstall(report, fmt.Errorf("test that a non-root VM can attach to barn0: %w", err))
 	}
 	steps.Done("ready", "non-root VM attachment verified")
@@ -466,71 +353,78 @@ func (e Executor) Uninstall(ctx context.Context, apply bool) (_ UninstallReport,
 	if ManifestBackend(manifest) == BackendNetworkManager {
 		return e.applyNetworkManagerUninstall(ctx, report, plan, &steps)
 	}
-	steps.Start("bridge", "removing", "removing barn0 and its network definitions")
-	if _, err := e.Root.Run(ctx, "/usr/bin/networkctl", "delete", BridgeName); err != nil {
-		return report, err
-	}
-	for _, path := range []string{NetDevPath, NetworkPath} {
-		if err := e.rootUnlink(ctx, path); err != nil {
-			return report, err
+	return e.applyNetworkdUninstall(ctx, report, plan, &steps)
+}
+
+func (e Executor) runUninstallPhase(ctx context.Context, phase CommandPhase) error {
+	for _, command := range phase.Commands {
+		if _, err := e.Root.Run(ctx, command.Binary, command.Args...); err != nil {
+			return fmt.Errorf("uninstall phase %s: %w", phase.Name, err)
 		}
 	}
-	if _, err := e.Root.Run(ctx, "/usr/bin/networkctl", "reload"); err != nil {
-		return report, err
+	return nil
+}
+
+func (e Executor) restorePlannedFiles(ctx context.Context, files []File) error {
+	for _, file := range files {
+		staging, err := os.MkdirTemp(e.StagingParent, "barn-bridge-restore-")
+		if err != nil {
+			return err
+		}
+		source := filepath.Join(staging, filepath.Base(file.Path))
+		if err := os.WriteFile(source, []byte(file.Content), 0o600); err != nil {
+			_ = os.RemoveAll(staging)
+			return err
+		}
+		ownerParts := strings.Split(file.Owner, ":")
+		if len(ownerParts) != 2 {
+			_ = os.RemoveAll(staging)
+			return errors.New("restore file ownership is invalid")
+		}
+		_, installErr := e.Root.Run(ctx, "/usr/bin/install", "-o", ownerParts[0], "-g", ownerParts[1], "-m", file.Mode, source, file.Path)
+		cleanupErr := os.RemoveAll(staging)
+		if installErr != nil {
+			return installErr
+		}
+		if cleanupErr != nil {
+			return fmt.Errorf("remove Linux bridge-restore staging: %w", cleanupErr)
+		}
+	}
+	return nil
+}
+
+func (e Executor) applyNetworkdUninstall(ctx context.Context, report UninstallReport, plan UninstallPlan, steps *activity.Steps) (UninstallReport, error) {
+	steps.Start("bridge", "removing", "removing barn0 and its network definitions")
+	unlinkedUnits := map[string]bool{}
+	for _, phase := range plan.Phases {
+		if phase.Name == "reload-after-network-file-removal" {
+			for _, path := range plan.RemoveFiles {
+				if path == NetDevPath || path == NetworkPath {
+					if err := e.rootUnlink(ctx, path); err != nil {
+						return report, err
+					}
+					unlinkedUnits[path] = true
+				}
+			}
+		}
+		if err := e.runUninstallPhase(ctx, phase); err != nil {
+			return report, err
+		}
 	}
 	steps.Done("removed", "barn0 and network definitions removed")
 	steps.Start("restore", "restoring", "restoring helper permissions and host configuration")
-	if manifest.AppliedOverride != nil {
-		for _, command := range []Command{
-			{Binary: "/usr/bin/dpkg-statoverride", Args: []string{"--remove", manifest.HelperPath}},
-			{Binary: "/bin/chown", Args: []string{manifest.OriginalHelper.Owner + ":" + manifest.OriginalHelper.Group, manifest.HelperPath}},
-			{Binary: "/bin/chmod", Args: []string{manifest.OriginalHelper.Mode, manifest.HelperPath}},
-		} {
-			if _, err := e.Root.Run(ctx, command.Binary, command.Args...); err != nil {
-				return report, err
-			}
-		}
-	}
-	if manifest.OriginalBridgePath.Existed {
-		staging, err := os.MkdirTemp(e.StagingParent, "barn-bridge-restore-")
-		if err != nil {
-			return report, err
-		}
-		defer func() {
-			if err := os.RemoveAll(staging); err != nil {
-				returnErr = errors.Join(returnErr, fmt.Errorf("remove Linux bridge-restore staging: %w", err))
-			}
-		}()
-		source := filepath.Join(staging, "bridge.conf")
-		if err := os.WriteFile(source, []byte(manifest.OriginalBridgeConf), 0o600); err != nil {
-			return report, err
-		}
-		ownerParts := strings.Split(manifest.OriginalBridgePath.Owner+":"+manifest.OriginalBridgePath.Group, ":")
-		if len(ownerParts) != 2 {
-			return report, errors.New("original bridge.conf ownership is invalid")
-		}
-		if _, err := e.Root.Run(ctx, "/usr/bin/install", "-o", ownerParts[0], "-g", ownerParts[1], "-m", manifest.OriginalBridgePath.Mode, source, BridgeConfPath); err != nil {
-			return report, err
-		}
-	} else {
-		if err := e.rootUnlink(ctx, BridgeConfPath); err != nil {
-			return report, err
-		}
-	}
-	for _, phase := range plan.Phases {
-		if phase.Name != "restore-networkd-prestate" {
-			continue
-		}
-		for _, command := range phase.Commands {
-			if _, err := e.Root.Run(ctx, command.Binary, command.Args...); err != nil {
-				return report, err
-			}
-		}
+	if err := e.restorePlannedFiles(ctx, plan.RestoreFiles); err != nil {
+		return report, err
 	}
 	steps.Done("restored", "helper and host configuration restored")
 	steps.Start("files", "removing", "removing owned state and empty directories")
-	if err := e.rootUnlink(ctx, StatePath); err != nil {
-		return report, err
+	for _, path := range plan.RemoveFiles {
+		if unlinkedUnits[path] {
+			continue
+		}
+		if err := e.rootUnlink(ctx, path); err != nil {
+			return report, err
+		}
 	}
 	for _, directory := range plan.RemoveDirectories {
 		if err := e.rootRmdir(ctx, directory); err != nil {
@@ -554,32 +448,12 @@ func (e Executor) Uninstall(ctx context.Context, apply bool) (_ UninstallReport,
 func (e Executor) applyNetworkManagerUninstall(ctx context.Context, report UninstallReport, plan UninstallPlan, steps *activity.Steps) (UninstallReport, error) {
 	steps.Start("restore", "restoring", "removing the bridge connection and restoring helper configuration")
 	for _, phase := range plan.Phases {
-		for _, command := range phase.Commands {
-			if _, err := e.Root.Run(ctx, command.Binary, command.Args...); err != nil {
-				return report, fmt.Errorf("uninstall phase %s: %w", phase.Name, err)
-			}
+		if err := e.runUninstallPhase(ctx, phase); err != nil {
+			return report, err
 		}
 	}
-	for _, file := range plan.RestoreFiles {
-		staging, err := os.MkdirTemp(e.StagingParent, "barn-bridge-restore-")
-		if err != nil {
-			return report, err
-		}
-		source := filepath.Join(staging, filepath.Base(file.Path))
-		if err := os.WriteFile(source, []byte(file.Content), 0o600); err != nil {
-			_ = os.RemoveAll(staging)
-			return report, err
-		}
-		ownerParts := strings.Split(file.Owner, ":")
-		if len(ownerParts) != 2 {
-			_ = os.RemoveAll(staging)
-			return report, errors.New("restore file ownership is invalid")
-		}
-		if _, err := e.Root.Run(ctx, "/usr/bin/install", "-o", ownerParts[0], "-g", ownerParts[1], "-m", file.Mode, source, file.Path); err != nil {
-			_ = os.RemoveAll(staging)
-			return report, err
-		}
-		_ = os.RemoveAll(staging)
+	if err := e.restorePlannedFiles(ctx, plan.RestoreFiles); err != nil {
+		return report, err
 	}
 	steps.Done("restored", "bridge connection removed and helper configuration restored")
 	steps.Start("files", "removing", "removing owned network files and directories")

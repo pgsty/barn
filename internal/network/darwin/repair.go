@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/pgsty/barn/internal/network/subnet"
@@ -71,30 +70,13 @@ func (e Executor) Repair(ctx context.Context, mode, cidr string, restart bool) e
 	if err != nil {
 		return err
 	}
-	data, err := plan.InterfaceJSON()
-	if err != nil {
-		return err
-	}
 	staging, err := os.MkdirTemp(e.StagingParent, "barn-network-repair-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
-	source := filepath.Join(staging, "interface.json")
-	if err := os.WriteFile(source, data, 0o600); err != nil {
-		return err
-	}
-	for _, target := range []struct{ path, mode string }{{InterfaceStatePath, "0600"}, {InterfaceMarkerPath, "0644"}} {
-		if _, err := e.Root.Run(ctx, "/usr/bin/install", "-o", "root", "-g", "wheel", "-m", target.mode, source, target.path); err != nil {
-			return err
-		}
-	}
-	verified, installed, err := e.readInstalled(ctx)
-	if err != nil {
-		return err
-	}
-	if !installed || verified.State != plan.State || verified.Interface != plan.Interface {
-		return fmt.Errorf("network repair could not verify %s ownership", cidr)
+	if err := e.publishInterfaceIdentity(ctx, staging, plan); err != nil {
+		return fmt.Errorf("network repair could not verify %s ownership: %w", cidr, err)
 	}
 	return nil
 }

@@ -103,7 +103,7 @@ func (p Probe) darwinSharingConflict(ctx context.Context, request Request, insta
 	if installation.CIDR == request.Layout.CIDR() {
 		logResult, err := p.Runner.Run(ctx, "/usr/bin/tail", "-n", "80", darwinnet.LogDir+"/stderr.log")
 		logText := string(logResult.Stdout) + string(logResult.Stderr)
-		if err == nil && (strings.Contains(logText, "[1009]") || strings.Contains(logText, "VMNET_SHARING_SERVICE_BUSY")) {
+		if err == nil && darwinnet.IsSharingBusyLog(logText) {
 			return "macOS vmnet reported the requested subnet busy: another sharing service holds it", nil
 		}
 	}

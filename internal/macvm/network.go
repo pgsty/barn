@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/network/subnet"
 )
 
 // Each machine gets its own private /24. The runner creates it with vmnet when
@@ -25,11 +26,11 @@ const (
 
 // ValidateSubnet limits machine networks to private IPv4 /24 networks.
 func ValidateSubnet(value string) (netip.Prefix, error) {
-	p, err := netip.ParsePrefix(value)
-	if err != nil || !p.Addr().Is4() || p.Bits() != 24 || !p.Addr().IsPrivate() || p != p.Masked() {
+	layout, err := subnet.Parse(value)
+	if err != nil {
 		return netip.Prefix{}, failure.New(failure.Usage, fmt.Errorf("subnet %q must be a canonical private IPv4 /24 network such as 10.10.20.0/24", value))
 	}
-	return p, nil
+	return layout.Prefix(), nil
 }
 
 func subnetAddress(p netip.Prefix, host byte) netip.Addr {

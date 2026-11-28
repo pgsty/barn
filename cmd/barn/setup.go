@@ -533,12 +533,16 @@ func applySetupNetwork(ctx context.Context, mode, repo string, report netpreflig
 	if err != nil {
 		return setupStep{}, false, err
 	}
-	executor := linuxnet.Executor{User: base, Root: setuphost.RootRunner(base)}
+	executor := linuxnet.Executor{
+		User:         base,
+		Root:         setuphost.RootRunner(base),
+		VerifyAttach: linuxvm.BridgeAttachVerifier(base, nil),
+	}
 	progressItem := startProgress(ctx, stderr, "Installing the Barn network")
 	installReport, err := executor.InstallConfig(ctx, linuxConfig, true)
 	progressItem.Stop(err)
 	if err != nil {
-		return setupStep{}, !errors.Is(err, linuxnet.ErrInstallRolledBack), err
+		return setupStep{}, !errors.Is(err, linuxnet.ErrInstallRolledBack) && !errors.Is(err, linuxnet.ErrNoHostChanges), err
 	}
 	return setupStep{Name: "network", Status: "installed", Detail: report.CIDR, Changed: installReport.Applied}, false, nil
 }
