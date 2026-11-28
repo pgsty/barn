@@ -14,28 +14,16 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/naming"
+	"github.com/pgsty/barn/internal/platform"
 )
 
 func barnScope() string {
-	scope := os.Getenv("BARN_HOME")
-	if scope == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			scope = filepath.Join(home, ".barn")
-		}
+	_, canonical, _, err := platform.BarnHome()
+	if err == nil && canonical != "" {
+		return canonical
 	}
-	if expanded, err := fsutil.UserPath(scope, ""); err == nil {
-		scope = expanded
-	} else if absolute, err := filepath.Abs(scope); err == nil {
-		scope = absolute
-	}
-	if canonical, err := fsutil.CanonicalPath(scope); err == nil {
-		scope = canonical
-	} else if absolute, err := filepath.Abs(scope); err == nil {
-		scope = absolute
-	}
-	return scope
+	return ""
 }
 
 const scopeHashDigits = 11
@@ -81,11 +69,11 @@ func xdgRoot(uid int) (string, error) {
 		return "", errors.New("XDG_RUNTIME_DIR must be an absolute path")
 	}
 	configured = filepath.Clean(configured)
-	if err := validateOwnedDirectory(configured, uid); err != nil {
-		return "", err
-	}
 	canonical, err := filepath.EvalSymlinks(configured)
 	if err != nil {
+		return "", err
+	}
+	if err := validateOwnedDirectory(canonical, uid); err != nil {
 		return "", err
 	}
 	return canonical, nil
@@ -168,12 +156,12 @@ func ownerUID(info os.FileInfo) (int, bool) {
 }
 
 func validateOwnedDirectory(path string, uid int) error {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
 	owner, ok := ownerUID(info)
-	if !info.IsDir() || info.Mode().Perm() != 0o700 || !ok || owner != uid {
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 || !ok || owner != uid {
 		return fmt.Errorf("runtime parent must be an owner-%d mode-0700 directory: %s", uid, path)
 	}
 	return nil

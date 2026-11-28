@@ -21,7 +21,7 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/naming"
-	"github.com/pgsty/barn/internal/vm"
+	"github.com/pgsty/barn/internal/openssh"
 	"golang.org/x/sys/unix"
 )
 
@@ -134,7 +134,7 @@ func (t Target) validate() error {
 	if !filepath.IsAbs(t.PrivateKey) || !filepath.IsAbs(t.KnownHosts) {
 		return fmt.Errorf("provision target %s has non-absolute SSH artifacts", t.Node)
 	}
-	if vm.SSHArgsForInstance(t.User, t.PrivateKey, t.KnownHosts, t.HostKeyAlias, t.Port, "true") == nil {
+	if openssh.SSHArgsForInstance(t.User, t.PrivateKey, t.KnownHosts, t.HostKeyAlias, t.Port, "true") == nil {
 		return fmt.Errorf("provision target %s has an unsafe SSH user or artifact", t.Node)
 	}
 	return nil
@@ -297,7 +297,7 @@ func (r SSHRunner) Run(ctx context.Context, target Target, script Script, sudo b
 	if sudo {
 		remote = []string{"sudo", "-n", "--", "/bin/bash", "-se"}
 	}
-	args := vm.SSHArgsForInstance(target.User, target.PrivateKey, target.KnownHosts, target.HostKeyAlias, target.Port, remote...)
+	args := openssh.SSHArgsForInstance(target.User, target.PrivateKey, target.KnownHosts, target.HostKeyAlias, target.Port, remote...)
 	if args == nil {
 		result.Error = "could not construct safe SSH argv"
 		return result

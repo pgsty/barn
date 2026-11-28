@@ -13,7 +13,8 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/execx"
-	"github.com/pgsty/barn/internal/vm"
+	"github.com/pgsty/barn/internal/openssh"
+	"github.com/pgsty/barn/internal/spec"
 )
 
 const (
@@ -68,7 +69,7 @@ type message struct {
 
 // Run authenticates once and samples only after the remote process is ready.
 // The caller checks the QEMU identity and supplies instance-scoped SSH args.
-func Run(parent context.Context, runner execx.Runner, sshPath string, args []string, expected vm.ReadyMarker, options Options) (Result, error) {
+func Run(parent context.Context, runner execx.Runner, sshPath string, args []string, expected spec.ReadyMarker, options Options) (Result, error) {
 	duplex, ok := runner.(execx.DuplexRunner)
 	if !ok {
 		return Result{}, errors.New("SSH runner cannot exchange clock samples")
@@ -77,7 +78,7 @@ func Run(parent context.Context, runner execx.Runner, sshPath string, args []str
 	if err != nil {
 		return Result{}, err
 	}
-	args = append(append([]string(nil), args...), vm.QuoteRemote([]string{"sudo", "-n", "python3", "-u", "-c", guestScript, string(identity)}))
+	args = append(append([]string(nil), args...), openssh.QuoteRemote([]string{"sudo", "-n", "python3", "-u", "-c", guestScript, string(identity)}))
 	ctx, cancel := context.WithTimeout(parent, Timeout)
 	defer cancel()
 	// An OS pipe is inherited directly by ssh. An io.Pipe would make os/exec

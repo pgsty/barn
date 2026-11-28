@@ -5,7 +5,6 @@ import (
 	"fmt"
 	pathpkg "path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,12 +101,6 @@ type File struct {
 	Nodes         []NodeConfig
 	Hosts         []hostconfig.Entry
 }
-
-var (
-	sshUser  = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
-	dnsName  = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$`)
-	diskName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-)
 
 // label names a node the way the inventory does: by its host key.
 func (node NodeConfig) label() string {
@@ -209,6 +202,10 @@ func (f *File) defaults() {
 	}
 }
 
+func archConflictError(subject, imageRef, impliedArch, targetLabel, targetArch string) error {
+	return fmt.Errorf("%s %q targets %s, which conflicts with %s %s", subject, imageRef, impliedArch, targetLabel, targetArch)
+}
+
 // CheckArchOverride ensures an explicit CLI/environment architecture override
 // does not contradict any node's architecture-specific vm_image that remains
 // in effect.
@@ -230,7 +227,7 @@ func (f File) CheckArchOverride(nodes []string, imageOverride, archOverride, arc
 		if raw == "" {
 			raw = node.Image
 		}
-		return failure.New(failure.Usage, fmt.Errorf("%s vm_image %q targets %s, which conflicts with %s %s", node.label(), raw, node.ImageArch, source, archOverride))
+		return failure.New(failure.Usage, archConflictError(node.label()+" vm_image", raw, node.ImageArch, source, archOverride))
 	}
 	return nil
 }
@@ -249,7 +246,7 @@ func (f *File) Validate() error {
 	if f.Network.Mode != "private" {
 		return fmt.Errorf("unsupported network mode %q", f.Network.Mode)
 	}
-	if !sshUser.MatchString(f.SSH.User) {
+	if !naming.ValidUsername(f.SSH.User) {
 		return fmt.Errorf("invalid SSH user %q", f.SSH.User)
 	}
 	if _, err := image.ParseReference(f.Defaults.Image); err != nil {
@@ -340,7 +337,7 @@ func (f *File) validateNodes(layout subnet.Layout) error {
 		}
 	}
 	if impliedArch != "" && !f.archFromImage && f.Arch != "native" && f.Arch != impliedArch {
-		return fmt.Errorf("%s vm_image %q targets %s, which conflicts with vm_arch %s", impliedOwner, impliedRaw, impliedArch, f.Arch)
+		return archConflictError(impliedOwner+" vm_image", impliedRaw, impliedArch, "vm_arch", f.Arch)
 	}
 	if controls > 1 {
 		return errors.New("at most one control node is allowed")
@@ -354,7 +351,7 @@ func (f *File) validateNodes(layout subnet.Layout) error {
 func validateNodeAliases(node *NodeConfig, where string, allAliases map[string]struct{}) error {
 	seen := make(map[string]struct{}, len(node.HostAliases))
 	for _, alias := range node.HostAliases {
-		if !dnsName.MatchString(alias) || strings.Contains(alias, "..") {
+		if !naming.ValidDNSName(alias) {
 			return fmt.Errorf("%s: invalid host alias %q: use lowercase DNS labels separated by dots", where, alias)
 		}
 		if _, exists := seen[alias]; exists {
@@ -380,7 +377,7 @@ func validateNodeDisks(node *NodeConfig, where string) (map[string]struct{}, err
 		}
 		disk.Mount = cleaned
 		switch {
-		case !diskName.MatchString(disk.Name):
+		case !naming.ValidDiskName(disk.Name):
 			return nil, fmt.Errorf("%s: invalid disk name %q", where, disk.Name)
 		case disk.Size <= 0:
 			return nil, fmt.Errorf("%s: disk %s size must be positive", where, disk.Mount)
@@ -466,7 +463,6 @@ func (f File) HostEntries() ([]hostconfig.Entry, error) {
 }
 
 func (f File) Resolve() (spec.Resolved, error) {
-	f.defaults()
 	if err := f.Validate(); err != nil {
 		return spec.Resolved{}, failure.New(failure.Usage, err)
 	}

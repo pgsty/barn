@@ -3,12 +3,10 @@ package vm
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +17,7 @@ import (
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/qmp"
+	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
 )
 
@@ -68,19 +67,11 @@ const (
 	GracefulGuestShutdownTimeout = 2 * time.Minute
 )
 
-var sshUserPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
-
 func (l Lifecycle) sshUser() string {
 	if l.SSHUser == "" {
 		return "dba"
 	}
 	return l.SSHUser
-}
-
-type ReadyMarker struct {
-	Node       string `json:"node"`
-	Generation uint64 `json:"generation"`
-	SpecHash   string `json:"spec_hash"`
 }
 
 type bootstrapErrorMarker struct {
@@ -568,53 +559,7 @@ func (Lifecycle) duration(configured, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-// The forwarding port is reusable; trust belongs to the VM instance instead.
-func HostKeyAlias(uuid string) string {
-	if uuid == "" {
-		return ""
-	}
-	return fmt.Sprintf("barn-%x", sha256.Sum256([]byte(strings.ToLower(uuid))))
-}
-
-func SSHArgsForInstance(user, key, knownHosts, alias string, port uint16, command ...string) []string {
-	if !sshUserPattern.MatchString(user) || alias == "" {
-		return nil
-	}
-	knownHostsOption, err := openssh.QuoteConfigValue(knownHosts)
-	if err != nil {
-		return nil
-	}
-	args := []string{
-		"-F", "/dev/null", "-i", key,
-		"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-		"-o", "StrictHostKeyChecking=accept-new",
-		"-o", "LogLevel=ERROR",
-		"-o", "UserKnownHostsFile=" + knownHostsOption,
-		"-o", "ConnectTimeout=5", "-p", strconv.Itoa(int(port)), "--", user + "@127.0.0.1",
-	}
-	if len(command) > 0 {
-		args = append(args, QuoteRemote(command))
-	}
-	quoted, err := openssh.QuoteConfigValue(alias)
-	if err != nil {
-		return nil
-	}
-	args = append([]string{"-o", "HostKeyAlias=" + quoted}, args...)
-	return args
-}
-
-// QuoteRemote preserves argv boundaries across OpenSSH's string-valued exec
-// request. Each argument is single-quoted and embedded quotes use the standard
-// close/escaped-quote/reopen sequence.
-func QuoteRemote(command []string) string {
-	quoted := make([]string, 0, len(command))
-	for _, argument := range command {
-		quoted = append(quoted, "'"+strings.ReplaceAll(argument, "'", "'\"'\"'")+"'")
-	}
-	return strings.Join(quoted, " ")
-}
-
-func (l Lifecycle) WaitReady(parent context.Context, sshPath, key, knownHosts string, port uint16, expected ReadyMarker, timeout time.Duration) ([]state.GuestWarning, error) {
+func (l Lifecycle) WaitReady(parent context.Context, sshPath, key, knownHosts string, port uint16, expected spec.ReadyMarker, timeout time.Duration) ([]state.GuestWarning, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
@@ -623,14 +568,14 @@ func (l Lifecycle) WaitReady(parent context.Context, sshPath, key, knownHosts st
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		args := SSHArgsForInstance(l.sshUser(), key, knownHosts, l.HostKeyAlias, port, "cat", "/var/lib/barn/ready.json")
+		args := openssh.SSHArgsForInstance(l.sshUser(), key, knownHosts, l.HostKeyAlias, port, "cat", "/var/lib/barn/ready.json")
 		if args == nil {
 			return nil, fmt.Errorf("invalid SSH user %q", l.sshUser())
 		}
 		result, err := l.Runner.Run(ctx, sshPath, args...)
 		if err == nil {
 			var marker struct {
-				ReadyMarker
+				spec.ReadyMarker
 				Warnings     []state.GuestWarning `json:"warnings,omitempty"`
 				SetupVersion string               `json:"setup_version"`
 			}
@@ -650,7 +595,7 @@ func (l Lifecycle) WaitReady(parent context.Context, sshPath, key, knownHosts st
 				return nil, fmt.Errorf("SSH access refused: %s", readinessDetail(err))
 			}
 		}
-		errorArgs := SSHArgsForInstance(l.sshUser(), key, knownHosts, l.HostKeyAlias, port, "cat", "/var/lib/barn/error.json")
+		errorArgs := openssh.SSHArgsForInstance(l.sshUser(), key, knownHosts, l.HostKeyAlias, port, "cat", "/var/lib/barn/error.json")
 		errorResult, errorErr := l.Runner.Run(ctx, sshPath, errorArgs...)
 		if errorErr == nil {
 			var marker bootstrapErrorMarker

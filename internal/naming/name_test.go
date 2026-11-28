@@ -44,3 +44,37 @@ func TestClosestSuggestsOnlyNearNodeNames(t *testing.T) {
 		}
 	}
 }
+
+func TestValidUsernameDNSAndDiskNameContracts(t *testing.T) {
+	t.Parallel()
+	for _, user := range []string{"dba", "_dba", "op_1-a", strings.Repeat("u", 32)} {
+		if !ValidUsername(user) {
+			t.Errorf("valid username %q was rejected", user)
+		}
+	}
+	for _, user := range []string{"", "Root", "1user", "-user", "user.name", strings.Repeat("u", 33)} {
+		if ValidUsername(user) {
+			t.Errorf("invalid username %q was accepted", user)
+		}
+	}
+	for _, host := range []string{"meta", "db-1.internal", "10.10.10.10"} {
+		if !ValidDNSName(host) {
+			t.Errorf("valid DNS name %q was rejected", host)
+		}
+	}
+	for _, host := range []string{"", "bad..name", ".leading", "trailing.", "Upper.Case"} {
+		if ValidDNSName(host) {
+			t.Errorf("invalid DNS name %q was accepted", host)
+		}
+	}
+	for _, disk := range []string{"data", "pg-wal-1", "a"} {
+		if !ValidDiskName(disk) {
+			t.Errorf("valid disk name %q was rejected", disk)
+		}
+	}
+	for _, disk := range []string{"", "1data", "data_1", "Data", strings.Repeat("d", 33)} {
+		if ValidDiskName(disk) {
+			t.Errorf("invalid disk name %q was accepted", disk)
+		}
+	}
+}

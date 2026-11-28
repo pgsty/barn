@@ -20,13 +20,13 @@ import (
 	"github.com/pgsty/barn/internal/hostconfig"
 	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/linuxvm"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/provision"
 	setuphost "github.com/pgsty/barn/internal/setup"
 	"github.com/pgsty/barn/internal/sshconfig"
 	"github.com/pgsty/barn/internal/sshkeys"
 	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/version"
-	"github.com/pgsty/barn/internal/vm"
 )
 
 const structuredCommandCaptureLimit = 4 << 20
@@ -144,7 +144,7 @@ func remoteCommandText(commandName string, arguments []string) string {
 	// Keep ssh's shell syntax and the existing single-string exec shorthand.
 	// An exec argv must survive OpenSSH's string-valued request intact.
 	if commandName == "exec" && len(arguments) > 1 {
-		return vm.QuoteRemote(arguments)
+		return openssh.QuoteRemote(arguments)
 	}
 	return strings.Join(arguments, " ")
 }
@@ -176,7 +176,7 @@ func runSSH(parent context.Context, commandName string, args []string, stdout, s
 	if err != nil {
 		return commandOutcome{}, newCommandError(exitCapability, err)
 	}
-	sshArgs := vm.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
+	sshArgs := openssh.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
 	if sshArgs == nil {
 		return commandOutcome{}, newCommandError(exitIntegrity, errors.New("resolved SSH user is unsafe"))
 	}

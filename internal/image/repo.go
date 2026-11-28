@@ -15,6 +15,7 @@ import (
 	"github.com/pgsty/barn/internal/disk"
 	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/fsutil"
+	"github.com/pgsty/barn/internal/naming"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -202,7 +203,7 @@ func (s RepoSpec) Validate() error {
 				if variant.Status != "" && !validStatus(variant.Status) {
 					return fmt.Errorf("image %s version %s/%s has invalid status %q", name, versionName, arch, variant.Status)
 				}
-				if variant.SourceUser != "" && !sourceUserName.MatchString(variant.SourceUser) {
+				if variant.SourceUser != "" && !naming.ValidUsername(variant.SourceUser) {
 					return fmt.Errorf("image %s version %s/%s has invalid source user %q", name, versionName, arch, variant.SourceUser)
 				}
 				if err := validateUpstream(variant.Upstream); err != nil {

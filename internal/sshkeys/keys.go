@@ -216,3 +216,28 @@ func PurgeKeys(root string, apply bool) (PurgeReport, error) {
 	}
 	return report, fsutil.SyncDir(root)
 }
+
+// RemoveKnownHosts deletes the given host-key aliases from <root>/keys/known_hosts
+// via ssh-keygen, removes any backup file ssh-keygen leaves behind, and syncs
+// the keys directory.
+func RemoveKnownHosts(ctx context.Context, runner execx.Runner, sshKeygen, root string, aliases []string) error {
+	keysDir := filepath.Join(root, "keys")
+	knownHosts := filepath.Join(keysDir, "known_hosts")
+	for _, alias := range aliases {
+		if _, err := runner.Run(ctx, sshKeygen, "-f", knownHosts, "-R", alias); err != nil {
+			return err
+		}
+		backup := knownHosts + ".old"
+		if info, err := os.Lstat(backup); err == nil {
+			if !info.Mode().IsRegular() {
+				return errors.New("ssh-keygen created an unsafe private known_hosts backup")
+			}
+			if err := os.Remove(backup); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return fsutil.SyncDir(keysDir)
+}

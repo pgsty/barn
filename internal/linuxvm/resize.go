@@ -12,6 +12,7 @@ import (
 	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/qmp"
@@ -271,8 +272,8 @@ func hotplugMemory(ctx context.Context, client *qmp.Client, socket string, node 
 }
 
 func guestResources(ctx context.Context, runner execx.Runner, sshPath, user, key, knownHosts string, node state.NodeState) (resizeGuestResources, error) {
-	alias := vm.HostKeyAlias(node.VMUUID)
-	args := vm.SSHArgsForInstance(user, key, knownHosts, alias, node.SSHPort, "nproc")
+	alias := openssh.HostKeyAlias(node.VMUUID)
+	args := openssh.SSHArgsForInstance(user, key, knownHosts, alias, node.SSHPort, "nproc")
 	if args == nil {
 		return resizeGuestResources{}, errors.New("invalid SSH arguments while checking guest CPU count")
 	}
@@ -284,7 +285,7 @@ func guestResources(ctx context.Context, runner execx.Runner, sshPath, user, key
 	if err != nil || cpus < 1 {
 		return resizeGuestResources{}, fmt.Errorf("guest returned invalid CPU count %q", strings.TrimSpace(string(cpuResult.Stdout)))
 	}
-	args = vm.SSHArgsForInstance(user, key, knownHosts, alias, node.SSHPort, "awk", "/^MemTotal:/ {print $2 * 1024}", "/proc/meminfo")
+	args = openssh.SSHArgsForInstance(user, key, knownHosts, alias, node.SSHPort, "awk", "/^MemTotal:/ {print $2 * 1024}", "/proc/meminfo")
 	if args == nil {
 		return resizeGuestResources{}, errors.New("invalid SSH arguments while checking guest memory")
 	}

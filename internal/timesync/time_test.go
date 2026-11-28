@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/execx"
-	"github.com/pgsty/barn/internal/vm"
+	"github.com/pgsty/barn/internal/spec"
 )
 
 type guestFixture struct {
@@ -34,7 +34,7 @@ func (f guestFixture) Run(context.Context, string, ...string) (execx.Result, err
 }
 
 func (f guestFixture) RunWithIO(ctx context.Context, _ string, stdin io.Reader, stdout io.Writer, _ ...string) (execx.Result, error) {
-	marker := vm.ReadyMarker{Node: "meta", Generation: 2, SpecHash: "hash"}
+	marker := spec.ReadyMarker{Node: "meta", Generation: 2, SpecHash: "hash"}
 	expected, _ := json.Marshal(marker)
 	if f.wrongIdentity {
 		marker.Node = "other"
@@ -123,7 +123,7 @@ func TestGuestClockExchange(t *testing.T) {
 			guest := fixture(t)
 			guest.offset = test.offset
 			guest.synchronized = test.sync
-			result, err := Run(context.Background(), guest, "ssh", nil, vm.ReadyMarker{}, test.options)
+			result, err := Run(context.Background(), guest, "ssh", nil, spec.ReadyMarker{}, test.options)
 			if err != nil || result.Action != test.action {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
@@ -152,7 +152,7 @@ func TestClockRejectsConflictIdentityAndLatency(t *testing.T) {
 			guest.missingReady = test.name == "missing-ready"
 			guest.delay = test.name == "latency"
 			options := Options{Sync: true, Automatic: true, RecentlyAdjusted: test.name == "conflict"}
-			result, err := Run(context.Background(), guest, "ssh", nil, vm.ReadyMarker{}, options)
+			result, err := Run(context.Background(), guest, "ssh", nil, spec.ReadyMarker{}, options)
 			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "ready.json") || result.Action == "adjusted" {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
@@ -175,7 +175,7 @@ func TestClockDistinguishesHostSleepAndRebootFromNTPConflict(t *testing.T) {
 		LastAdjustedAt:   now.Add(-5 * time.Minute),
 		LastMonotonicNS:  int64(10 * time.Minute),
 	}
-	result, err := Run(context.Background(), sleepGuest, "ssh", nil, vm.ReadyMarker{}, sleepOptions)
+	result, err := Run(context.Background(), sleepGuest, "ssh", nil, spec.ReadyMarker{}, sleepOptions)
 	if err != nil || result.Action != "adjusted" {
 		t.Fatalf("host sleep falsely flagged conflict: result=%+v err=%v", result, err)
 	}
@@ -193,7 +193,7 @@ func TestClockDistinguishesHostSleepAndRebootFromNTPConflict(t *testing.T) {
 		LastAdjustedAt:   now.Add(-time.Minute),
 		LastMonotonicNS:  int64(10 * time.Minute),
 	}
-	result, err = Run(context.Background(), continuousGuest, "ssh", nil, vm.ReadyMarker{}, continuousOptions)
+	result, err = Run(context.Background(), continuousGuest, "ssh", nil, spec.ReadyMarker{}, continuousOptions)
 	if err == nil || result.Action != "source-conflict" {
 		t.Fatalf("continuous NTP conflict missed: result=%+v err=%v", result, err)
 	}
@@ -211,7 +211,7 @@ func TestClockDistinguishesHostSleepAndRebootFromNTPConflict(t *testing.T) {
 		LastAdjustedAt:   now.Add(-2 * time.Minute),
 		LastMonotonicNS:  int64(10 * time.Minute),
 	}
-	result, err = Run(context.Background(), rebootedGuest, "ssh", nil, vm.ReadyMarker{}, rebootOptions)
+	result, err = Run(context.Background(), rebootedGuest, "ssh", nil, spec.ReadyMarker{}, rebootOptions)
 	if err != nil || result.Action != "adjusted" {
 		t.Fatalf("guest reboot kept stale conflict: result=%+v err=%v", result, err)
 	}
@@ -223,7 +223,7 @@ func TestClockCancellationClosesBothPipes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	_, err := Run(ctx, guest, "ssh", nil, vm.ReadyMarker{}, Options{Sync: true})
+	_, err := Run(ctx, guest, "ssh", nil, spec.ReadyMarker{}, Options{Sync: true})
 	if err == nil || time.Since(started) > 3*time.Second {
 		t.Fatalf("unbounded cancellation: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestClockCancellationClosesBothPipes(t *testing.T) {
 func TestClockDrainsTheFinalJSONNewline(t *testing.T) {
 	guest := fixture(t)
 	guest.splitNewline = true
-	result, err := Run(context.Background(), guest, "ssh", nil, vm.ReadyMarker{}, Options{})
+	result, err := Run(context.Background(), guest, "ssh", nil, spec.ReadyMarker{}, Options{})
 	if err != nil || result.Action != "checked" {
 		t.Fatalf("successful check lost during SSH shutdown: %+v %v", result, err)
 	}
@@ -243,7 +243,7 @@ func TestClockTransportFailureDoesNotWaitForUnreadStdin(t *testing.T) {
 	guest.exitEarly = true
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := Run(ctx, guest, "ssh", nil, vm.ReadyMarker{}, Options{})
+	_, err := Run(ctx, guest, "ssh", nil, spec.ReadyMarker{}, Options{})
 	if err == nil || ctx.Err() != nil {
 		t.Fatalf("SSH failure waited for the entire deadline: %v", err)
 	}

@@ -439,7 +439,7 @@ func diskNameForPath(path string) (string, error) {
 		return "", fmt.Errorf("disk mount %q %s", path, spec.UnsafeGuestPathReason(path))
 	}
 	name := strings.ReplaceAll(strings.Trim(path, "/"), "/", "-")
-	if !diskName.MatchString(name) {
+	if !naming.ValidDiskName(name) {
 		// Keep existing simple names stable; other paths get a short identity
 		// independent of the characters and length of the mountpoint.
 		digest := sha256.Sum256([]byte(path))
@@ -449,21 +449,16 @@ func diskNameForPath(path string) (string, error) {
 }
 
 func diskSizeBytes(host, path string, size any) (int64, error) {
+	var raw int64
 	switch typed := size.(type) {
 	case nil:
 		return defaultDataGiB * spec.GiB, nil
 	case int:
-		if typed <= 0 {
-			return 0, fmt.Errorf("host %s disk %s size must be positive", host, path)
-		}
-		return scaleSize(int64(typed), spec.GiB)
+		raw = int64(typed)
 	case int64:
-		if typed <= 0 {
-			return 0, fmt.Errorf("host %s disk %s size must be positive", host, path)
-		}
-		return scaleSize(typed, spec.GiB)
+		raw = typed
 	case string:
-		value, err := ParseSize(typed)
+		value, err := ParseResourceSize(typed, spec.GiB)
 		if err != nil {
 			return 0, fmt.Errorf("host %s disk %s: %w", host, path, err)
 		}
@@ -471,6 +466,10 @@ func diskSizeBytes(host, path string, size any) (int64, error) {
 	default:
 		return 0, fmt.Errorf("host %s disk %s size must be an integer (GiB) or a size string", host, path)
 	}
+	if raw <= 0 {
+		return 0, fmt.Errorf("host %s disk %s size must be positive", host, path)
+	}
+	return scaleSize(raw, spec.GiB)
 }
 
 func (host inventoryHost) lookupDisks() ([]DiskConfig, bool, error) {
@@ -870,27 +869,38 @@ func parseInventory(data []byte, directory string, options ...InventoryOptions) 
 	return file, nil
 }
 
-func parseInventoryDocument(data []byte) ([]inventoryHost, map[string]*yaml.Node, error) {
+func inventoryDocumentRoot(data []byte) (*yaml.Node, error) {
 	if len(data) > maxInventoryBytes {
-		return nil, nil, errors.New("inventory exceeds the 4 MiB limit")
+		return nil, errors.New("inventory exceeds the 4 MiB limit")
 	}
 	document, err := inventoryDocument(data)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
+	}
+	if len(document.Content) == 0 {
+		return nil, errors.New("inventory is empty")
 	}
 	if len(document.Content) != 1 {
-		return nil, nil, errors.New("inventory must be exactly one YAML document")
+		return nil, errors.New("inventory must be exactly one YAML document")
 	}
 	root := document.Content[0]
 	if !isMapping(root) {
-		return nil, nil, errors.New("inventory root must be a mapping with an all: group")
+		return nil, errors.New("configuration root must be a YAML mapping")
 	}
 	all, err := mappingLookup(root, "all")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if all == nil {
-		return nil, nil, errors.New("inventory has no all: group")
+		return nil, errors.New("unrecognized configuration: expected a Pigsty-compatible inventory with a top-level all: group")
+	}
+	return all, nil
+}
+
+func parseInventoryDocument(data []byte) ([]inventoryHost, map[string]*yaml.Node, error) {
+	all, err := inventoryDocumentRoot(data)
+	if err != nil {
+		return nil, nil, err
 	}
 	globalVarsNode, err := mappingLookup(all, "vars")
 	if err != nil {
@@ -1066,23 +1076,8 @@ func resolveInventoryResources(host inventoryHost, name, imageArch, vmArch strin
 
 // DetectFormat classifies raw configuration bytes without fully parsing them.
 func DetectFormat(data []byte) (string, error) {
-	document, err := inventoryDocument(data)
-	if err != nil {
+	if _, err := inventoryDocumentRoot(data); err != nil {
 		return "", err
 	}
-	if len(document.Content) == 0 {
-		return "", errors.New("inventory is empty")
-	}
-	root := document.Content[0]
-	if !isMapping(root) {
-		return "", errors.New("configuration root must be a YAML mapping")
-	}
-	all, err := mappingLookup(root, "all")
-	if err != nil {
-		return "", err
-	}
-	if all != nil {
-		return "inventory", nil
-	}
-	return "", errors.New("unrecognized configuration: expected a Pigsty-compatible inventory with a top-level all: group")
+	return "inventory", nil
 }

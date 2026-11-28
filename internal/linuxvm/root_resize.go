@@ -14,11 +14,11 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/sshkeys"
 	"github.com/pgsty/barn/internal/state"
-	"github.com/pgsty/barn/internal/vm"
 )
 
 //go:embed root_resize_guest.py
@@ -149,7 +149,7 @@ func (m Manager) rootGuest(ctx context.Context, deployment Deployment, node stat
 	if err != nil {
 		return state.RootFilesystem{}, err
 	}
-	args := vm.SSHArgsForInstance(user, key, known, vm.HostKeyAlias(node.VMUUID), node.SSHPort,
+	args := openssh.SSHArgsForInstance(user, key, known, openssh.HostKeyAlias(node.VMUUID), node.SSHPort,
 		"sudo", "-n", "python3", "-c", rootResizeGuest, mode, serial, strconv.FormatInt(target, 10), string(encoded))
 	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()

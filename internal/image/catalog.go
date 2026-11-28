@@ -14,6 +14,7 @@ import (
 
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
+	"github.com/pgsty/barn/internal/naming"
 )
 
 const (
@@ -77,7 +78,6 @@ var (
 	releaseName        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
 	numericVersion     = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*$`)
 	repositoryFilename = regexp.MustCompile(`^[a-z0-9][A-Za-z0-9._+-]{0,191}\.qcow2$`)
-	sourceUserName     = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 )
 
 const localAliasPrefix = "local-"
@@ -248,7 +248,7 @@ func (c Catalog) Validate() error {
 				if !digestPattern.MatchString(artifact.SHA256) || artifact.Format != "qcow2" || artifact.ArtifactSize <= 0 || artifact.ArtifactSize > MaxArtifactSize || artifact.VirtualSize <= 0 || !validBoot(boot) || !validStatus(status) || !safeRepositoryFile(artifact.File) {
 					return fmt.Errorf("image %s version %s/%s has invalid artifact fields", name, release, arch)
 				}
-				if artifact.SourceUser != "" && !sourceUserName.MatchString(artifact.SourceUser) {
+				if artifact.SourceUser != "" && !naming.ValidUsername(artifact.SourceUser) {
 					return fmt.Errorf("image %s version %s/%s has invalid source user %q", name, release, arch, artifact.SourceUser)
 				}
 				if err := validateUpstream(artifact.Upstream); err != nil {

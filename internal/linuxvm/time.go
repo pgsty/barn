@@ -15,9 +15,10 @@ import (
 	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/openssh"
+	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/timesync"
-	"github.com/pgsty/barn/internal/vm"
 )
 
 type TimeNode struct {
@@ -195,8 +196,8 @@ func (m Manager) Time(ctx context.Context, options timesync.Options) (_ TimeRepo
 			if expectedHash == "" {
 				expectedHash = node.SpecHash
 			}
-			expected := vm.ReadyMarker{Node: name, Generation: node.Generation, SpecHash: expectedHash}
-			args := vm.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
+			expected := spec.ReadyMarker{Node: name, Generation: node.Generation, SpecHash: expectedHash}
+			args := openssh.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
 			if args == nil {
 				row.Error = "invalid management SSH arguments"
 				return

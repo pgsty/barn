@@ -9,6 +9,7 @@ import (
 
 	"github.com/pgsty/barn/internal/hostconfig"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qmp"
 	"github.com/pgsty/barn/internal/spec"
@@ -135,10 +136,33 @@ func (m Manager) ConnectionsLocked(ctx context.Context, deploymentValue Deployme
 		connections = append(connections, Connection{
 			Node: definition.Name, User: deploymentState.Resolved.SSHUser,
 			Host: "127.0.0.1", Port: node.SSHPort,
-			PrivateKey: privateKey, KnownHosts: knownHosts, HostKeyAlias: vm.HostKeyAlias(node.VMUUID),
+			PrivateKey: privateKey, KnownHosts: knownHosts, HostKeyAlias: openssh.HostKeyAlias(node.VMUUID),
 		})
 	}
 	return connections, nil
+}
+
+func sshConfigEntries(name string, deploymentState state.DeploymentState, nodes []state.NodeState, identityFile, knownHosts string) []sshconfig.Entry {
+	entries := make([]sshconfig.Entry, 0, len(nodes))
+	for index, definition := range deploymentState.Resolved.Nodes {
+		aliases := []string{definition.Name}
+		if definition.Address != "" {
+			aliases = append(aliases, definition.Address)
+		}
+		aliases = append(aliases, definition.Aliases...)
+		entries = append(entries, sshconfig.Entry{
+			Name:         name,
+			Node:         definition.Name,
+			Aliases:      aliases,
+			User:         deploymentState.Resolved.SSHUser,
+			Host:         "127.0.0.1",
+			Port:         nodes[index].SSHPort,
+			Identity:     identityFile,
+			KnownHosts:   knownHosts,
+			HostKeyAlias: openssh.HostKeyAlias(nodes[index].VMUUID),
+		})
+	}
+	return entries
 }
 
 // InstallSSHConfig writes all persisted private nodes into one marker-owned
@@ -157,26 +181,7 @@ func (m Manager) InstallSSHConfig(ctx context.Context, name, home string) (sshco
 	if err != nil {
 		return sshconfig.Result{}, err
 	}
-	entries := make([]sshconfig.Entry, 0, len(nodes))
-	for index, definition := range deploymentState.Resolved.Nodes {
-		aliases := []string{definition.Name}
-		if definition.Address != "" {
-			aliases = append(aliases, definition.Address)
-		}
-		aliases = append(aliases, definition.Aliases...)
-		entries = append(entries, sshconfig.Entry{
-			Name:         name,
-			Node:         definition.Name,
-			Aliases:      aliases,
-			User:         deploymentState.Resolved.SSHUser,
-			Host:         "127.0.0.1",
-			Port:         nodes[index].SSHPort,
-			Identity:     identityFile,
-			KnownHosts:   knownHosts,
-			HostKeyAlias: vm.HostKeyAlias(nodes[index].VMUUID),
-		})
-	}
-	return sshconfig.InstallMany(home, entries)
+	return sshconfig.InstallMany(home, sshConfigEntries(name, deploymentState, nodes, identityFile, knownHosts))
 }
 
 func (m Manager) RemoveSSHConfig(name, home string) (sshconfig.Result, error) {

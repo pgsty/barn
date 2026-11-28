@@ -5,7 +5,10 @@ package state
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"sort"
+	"syscall"
 	"time"
 
 	"github.com/pgsty/barn/internal/failure"
@@ -260,6 +263,47 @@ func (s Store) ReadDeployment() (DeploymentState, error) {
 		return DeploymentState{}, err
 	}
 	return value, nil
+}
+
+// ListNodes returns the sorted node directory names recorded under <root>/nodes.
+// Returns an empty slice when the nodes directory does not yet exist.
+func (s Store) ListNodes() ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(s.Root, "nodes"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// DeleteDeployment removes the root state.json after verifying it is an owned
+// regular non-symlink file, and syncs the parent directory.
+func (s Store) DeleteDeployment() error {
+	path := s.deploymentPath()
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("deployment state path is unsafe: %s", path)
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != os.Geteuid() {
+		return fmt.Errorf("deployment state path is not owned by the current user: %s", path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return fsutil.SyncDir(s.Root)
 }
 
 func validateNode(value NodeState, expectedNode string) error {

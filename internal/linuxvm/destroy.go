@@ -14,11 +14,12 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/persistent"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/spec"
+	"github.com/pgsty/barn/internal/sshkeys"
 	"github.com/pgsty/barn/internal/state"
-	"github.com/pgsty/barn/internal/vm"
 )
 
 func ownedRegularWithin(root, path string) error {
@@ -121,25 +122,11 @@ func (m Manager) removeKnownHostEntries(ctx context.Context, deploymentValue Dep
 	if err != nil {
 		return err
 	}
-	keysDir := filepath.Join(deploymentValue.Root, "keys")
-	knownHosts := filepath.Join(keysDir, "known_hosts")
+	aliases := make([]string, 0, len(nodes))
 	for _, node := range nodes {
-		if _, err := m.runner().Run(ctx, sshKeygen, "-f", knownHosts, "-R", vm.HostKeyAlias(node.VMUUID)); err != nil {
-			return err
-		}
-		backup := knownHosts + ".old"
-		if info, err := os.Lstat(backup); err == nil {
-			if !info.Mode().IsRegular() {
-				return errors.New("ssh-keygen created an unsafe private known_hosts backup")
-			}
-			if err := os.Remove(backup); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+		aliases = append(aliases, openssh.HostKeyAlias(node.VMUUID))
 	}
-	return fsutil.SyncDir(keysDir)
+	return sshkeys.RemoveKnownHosts(ctx, m.runner(), sshKeygen, deploymentValue.Root, aliases)
 }
 
 func (m Manager) Destroy(ctx context.Context) (Status, error) {
@@ -252,7 +239,7 @@ func (m Manager) destroy(ctx context.Context, check func(Deployment, state.Deplo
 		}
 	}
 	activeNode = ""
-	return m.finishDestroyedDeployment(ctx, deploymentValue, store, deploymentState, collected.nodes, selected, selectedSet, partial, successor, deploymentStatePath)
+	return m.finishDestroyedDeployment(ctx, deploymentValue, store, deploymentState, collected.nodes, selected, selectedSet, partial, successor)
 }
 
 func (m Manager) settleAndStopDestroyTargets(ctx context.Context, deploymentValue Deployment, store state.Store, deploymentState state.DeploymentState, selected []string, selectedSet map[string]struct{}, reportNode func(string, string, string, bool), activeNode *string) error {
@@ -395,13 +382,13 @@ func deleteDestroyedNode(deploymentValue Deployment, store state.Store, node sta
 	return nil
 }
 
-func (m Manager) finishDestroyedDeployment(ctx context.Context, deploymentValue Deployment, store state.Store, deploymentState state.DeploymentState, nodes []state.NodeState, selected []string, selectedSet map[string]struct{}, partial bool, successor, deploymentStatePath string) (Status, error) {
+func (m Manager) finishDestroyedDeployment(ctx context.Context, deploymentValue Deployment, store state.Store, deploymentState state.DeploymentState, nodes []state.NodeState, selected []string, selectedSet map[string]struct{}, partial bool, successor string) (Status, error) {
 	m.report("destroy", "Removing known-host entries and updating deployment state")
 	if err := m.removeKnownHostEntries(ctx, deploymentValue, nodes); err != nil {
 		return Status{}, err
 	}
 	if !partial {
-		if err := removeOwnedRegularWithin(deploymentValue.Root, deploymentStatePath); err != nil {
+		if err := store.DeleteDeployment(); err != nil {
 			return Status{}, err
 		}
 	}

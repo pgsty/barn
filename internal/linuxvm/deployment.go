@@ -201,22 +201,19 @@ func DeploymentInUse(ctx context.Context) error {
 		return nil
 	}
 	store := state.Store{Root: root}
-	entries, err := os.ReadDir(filepath.Join(root, "nodes"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	names, err := store.ListNodes()
 	if err != nil {
 		return err
 	}
 	audit := RuntimeIdentityAuditor(time.Second)
-	for _, entry := range entries {
-		node, readErr := store.ReadNode(entry.Name())
+	for _, name := range names {
+		node, readErr := store.ReadNode(name)
 		if readErr != nil {
 			continue
 		}
 		observation, auditErr := audit(ctx, node)
 		if auditErr != nil {
-			return fmt.Errorf("node %s runtime audit is inconclusive (%v); stop the deployment first", entry.Name(), auditErr)
+			return fmt.Errorf("node %s runtime audit is inconclusive (%v); stop the deployment first", name, auditErr)
 		}
 		if observation.Live {
 			return fmt.Errorf("node %s is running; stop the deployment first", node.Node)
@@ -259,25 +256,22 @@ func validImageDigest(value string) bool {
 func NodeImageReferences(dataRoot string) ([]image.Entry, error) {
 	var references []image.Entry
 	store := state.Store{Root: dataRoot}
-	entries, readErr := os.ReadDir(filepath.Join(dataRoot, "nodes"))
-	if errors.Is(readErr, os.ErrNotExist) {
-		return references, nil
-	}
+	names, readErr := store.ListNodes()
 	if readErr != nil {
 		return nil, readErr
 	}
-	for _, entry := range entries {
-		if transaction, transactionErr := store.ReadTransaction(entry.Name()); transactionErr == nil {
-			return nil, fmt.Errorf("node %s has pending transaction %s", entry.Name(), transaction.OperationID)
+	for _, name := range names {
+		if transaction, transactionErr := store.ReadTransaction(name); transactionErr == nil {
+			return nil, fmt.Errorf("node %s has pending transaction %s", name, transaction.OperationID)
 		} else if !errors.Is(transactionErr, os.ErrNotExist) {
 			return nil, transactionErr
 		}
-		node, nodeErr := store.ReadNode(entry.Name())
+		node, nodeErr := store.ReadNode(name)
 		if nodeErr != nil {
-			return nil, fmt.Errorf("read node %s before image prune: %w", entry.Name(), nodeErr)
+			return nil, fmt.Errorf("read node %s before image prune: %w", name, nodeErr)
 		}
 		if !validImageDigest(node.Image.Digest) {
-			return nil, fmt.Errorf("node %s has an invalid image digest", entry.Name())
+			return nil, fmt.Errorf("node %s has an invalid image digest", name)
 		}
 		arches := []string{invocationGuestArch(node.Invocation.Binary, node.Invocation.Args)}
 		if arches[0] == "" {
@@ -299,29 +293,29 @@ func NodeImageReferences(dataRoot string) ([]image.Entry, error) {
 func CheckImageCacheInUse(dataRoot string) image.CacheReferenceCheck {
 	return func(ctx context.Context, entry image.Entry, cachePath string, inspect func(context.Context, string) (disk.Info, error)) error {
 		store := state.Store{Root: dataRoot}
-		nodes, err := os.ReadDir(filepath.Join(dataRoot, "nodes"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		names, err := store.ListNodes()
+		if err != nil {
 			return err
 		}
-		for _, node := range nodes {
-			if _, err := store.ReadTransaction(node.Name()); !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("cannot replace cached image while node %s has an unresolved transaction", node.Name())
+		for _, name := range names {
+			if _, err := store.ReadTransaction(name); !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("cannot replace cached image while node %s has an unresolved transaction", name)
 			}
-			recorded, err := store.ReadNode(node.Name())
+			recorded, err := store.ReadNode(name)
 			if err != nil {
-				return fmt.Errorf("cannot establish image references for node %s: %w", node.Name(), err)
+				return fmt.Errorf("cannot establish image references for node %s: %w", name, err)
 			}
 			// Catalog metadata may have changed since an overlay was created. Match
 			// the logical artifact as well as its digest before moving a backing file.
 			if recorded.Image.Digest == entry.SHA256 || recorded.Image.Alias == entry.Alias && recorded.Image.Release == entry.Release {
-				return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", node.Name())
+				return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", name)
 			}
 			base, err := inspect(ctx, recorded.RootDisk)
 			if err != nil {
-				return fmt.Errorf("cannot establish backing file for node %s: %w", node.Name(), err)
+				return fmt.Errorf("cannot establish backing file for node %s: %w", name, err)
 			}
 			if base.FullBackingFilename == cachePath {
-				return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", node.Name())
+				return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", name)
 			}
 		}
 		return nil

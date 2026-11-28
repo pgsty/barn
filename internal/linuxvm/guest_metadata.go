@@ -6,9 +6,9 @@ import (
 
 	"github.com/pgsty/barn/internal/cloudinit"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
-	"github.com/pgsty/barn/internal/vm"
 )
 
 func guestMetadataCommand(resolved spec.Resolved, control bool) string {
@@ -64,7 +64,7 @@ func (m Manager) RefreshGuestMetadata(ctx context.Context) (returnErr error) {
 		connections, err := selected.ConnectionsLocked(ctx, deployment, held)
 		if err == nil {
 			connection := connections[0]
-			args := vm.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
+			args := openssh.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
 			args = append(args, guestMetadataCommand(current.Resolved, definition.Control))
 			_, err = m.runner().Run(ctx, sshPath, args...)
 		}

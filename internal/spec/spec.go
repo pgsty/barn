@@ -74,6 +74,14 @@ type PrivateNetwork struct {
 	DHCPEnd     string `json:"dhcp_end"`
 }
 
+// ReadyMarker identifies a guest boot generation and desired spec hash in
+// /var/lib/barn/ready.json, shared across VM readiness and guest time sync.
+type ReadyMarker struct {
+	Node       string `json:"node"`
+	Generation uint64 `json:"generation"`
+	SpecHash   string `json:"spec_hash"`
+}
+
 type Resolved struct {
 	Schema           int             `json:"schema"`
 	Name             string          `json:"name"`

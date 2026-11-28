@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/pgsty/barn/internal/config"
 	"github.com/pgsty/barn/internal/fsutil"
@@ -24,10 +23,11 @@ func recognizeDefaultSetupTemplate(selection setupSelection) setupSelection {
 	if err != nil {
 		return selection
 	}
-	if _, err := (state.Store{Root: root}).ReadDeployment(); !errors.Is(err, os.ErrNotExist) {
+	store := state.Store{Root: root}
+	if _, err := store.ReadDeployment(); !errors.Is(err, os.ErrNotExist) {
 		return selection
 	}
-	if nodes, err := os.ReadDir(filepath.Join(root, "nodes")); err != nil && !errors.Is(err, os.ErrNotExist) || len(nodes) != 0 {
+	if nodes, err := store.ListNodes(); err != nil || len(nodes) != 0 {
 		return selection
 	}
 	data, err := os.ReadFile(selection.ConfigPath)

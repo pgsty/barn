@@ -66,7 +66,7 @@ func TemplateWithOptions(name, cidr string, options TemplateOptions) ([]byte, er
 			return nil, failure.New(failure.Usage, err)
 		}
 		if impliedArch != "" && selectedArch != impliedArch {
-			return nil, failure.New(failure.Usage, fmt.Errorf("image alias %q targets %s, which conflicts with arch %s", strings.TrimSpace(options.Image), impliedArch, selectedArch))
+			return nil, failure.New(failure.Usage, archConflictError("image alias", strings.TrimSpace(options.Image), impliedArch, "arch", selectedArch))
 		}
 	} else if impliedArch != "" {
 		selectedArch = impliedArch

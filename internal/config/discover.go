@@ -67,9 +67,6 @@ func LoadPath(path string, options ...InventoryOptions) (File, error) {
 	if err != nil {
 		return File{}, failure.New(failure.Usage, err)
 	}
-	if _, err := DetectFormat(data); err != nil {
-		return File{}, failure.New(failure.Usage, fmt.Errorf("%s: %w", path, err))
-	}
 	file, err := parseInventory(data, filepath.Dir(resolvedPath), options...)
 	if err != nil {
 		return File{}, failure.New(failure.Usage, fmt.Errorf("%s: %w", path, err))

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,91 +13,12 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/qmp"
+	"github.com/pgsty/barn/internal/spec"
 )
-
-func TestSSHArgsAreIsolated(t *testing.T) {
-	t.Parallel()
-	joined := strings.Join(SSHArgsForInstance("dba", "/key", "/known", HostKeyAlias("fixture-instance"), 2222, "true"), " ")
-	for _, expected := range []string{"-F /dev/null", "IdentitiesOnly=yes", "StrictHostKeyChecking=accept-new", `UserKnownHostsFile="/known"`, "dba@127.0.0.1 'true'"} {
-		if !strings.Contains(joined, expected) {
-			t.Errorf("SSH args missing %q: %s", expected, joined)
-		}
-	}
-	if strings.Contains(joined, "StrictHostKeyChecking=no") {
-		t.Fatal("host key checking disabled")
-	}
-}
-
-func TestSSHArgsTerminateOptionsBeforeTarget(t *testing.T) {
-	t.Parallel()
-	sshPath, err := exec.LookPath("ssh")
-	if err != nil {
-		t.Skip("OpenSSH client unavailable")
-	}
-	args := SSHArgsForInstance("dba", "/dev/null", "/known", HostKeyAlias("fixture-instance"), 2222)
-	if len(args) < 2 || args[len(args)-2] != "--" {
-		t.Fatalf("missing OpenSSH terminator: %q", args)
-	}
-	for _, remote := range []string{"-V", "-oHostname=changed.invalid", "-oProxyCommand=printf marker"} {
-		probe := append(append([]string{"-G"}, args...), remote)
-		output, err := exec.Command(sshPath, probe...).CombinedOutput()
-		if err != nil || !strings.Contains(string(output), "hostname 127.0.0.1\n") || strings.Contains(string(output), "proxycommand printf marker") {
-			t.Fatalf("remote %q affected local ssh configuration: %v\n%s", remote, err, output)
-		}
-	}
-}
-
-func TestSSHArgsPreserveKnownHostsPathWithSpaces(t *testing.T) {
-	t.Parallel()
-	knownHosts := filepath.Join(t.TempDir(), "Application Support", "barn", "known_hosts")
-	args := SSHArgsForInstance("dba", "/key", knownHosts, HostKeyAlias("fixture-instance"), 2222)
-	wantOption := `UserKnownHostsFile="` + knownHosts + `"`
-	found := false
-	for _, argument := range args {
-		found = found || argument == wantOption
-	}
-	if !found {
-		t.Fatalf("quoted known_hosts option missing: %#v", args)
-	}
-	sshPath, err := exec.LookPath("ssh")
-	if err != nil {
-		t.Skip("OpenSSH client unavailable")
-	}
-	output, err := exec.Command(sshPath, append([]string{"-G"}, args...)...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("ssh -G rejected quoted path: %v\n%s", err, output)
-	}
-	wantEffective := "userknownhostsfile " + knownHosts
-	if !strings.Contains(strings.ToLower(string(output)), strings.ToLower(wantEffective)) {
-		t.Fatalf("ssh -G split or changed known_hosts path; want %q\n%s", wantEffective, output)
-	}
-}
-
-func TestQuoteRemotePreservesBoundaries(t *testing.T) {
-	t.Parallel()
-	got := QuoteRemote([]string{"sh", "-c", "printf '%s' \"$1\"", "sh", "a b;$(touch nope)"})
-	want := `'sh' '-c' 'printf '"'"'%s'"'"' "$1"' 'sh' 'a b;$(touch nope)'`
-	if got != want {
-		t.Fatalf("quoted command:\n got %s\nwant %s", got, want)
-	}
-}
-
-func TestSSHArgsUseValidatedResolvedUser(t *testing.T) {
-	t.Parallel()
-	joined := strings.Join(SSHArgsForInstance("operator", "/key", "/known", HostKeyAlias("fixture-instance"), 2222, "true"), " ")
-	if !strings.Contains(joined, "operator@127.0.0.1") || strings.Contains(joined, "dba@127.0.0.1") {
-		t.Fatalf("custom SSH user was not preserved: %s", joined)
-	}
-	if args := SSHArgsForInstance("-oProxyCommand=bad", "/key", "/known", HostKeyAlias("fixture-instance"), 2222); args != nil {
-		t.Fatalf("unsafe SSH user produced args: %v", args)
-	}
-	if args := SSHArgsForInstance("dba", "/key", "/known", "", 2222); args != nil {
-		t.Fatalf("missing instance alias produced args: %v", args)
-	}
-}
 
 type lifecycleRunner struct{}
 
@@ -131,25 +51,25 @@ func (runner readinessRunner) Run(_ context.Context, _ string, args ...string) (
 
 func TestWaitReadyAcceptsMatchingMarker(t *testing.T) {
 	t.Parallel()
-	expected := ReadyMarker{Node: "meta", Generation: 1, SpecHash: strings.Repeat("a", 64)}
+	expected := spec.ReadyMarker{Node: "meta", Generation: 1, SpecHash: strings.Repeat("a", 64)}
 	data, err := json.Marshal(expected)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lifecycle := Lifecycle{Runner: readinessRunner{ready: data}, SSHUser: "dba", HostKeyAlias: HostKeyAlias("fixture-instance")}
+	lifecycle := Lifecycle{Runner: readinessRunner{ready: data}, SSHUser: "dba", HostKeyAlias: openssh.HostKeyAlias("fixture-instance")}
 	if _, err := lifecycle.WaitReady(context.Background(), "/ssh", "/key", "/known", 2222, expected, time.Second); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestWaitReadyReturnsLimitationsWithoutFailure(t *testing.T) {
-	expected := ReadyMarker{Node: "meta", Generation: 1, SpecHash: strings.Repeat("a", 64)}
+	expected := spec.ReadyMarker{Node: "meta", Generation: 1, SpecHash: strings.Repeat("a", 64)}
 	data, err := json.Marshal(expected)
 	if err != nil {
 		t.Fatal(err)
 	}
 	data = append(data[:len(data)-1], []byte(`,"warnings":[{"stage":"shares","detail":"/shared: read-only"}]}`)...)
-	lifecycle := Lifecycle{Runner: readinessRunner{ready: data}, SSHUser: "dba", HostKeyAlias: HostKeyAlias("fixture-instance")}
+	lifecycle := Lifecycle{Runner: readinessRunner{ready: data}, SSHUser: "dba", HostKeyAlias: openssh.HostKeyAlias("fixture-instance")}
 	warnings, err := lifecycle.WaitReady(context.Background(), "/ssh", "/key", "/known", 2222, expected, time.Second)
 	if err != nil || len(warnings) != 1 || warnings[0].Stage != "shares" {
 		t.Fatalf("warnings=%+v err=%v", warnings, err)
@@ -162,8 +82,8 @@ func TestWaitReadyReturnsLimitationsWithoutFailure(t *testing.T) {
 
 func TestWaitReadyReturnsGuestBootstrapFailure(t *testing.T) {
 	t.Parallel()
-	lifecycle := Lifecycle{Runner: readinessRunner{error: []byte(`{"exit_status":1,"line":27,"stage":"data-disks"}`)}, SSHUser: "dba", HostKeyAlias: HostKeyAlias("fixture-instance")}
-	_, err := lifecycle.WaitReady(context.Background(), "/ssh", "/key", "/known", 2222, ReadyMarker{Node: "meta", Generation: 1, SpecHash: strings.Repeat("a", 64)}, time.Second)
+	lifecycle := Lifecycle{Runner: readinessRunner{error: []byte(`{"exit_status":1,"line":27,"stage":"data-disks"}`)}, SSHUser: "dba", HostKeyAlias: openssh.HostKeyAlias("fixture-instance")}
+	_, err := lifecycle.WaitReady(context.Background(), "/ssh", "/key", "/known", 2222, spec.ReadyMarker{Node: "meta", Generation: 1, SpecHash: strings.Repeat("a", 64)}, time.Second)
 	if err == nil || !strings.Contains(err.Error(), "guest bootstrap failed during data-disks (exit status 1)") {
 		t.Fatalf("bootstrap failure = %v", err)
 	}
@@ -171,8 +91,8 @@ func TestWaitReadyReturnsGuestBootstrapFailure(t *testing.T) {
 
 func TestWaitReadyReportsGuestBootstrapDetail(t *testing.T) {
 	t.Parallel()
-	lifecycle := Lifecycle{Runner: readinessRunner{error: []byte(`{"exit_status":2,"stage":"data-disks","detail":"xfs requested but mkfs.xfs is unavailable"}`)}, SSHUser: "dba", HostKeyAlias: HostKeyAlias("fixture-instance")}
-	_, err := lifecycle.WaitReady(context.Background(), "/ssh", "/key", "/known", 2222, ReadyMarker{Node: "meta", Generation: 1, SpecHash: strings.Repeat("a", 64)}, time.Second)
+	lifecycle := Lifecycle{Runner: readinessRunner{error: []byte(`{"exit_status":2,"stage":"data-disks","detail":"xfs requested but mkfs.xfs is unavailable"}`)}, SSHUser: "dba", HostKeyAlias: openssh.HostKeyAlias("fixture-instance")}
+	_, err := lifecycle.WaitReady(context.Background(), "/ssh", "/key", "/known", 2222, spec.ReadyMarker{Node: "meta", Generation: 1, SpecHash: strings.Repeat("a", 64)}, time.Second)
 	var bootstrap *BootstrapError
 	if !errors.As(err, &bootstrap) || bootstrap.Stage != "data-disks" || bootstrap.ExitStatus != 2 {
 		t.Fatalf("bootstrap error lost its classification: %v", err)

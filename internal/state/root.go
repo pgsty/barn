@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/pgsty/barn/internal/fsutil"
+	"github.com/pgsty/barn/internal/platform"
 )
 
 func canonicalIfExisting(path string) string {
@@ -38,23 +38,11 @@ func unsafeRoot(root, home string) bool {
 // broad roots, and does not create the directory. An unsupported layout (a
 // projects/ registry) is a hard error.
 func ResolveDataRoot() (string, error) {
-	home, err := os.UserHomeDir()
+	root, comparisonRoot, home, err := platform.BarnHome()
 	if err != nil {
 		return "", err
 	}
 	home = canonicalIfExisting(home)
-	root := os.Getenv("BARN_HOME")
-	if root == "" {
-		root = filepath.Join(home, ".barn")
-	}
-	root, err = fsutil.UserPath(root, "")
-	if err != nil {
-		return "", err
-	}
-	comparisonRoot, err := fsutil.CanonicalPath(root)
-	if err != nil {
-		return "", err
-	}
 	if unsafeRoot(comparisonRoot, home) {
 		return "", fmt.Errorf("unsafe broad Barn data root: %s", root)
 	}

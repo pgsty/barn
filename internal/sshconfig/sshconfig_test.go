@@ -268,3 +268,29 @@ func TestLinkedConfigIsNeverEditedAndAcceptsManualInclude(t *testing.T) {
 		t.Fatalf("linked config was edited on remove: %q", data)
 	}
 }
+
+func TestInstallAndRenderPlainAcceptMaxNodeNameAndUnderscoreUser(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	longNode := strings.Repeat("n", 63)
+	entry := Entry{
+		Name: "barn", Node: longNode, Aliases: []string{longNode, "10.10.10.10"},
+		User: "_dba", Host: "127.0.0.1", Port: 2222,
+		Identity: filepath.Join(home, "key"), HostKeyAlias: "barn-fixture-long", KnownHosts: filepath.Join(home, "known"),
+	}
+	if _, err := Install(home, entry); err != nil {
+		t.Fatalf("Install rejected valid 63-char node or _dba user: %v", err)
+	}
+	plain, err := RenderPlain([]Entry{entry})
+	if err != nil {
+		t.Fatalf("RenderPlain failed: %v", err)
+	}
+	for _, want := range []string{"Host " + longNode + " 10.10.10.10\n", "  User _dba\n", "  HostKeyAlias barn-fixture-long\n"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("RenderPlain missing %q:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(plain, "# barn:begin") || strings.Contains(plain, "barn-"+longNode) {
+		t.Fatalf("RenderPlain leaked fragment markers or prefix:\n%s", plain)
+	}
+}

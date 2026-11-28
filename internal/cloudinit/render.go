@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/spec"
 	"golang.org/x/crypto/ssh"
@@ -90,11 +91,9 @@ type Files struct {
 }
 
 var (
-	dnsNamePattern  = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$`)
 	serialPattern   = regexp.MustCompile(`^[a-z2-7]{20}$`)
 	shareTagPattern = regexp.MustCompile(`^barn-[0-9a-f]{20}$`)
 	hashPattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	userPattern     = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 )
 
 func normalizeInput(input Input) (Input, error) {
@@ -115,10 +114,6 @@ func normalizeInput(input Input) (Input, error) {
 		input.Shares[index].Guest = cleaned
 	}
 	return input, nil
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 func fstabField(value string) string {
@@ -155,7 +150,7 @@ func validateInput(input Input) error {
 	if !hashPattern.MatchString(input.SpecHash) {
 		return errors.New("spec hash must be 64 lowercase hexadecimal characters")
 	}
-	if !userPattern.MatchString(input.SSHUser) {
+	if !naming.ValidUsername(input.SSHUser) {
 		return fmt.Errorf("invalid SSH user %q", input.SSHUser)
 	}
 	if err := singleLine("SSH public key", input.PublicKey); err != nil {
@@ -186,7 +181,7 @@ func validateInput(input Input) error {
 	}
 	seenHost := make(map[string]struct{})
 	for _, host := range input.Hosts {
-		if !dnsNamePattern.MatchString(host.Name) || strings.Contains(host.Name, "..") || net.ParseIP(host.Address) == nil {
+		if !naming.ValidDNSName(host.Name) || net.ParseIP(host.Address) == nil {
 			return fmt.Errorf("invalid host mapping %q=%q", host.Name, host.Address)
 		}
 		if _, exists := seenHost[host.Name]; exists {
@@ -290,7 +285,7 @@ if (( disk_status != 0 )); then
 fi
 cat "${disk_err}" >&2
 rm -f -- "${disk_err}"
-`, shellQuote(disk.Mount), disk.Serial, shellQuote(disk.Filesystem), disk.Fresh, disk.Serial, shellQuote(fstabField(disk.Mount)))
+`, fsutil.ShellQuoteStrict(disk.Mount), disk.Serial, fsutil.ShellQuoteStrict(disk.Filesystem), disk.Fresh, disk.Serial, fsutil.ShellQuoteStrict(fstabField(disk.Mount)))
 	}
 	return strings.Replace(initDisksScript, "# __BARN_DISK_CALLS__\n", calls.String(), 1)
 }
@@ -305,18 +300,18 @@ func renderShareScript(user string, shares []Share) string {
 		baseOptions = "version=9p2000.L,trans=virtio,cache=none,msize=262144,access=client,nofail,nodev,nosuid"
 	)
 	var config, fstab, calls strings.Builder
-	fmt.Fprintf(&config, "share_user=%s\n", shellQuote(user))
-	fmt.Fprintf(&config, "begin_marker=%s\n", shellQuote(beginMarker))
-	fmt.Fprintf(&config, "end_marker=%s\n", shellQuote(endMarker))
+	fmt.Fprintf(&config, "share_user=%s\n", fsutil.ShellQuoteStrict(user))
+	fmt.Fprintf(&config, "begin_marker=%s\n", fsutil.ShellQuoteStrict(beginMarker))
+	fmt.Fprintf(&config, "end_marker=%s\n", fsutil.ShellQuoteStrict(endMarker))
 	config.WriteString("is_desired_share() {\n  case \"$1|$2\" in\n")
 	for _, share := range shares {
-		fmt.Fprintf(&config, "    %s) return 0 ;;\n", shellQuote(share.Tag+"|"+share.Guest))
+		fmt.Fprintf(&config, "    %s) return 0 ;;\n", fsutil.ShellQuoteStrict(share.Tag+"|"+share.Guest))
 		options := baseOptions + ",rw"
 		if share.Readonly {
 			options = baseOptions + ",ro"
 		}
 		line := fmt.Sprintf("%s %s 9p %s 0 0", share.Tag, fstabField(share.Guest), options)
-		fmt.Fprintf(&fstab, "printf '%%s\\n' %s >> \"${fstab_tmp}\"\n", shellQuote(line))
+		fmt.Fprintf(&fstab, "printf '%%s\\n' %s >> \"${fstab_tmp}\"\n", fsutil.ShellQuoteStrict(line))
 		// Run each mount in an independent strict subshell. Putting a shell
 		// function in an if/|| condition would disable errexit inside it.
 		fmt.Fprintf(&calls, `share_err=$(mktemp /var/lib/barn/share.err.XXXXXX)
@@ -330,7 +325,7 @@ if (( share_status != 0 )); then
 fi
 cat "${share_err}" >&2
 rm -f -- "${share_err}"
-`, shellQuote(share.Tag), shellQuote(share.Guest), share.Readonly)
+`, fsutil.ShellQuoteStrict(share.Tag), fsutil.ShellQuoteStrict(share.Guest), share.Readonly)
 	}
 	config.WriteString("    *) return 1 ;;\n  esac\n}\n\n")
 	replacer := strings.NewReplacer(

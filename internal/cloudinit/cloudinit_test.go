@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgsty/barn/internal/fsutil"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -311,7 +312,7 @@ func TestRenderShareSupportsSpacesUnicodeAndShellCharacters(t *testing.T) {
 func TestGeneratedPathEscapingRoundTripsThroughBash(t *testing.T) {
 	t.Parallel()
 	value := "/src path/it's\\ready\\040"
-	shellCommand := "value=" + shellQuote(value) + "\nprintf '%s' \"$value\""
+	shellCommand := "value=" + fsutil.ShellQuoteStrict(value) + "\nprintf '%s' \"$value\""
 	command := exec.Command("bash", "-c", shellCommand)
 	output, err := command.Output()
 	if err != nil || string(output) != value {
@@ -319,7 +320,7 @@ func TestGeneratedPathEscapingRoundTripsThroughBash(t *testing.T) {
 	}
 
 	encoded := fstabField(value)
-	decodeCommand := "value=" + shellQuote(encoded) + `
+	decodeCommand := "value=" + fsutil.ShellQuoteStrict(encoded) + `
 value="${value//\\040/ }"
 value="${value//\\011/$'\t'}"
 REPLY="${value//\\134/\\}"

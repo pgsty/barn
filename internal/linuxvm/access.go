@@ -11,10 +11,9 @@ import (
 
 	"github.com/pgsty/barn/internal/diagnostics"
 	"github.com/pgsty/barn/internal/failure"
-	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/spec"
+	"github.com/pgsty/barn/internal/sshconfig"
 	"github.com/pgsty/barn/internal/state"
-	"github.com/pgsty/barn/internal/vm"
 )
 
 type Connection struct {
@@ -83,12 +82,6 @@ func (m Manager) Connection(ctx context.Context, requestedNode string) (Connecti
 	if err != nil {
 		return Connection{}, err
 	}
-	for path, mode := range map[string]os.FileMode{privateKey: 0o600, knownHosts: 0o600} {
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != mode {
-			return Connection{}, fmt.Errorf("SSH artifact is unsafe: %s", path)
-		}
-	}
 	return Connection{Node: requestedNode, User: deploymentState.Resolved.SSHUser, Host: "127.0.0.1", Port: port, PrivateKey: privateKey, KnownHosts: knownHosts, HostKeyAlias: hostKeyAlias}, nil
 }
 
@@ -150,25 +143,7 @@ func (m Manager) SSHConfig(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var output strings.Builder
-	quotedIdentity, err := openssh.QuoteConfigValue(privateKey)
-	if err != nil {
-		return "", err
-	}
-	quotedKnownHosts, err := openssh.QuoteConfigValue(knownHosts)
-	if err != nil {
-		return "", err
-	}
-	for index, definition := range deploymentState.Resolved.Nodes {
-		node := nodes[index]
-		hostPatterns := []string{definition.Name}
-		if definition.Address != "" {
-			hostPatterns = append(hostPatterns, definition.Address)
-		}
-		hostPatterns = append(hostPatterns, definition.Aliases...)
-		fmt.Fprintf(&output, "Host %s\n  HostName 127.0.0.1\n  User %s\n  Port %d\n  IdentityFile %s\n  UserKnownHostsFile %s\n  HostKeyAlias %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n\n", strings.Join(hostPatterns, " "), deploymentState.Resolved.SSHUser, node.SSHPort, quotedIdentity, quotedKnownHosts, vm.HostKeyAlias(node.VMUUID))
-	}
-	return output.String(), nil
+	return sshconfig.RenderPlain(sshConfigEntries("", deploymentState, nodes, privateKey, knownHosts))
 }
 
 func (m Manager) RecordEvent(ctx context.Context, action, level, message string) error {

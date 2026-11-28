@@ -2,13 +2,36 @@
 // QEMU, provisioning, and guest-rendering boundaries.
 package naming
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
-var nodeNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var (
+	nodeNamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	usernamePattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+	dnsNamePattern  = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$`)
+	diskNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+)
 
 // ValidNodeName reports whether name is a safe DNS label and path component.
 func ValidNodeName(name string) bool {
 	return nodeNamePattern.MatchString(name)
+}
+
+// ValidUsername reports whether name is a safe POSIX/Linux account name.
+func ValidUsername(name string) bool {
+	return usernamePattern.MatchString(name)
+}
+
+// ValidDNSName reports whether name is a lowercase DNS hostname or alias.
+func ValidDNSName(name string) bool {
+	return dnsNamePattern.MatchString(name) && !strings.Contains(name, "..")
+}
+
+// ValidDiskName reports whether name is a safe Barn data-disk identifier.
+func ValidDiskName(name string) bool {
+	return diskNamePattern.MatchString(name)
 }
 
 // NodeNameRule states the node-name contract for error messages.

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pgsty/barn/internal/vm"
+	"github.com/pgsty/barn/internal/openssh"
 )
 
 const sshRunnerTestTimeout = 20 * time.Second
@@ -84,7 +84,7 @@ func (r *recordingRunner) Run(_ context.Context, target Target, _ Script, _ bool
 }
 
 func fixtureTarget(name string) Target {
-	return Target{Node: name, User: "dba", Port: 2200, PrivateKey: "/tmp/key", KnownHosts: "/tmp/known_hosts", HostKeyAlias: vm.HostKeyAlias(name)}
+	return Target{Node: name, User: "dba", Port: 2200, PrivateKey: "/tmp/key", KnownHosts: "/tmp/known_hosts", HostKeyAlias: openssh.HostKeyAlias(name)}
 }
 
 func fixtureScript() Script {
@@ -191,7 +191,7 @@ func TestSSHRunnerStreamsSnapshotAndCapturesExit(t *testing.T) {
 	defer cancel()
 	script := fixtureScript()
 	target := fixtureTarget("meta")
-	target.HostKeyAlias = vm.HostKeyAlias("provisioned-instance")
+	target.HostKeyAlias = openssh.HostKeyAlias("provisioned-instance")
 	result := (SSHRunner{SSHPath: fakeSSH}).Run(ctx, target, script, true)
 	if result.Success || result.ExitCode != 17 || result.DurationMS < 0 {
 		t.Fatalf("result = %#v", result)
@@ -225,6 +225,6 @@ func vmCommandForTest(target Target, sudo bool) string {
 	if sudo {
 		remote = []string{"sudo", "-n", "--", "/bin/bash", "-se"}
 	}
-	args := vm.SSHArgsForInstance(target.User, target.PrivateKey, target.KnownHosts, target.HostKeyAlias, target.Port, remote...)
+	args := openssh.SSHArgsForInstance(target.User, target.PrivateKey, target.KnownHosts, target.HostKeyAlias, target.Port, remote...)
 	return args[len(args)-1]
 }

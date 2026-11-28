@@ -10,6 +10,7 @@ import (
 
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qmp"
 	"github.com/pgsty/barn/internal/state"
@@ -183,7 +184,7 @@ func (m Manager) observeStatus(ctx context.Context, deploymentValue Deployment, 
 		}
 		result.Nodes = append(result.Nodes, NodeStatus{
 			Warnings:     node.GuestWarnings,
-			hostKeyAlias: vm.HostKeyAlias(node.VMUUID),
+			hostKeyAlias: openssh.HostKeyAlias(node.VMUUID),
 			Name:         node.Node, Address: definition.Address, State: node.Phase, Runtime: runtimeState, Error: rowMessage,
 			Image: node.Image.Alias + "@" + node.Image.Release, CPUs: definition.CPUs, Memory: definition.Memory, RootDisk: definition.RootDisk,
 			GuestArch: invocationGuestArch(node.Invocation.Binary, node.Invocation.Args), Accel: invocationOption(node.Invocation.Args, "-accel"),

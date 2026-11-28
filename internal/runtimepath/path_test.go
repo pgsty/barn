@@ -276,3 +276,22 @@ func TestEnsureSharedParentsIsConcurrentAndIdempotent(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureRejectsSymlinkedManagedRuntimeDirectory(t *testing.T) {
+	root := shortRuntimeRoot(t)
+	t.Setenv("XDG_RUNTIME_DIR", root)
+	directory, err := Directory("meta", os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoy := shortRuntimeRoot(t)
+	if err := os.MkdirAll(filepath.Dir(directory), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(decoy, directory); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ensure(directory, os.Getuid()); err == nil {
+		t.Fatalf("symlinked managed runtime directory %s was accepted", directory)
+	}
+}

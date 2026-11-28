@@ -13,6 +13,7 @@ import (
 
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
+	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/openssh"
 )
 
@@ -50,11 +51,11 @@ type Result struct {
 	Shadowed []string `json:"shadowed,omitempty"`
 }
 
-func validateEntry(entry Entry) error {
+func validateEntry(entry Entry, requireName bool) error {
 	if !aliasPattern.MatchString(entry.HostKeyAlias) {
 		return errors.New("SSH host key alias is invalid")
 	}
-	if !namePattern.MatchString(entry.Name) || !namePattern.MatchString(entry.Node) || !namePattern.MatchString(entry.User) || strings.ContainsAny(entry.Host, "\r\n\x00$%") || entry.Host == "" || entry.Port == 0 || !safeOpenSSHPath(entry.Identity) || !safeOpenSSHPath(entry.KnownHosts) {
+	if (requireName && !namePattern.MatchString(entry.Name)) || !naming.ValidNodeName(entry.Node) || !naming.ValidUsername(entry.User) || strings.ContainsAny(entry.Host, "\r\n\x00$%") || entry.Host == "" || entry.Port == 0 || !safeOpenSSHPath(entry.Identity) || !safeOpenSSHPath(entry.KnownHosts) {
 		return errors.New("SSH config entry name, connection, or paths are invalid")
 	}
 	for _, alias := range entry.Aliases {
@@ -75,10 +76,8 @@ var (
 	macMarks   = marks{"# barn-mac:begin", "# barn-mac:end", "# barn-mac:include"}
 )
 
-func render(entries []Entry) (string, error) {
+func renderStanzas(entries []Entry, includePrefix bool) (string, error) {
 	var output strings.Builder
-	output.WriteString(linuxMarks.begin)
-	output.WriteByte('\n')
 	for index, entry := range entries {
 		identity, err := openssh.QuoteConfigValue(entry.Identity)
 		if err != nil {
@@ -88,9 +87,13 @@ func render(entries []Entry) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		initial := entry.Node
+		if includePrefix {
+			initial = entry.Name + "-" + entry.Node
+		}
 		patterns := make([]string, 0, len(entry.Aliases)+1)
 		seen := make(map[string]struct{}, len(entry.Aliases)+1)
-		for _, pattern := range append([]string{entry.Name + "-" + entry.Node}, entry.Aliases...) {
+		for _, pattern := range append([]string{initial}, entry.Aliases...) {
 			if _, exists := seen[pattern]; exists {
 				continue
 			}
@@ -103,9 +106,31 @@ func render(entries []Entry) (string, error) {
 			output.WriteByte('\n')
 		}
 	}
-	output.WriteString(linuxMarks.end)
-	output.WriteByte('\n')
 	return output.String(), nil
+}
+
+func render(entries []Entry) (string, error) {
+	body, err := renderStanzas(entries, true)
+	if err != nil {
+		return "", err
+	}
+	return linuxMarks.begin + "\n" + body + linuxMarks.end + "\n", nil
+}
+
+// RenderPlain formats standalone OpenSSH Host stanzas for display without
+// Barn fragment markers or a fragment-name Host prefix.
+func RenderPlain(entries []Entry) (string, error) {
+	seenNodes := make(map[string]struct{}, len(entries))
+	for _, candidate := range entries {
+		if err := validateEntry(candidate, false); err != nil {
+			return "", err
+		}
+		if _, exists := seenNodes[candidate.Node]; exists {
+			return "", fmt.Errorf("duplicate SSH config node %q", candidate.Node)
+		}
+		seenNodes[candidate.Node] = struct{}{}
+	}
+	return renderStanzas(entries, false)
 }
 
 func globalInsertOffset(config string) int {
@@ -247,7 +272,7 @@ func InstallMany(home string, entries []Entry) (Result, error) {
 	entry := entries[0]
 	seenNodes := make(map[string]struct{}, len(entries))
 	for _, candidate := range entries {
-		if err := validateEntry(candidate); err != nil {
+		if err := validateEntry(candidate, true); err != nil {
 			return Result{}, err
 		}
 		if candidate.Name != entry.Name {

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/state"
-	"github.com/pgsty/barn/internal/vm"
 )
 
 func statusFixture(t *testing.T) (StartConfig, state.Store) {
@@ -163,7 +163,7 @@ func TestStatusAdoptsQMPBoundInterruptedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	connection, err := manager.Connection(context.Background(), "meta")
-	if err != nil || connection.HostKeyAlias != vm.HostKeyAlias(node.VMUUID) {
+	if err != nil || connection.HostKeyAlias != openssh.HostKeyAlias(node.VMUUID) {
 		t.Fatalf("direct SSH lost verified instance identity: %+v %v", connection, err)
 	}
 }

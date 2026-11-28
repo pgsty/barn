@@ -14,6 +14,7 @@ import (
 	"github.com/pgsty/barn/internal/cloudinit"
 	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/runtimepath"
@@ -60,7 +61,7 @@ func (l NativeLifecycle) stageControlSSH(ctx context.Context, node state.NodeSta
 		{path: "/var/lib/barn/control-ssh-config", data: []byte(config)},
 	} {
 		install := fmt.Sprintf("set -eu; umask 077; cat > %s; chown root:root %s; chmod 0600 %s", file.path, file.path, file.path)
-		args := vm.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
+		args := openssh.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
 			"sudo", "-n", "sh", "-c", install)
 		if args == nil {
 			return errors.New("invalid SSH arguments while staging control key material")
@@ -160,7 +161,7 @@ func (l NativeLifecycle) AbortStart(ctx context.Context, node state.NodeState, i
 }
 
 func (l NativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, timeout time.Duration) ([]state.GuestWarning, error) {
-	l.VM.HostKeyAlias = vm.HostKeyAlias(node.VMUUID)
+	l.VM.HostKeyAlias = openssh.HostKeyAlias(node.VMUUID)
 	if l.RetryGuestSetup {
 		l.VM.GuestSetupVersion = cloudinit.SetupVersion
 	}
@@ -168,7 +169,7 @@ func (l NativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, ti
 	if expectedHash == "" {
 		expectedHash = node.SpecHash
 	}
-	expected := vm.ReadyMarker{Node: node.Node, Generation: node.Generation, SpecHash: expectedHash}
+	expected := spec.ReadyMarker{Node: node.Node, Generation: node.Generation, SpecHash: expectedHash}
 	warnings, err := l.VM.WaitReady(ctx, l.SSHPath, l.PrivateKey, l.KnownHosts, node.SSHPort, expected, timeout)
 	if !l.RetryGuestSetup {
 		return warnings, err
@@ -197,7 +198,7 @@ func (l NativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, ti
 	}
 	if !updateAll && !slices.Contains(stages, "data-disks") && len(node.DataDisks) != 0 {
 		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		args := vm.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
+		args := openssh.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
 			"sudo", "-n", "/usr/local/libexec/barn-init-disks", "--check")
 		_, checkErr := l.VM.Runner.Run(checkCtx, l.SSHPath, args...)
 		cancel()
@@ -217,7 +218,7 @@ func (l NativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, ti
 	}
 	if control && !updateAll && !slices.Contains(stages, "control-ssh") {
 		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		args := vm.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
+		args := openssh.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
 			"sudo", "-n", "/usr/local/libexec/barn-install-control-ssh")
 		_, checkErr := l.VM.Runner.Run(checkCtx, l.SSHPath, args...)
 		cancel()
@@ -250,7 +251,7 @@ func (l NativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, ti
 	}
 	setupCtx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
-	args := vm.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
+	args := openssh.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
 		"sudo", "-n", "bash", "-c", script)
 	if _, err := guestSetupRunner(l.VM.Runner).Run(setupCtx, l.SSHPath, args...); err != nil {
 		if setupCtx.Err() != nil {
