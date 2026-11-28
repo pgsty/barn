@@ -33,7 +33,7 @@ func TestExistingStartRestoresPublicKeyWithoutChangingIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := privateShareCapabilityManager(t, fixture, unavailableSharePeerRunner{})
-	manager.DialSSHAddress = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
+	manager.dialSSHAddressFn = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
 	_, _ = manager.Start(context.Background()) // The fake runtime fails after key recovery.
 	if _, err := os.Stat(key + ".pub"); err != nil {
 		t.Fatalf("start did not recover the public key: %v", err)

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,8 +23,6 @@ import (
 	"github.com/pgsty/barn/internal/provision"
 	setuphost "github.com/pgsty/barn/internal/setup"
 	"github.com/pgsty/barn/internal/sshconfig"
-	"github.com/pgsty/barn/internal/sshkeys"
-	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/version"
 )
 
@@ -255,14 +252,6 @@ func printProvisionReport(stdout, stderr io.Writer, report provision.Report) {
 	}
 }
 
-func provisionConnectionExit(err error) int {
-	var artifactError *sshkeys.SSHArtifactError
-	if errors.As(err, &artifactError) {
-		return exitIntegrity
-	}
-	return exitRuntime
-}
-
 type provisionOptions struct {
 	ScriptPath  string
 	Sudo        bool
@@ -288,94 +277,32 @@ func runProvision(parent context.Context, options provisionOptions, nodes []stri
 	if err != nil {
 		return commandOutcome{}, newRuntimeError(err)
 	}
-	deployment, err := linuxvm.Open()
-	if err != nil {
-		return commandOutcome{}, newRuntimeError(err)
-	}
-	ctx, cancel := context.WithTimeout(parent, options.Timeout)
-	defer cancel()
-	deploymentLock, err := linuxvm.AcquireLock(ctx, deployment, false)
-	if err != nil {
-		return commandOutcome{}, newConflictError(err)
-	}
-	locked := true
+	var progressItem *progress
 	defer func() {
-		if locked {
-			_ = deploymentLock.Release()
+		if progressItem != nil {
+			progressItem.Stop(returnErr)
 		}
 	}()
-	deploymentState, err := (state.Store{Root: deployment.Root}).ReadDeployment()
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return commandOutcome{}, newConflictError(fmt.Errorf("provision requires an existing running deployment: %w", err))
-		}
-		return commandOutcome{}, newCommandError(exitIntegrity, fmt.Errorf("read deployment state for provision: %w", err))
+	manager := linuxvm.Manager{
+		BarnVersion: version.Version,
+		OperationID: operationID,
+		Nodes:       append([]string(nil), nodes...),
+		Progress:    deferredProgressReporter(&progressItem),
 	}
-	resolved := deploymentState.Resolved
-	addresses := make(map[string]string, len(resolved.Nodes))
-	for _, node := range resolved.Nodes {
-		addresses[node.Name] = node.Address
-	}
-	manager := linuxvm.Manager{BarnVersion: version.Version, OperationID: operationID, Nodes: append([]string(nil), nodes...)}
-	connections, connectionErr := manager.ConnectionsLocked(ctx, deployment, deploymentLock)
-	if connectionErr != nil {
-		return commandOutcome{}, newCommandError(provisionConnectionExit(connectionErr), connectionErr)
-	}
-	targets := make([]provision.Target, 0, len(connections))
-	selectedNames := make([]string, 0, len(connections))
-	for _, connection := range connections {
-		if connection.Host != "127.0.0.1" {
-			return commandOutcome{}, newCommandError(exitIntegrity, fmt.Errorf("will not provision node %s: its SSH endpoint is not on loopback", connection.Node))
-		}
-		targets = append(targets, provision.Target{Node: connection.Node, Address: addresses[connection.Node], User: connection.User, Port: connection.Port, PrivateKey: connection.PrivateKey, KnownHosts: connection.KnownHosts, HostKeyAlias: connection.HostKeyAlias})
-		selectedNames = append(selectedNames, connection.Node)
-	}
-
-	sshPath, err := exec.LookPath("ssh")
-	if err != nil {
-		return commandOutcome{}, newCommandError(exitCapability, err)
-	}
-	sshPath, err = filepath.Abs(sshPath)
-	if err != nil {
-		return commandOutcome{}, newCommandError(exitCapability, err)
-	}
-	startMessage := fmt.Sprintf("script_sha256=%s bytes=%d sudo=%t parallel=%d targets=%s", script.SHA256, script.Size, options.Sudo, options.Parallelism, strings.Join(selectedNames, ","))
-	if err := manager.RecordEvent(ctx, "provision", "info", "starting "+startMessage); err != nil {
-		return commandOutcome{}, newCommandError(exitRuntime, fmt.Errorf("will not provision without recording it in the event log: %w", err)).withOperation(operationID)
-	}
-	debugf(stderr, "provision operation_id=%s targets=%s timeout=%s parallel=%d sudo=%t script_sha256=%s", operationID, strings.Join(selectedNames, ","), options.Timeout, options.Parallelism, options.Sudo, script.SHA256)
-	progressItem := startOperationProgress(ctx, stderr, fmt.Sprintf("Provisioning %d node(s)", len(targets)), "provision")
-	defer func() { progressItem.Stop(returnErr) }()
-	report, err := (provision.Executor{
-		Runner: provision.SSHRunner{SSHPath: sshPath, Progress: progressItem.Report}, Parallelism: options.Parallelism, OperationID: operationID, Progress: progressItem.Report,
-	}).Execute(ctx, script, targets, options.Sudo)
-	if errors.Is(parent.Err(), context.Canceled) {
+	report, err := manager.Provision(parent, script, linuxvm.ProvisionOptions{
+		Sudo:        options.Sudo,
+		Parallelism: options.Parallelism,
+		Timeout:     options.Timeout,
+		OnStart: func(selectedNames []string) {
+			debugf(stderr, "provision operation_id=%s targets=%s timeout=%s parallel=%d sudo=%t script_sha256=%s", operationID, strings.Join(selectedNames, ","), options.Timeout, options.Parallelism, options.Sudo, script.SHA256)
+			progressItem = startOperationProgress(parent, stderr, fmt.Sprintf("Provisioning %d node(s)", len(selectedNames)), "provision")
+		},
+	})
+	if errors.Is(err, context.Canceled) && errors.Is(parent.Err(), context.Canceled) {
 		return commandOutcome{}, ErrCancelled
 	}
 	if err != nil {
-		return commandOutcome{}, newRuntimeError(err)
-	}
-	resultParts := make([]string, 0, len(report.Results))
-	for _, result := range report.Results {
-		resultParts = append(resultParts, fmt.Sprintf("%s=exit:%d,duration:%dms", result.Node, result.ExitCode, result.DurationMS))
-	}
-	level := "info"
-	if report.Failed != 0 {
-		level = "error"
-	}
-	auditContext, auditCancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
-	auditErr := manager.RecordEvent(auditContext, "provision", level, fmt.Sprintf("completed script_sha256=%s successful=%d failed=%d results=%s", script.SHA256, report.Successful, report.Failed, strings.Join(resultParts, ";")))
-	auditCancel()
-	if auditErr != nil {
-		report.AuditError = "remote execution completed but its audit event could not be appended: " + auditErr.Error()
-	}
-	releaseErr := deploymentLock.Release()
-	locked = false
-	if releaseErr != nil {
-		if report.AuditError != "" {
-			report.AuditError += "; "
-		}
-		report.AuditError += "release deployment lock: " + releaseErr.Error()
+		return commandOutcome{}, newCommandError(exitRuntime, err).withOperation(operationID)
 	}
 	renderText := func(stdout, stderr io.Writer) error { printProvisionReport(stdout, stderr, report); return nil }
 	outcome := commandOutcome{payload: report, text: renderText}

@@ -18,7 +18,7 @@ import (
 func TestTimeSkipsStoppedAndRejectsUnknownOrDuplicateNodes(t *testing.T) {
 	config, _ := preparedStartFixture(t)
 	t.Setenv("BARN_HOME", config.Deployment.Root)
-	manager := Manager{LookPath: func(string) (string, error) { return "ssh", nil }}
+	manager := Manager{lookPathFn: func(string) (string, error) { return "ssh", nil }}
 	report, err := manager.Time(context.Background(), timesync.Options{Sync: true})
 	if err != nil || len(report.Nodes) != 2 {
 		t.Fatalf("stopped: %+v %v", report, err)
@@ -57,7 +57,7 @@ func TestTimeSettlesExitedRunningProcessToSkippedStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := Manager{
-		LookPath: func(string) (string, error) { return "ssh", nil },
+		lookPathFn: func(string) (string, error) { return "ssh", nil },
 	}
 	report, err := manager.Time(context.Background(), timesync.Options{Sync: true, Automatic: true, SkipBusy: true})
 	if err != nil || len(report.Nodes) != 2 {
@@ -87,7 +87,7 @@ func TestAutomaticTimeDoesNotQueueBehindLifecycleOrCreateDeployment(t *testing.T
 	}
 	config, _ := preparedStartFixture(t)
 	t.Setenv("BARN_HOME", config.Deployment.Root)
-	held, err := AcquireLock(context.Background(), config.Deployment, false)
+	held, err := acquireLock(context.Background(), config.Deployment, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestAutomaticTimeDoesNotQueueBehindLifecycleOrCreateDeployment(t *testing.T
 		time.Sleep(50 * time.Millisecond)
 		release()
 	}()
-	manager.LookPath = func(string) (string, error) { return "ssh", nil }
+	manager.lookPathFn = func(string) (string, error) { return "ssh", nil }
 	if err := manager.SyncGuestTime(context.Background(), []string{"meta"}); err != nil {
 		t.Fatalf("foreground SyncGuestTime did not wait for lock release: %v", err)
 	}

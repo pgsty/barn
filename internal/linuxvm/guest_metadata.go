@@ -61,7 +61,7 @@ func (m Manager) RefreshGuestMetadata(ctx context.Context) (returnErr error) {
 		attempted++
 		selected := m
 		selected.Nodes = []string{node.Node}
-		connections, err := selected.ConnectionsLocked(ctx, deployment, held)
+		connections, err := selected.connectionsLocked(ctx, deployment, held)
 		if err == nil {
 			connection := connections[0]
 			args := openssh.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)

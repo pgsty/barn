@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pgsty/barn/internal/diagnostics"
 	"github.com/pgsty/barn/internal/spec"
 )
 
@@ -43,7 +42,11 @@ func TestSetupFailureIsTraceableWithoutDeployment(t *testing.T) {
 		t.Fatalf("unsafe or incomplete trace: %s", logs.Content)
 	}
 	for index, line := range lines {
-		var event diagnostics.Event
+		var event struct {
+			OperationID string `json:"operation_id"`
+			Action      string `json:"action"`
+			Level       string `json:"level"`
+		}
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			t.Fatal(err)
 		}

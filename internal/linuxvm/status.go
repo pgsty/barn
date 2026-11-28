@@ -96,14 +96,14 @@ func appendStatusMessage(current, addition string) string {
 	return current + "; " + addition
 }
 
-func (m Manager) statusForLocked(ctx context.Context, deploymentValue Deployment, message string) (Status, error) {
+func (m Manager) statusForLocked(ctx context.Context, deploymentValue deploymentInfo, message string) (Status, error) {
 	return m.observeStatus(ctx, deploymentValue, message, true)
 }
 
 // observeStatus audits every selected node. With converge it also publishes
 // what the audit proved (stopped runtimes, adopted starts); without it, it
 // only reads, for a command that runs while another one holds the lock.
-func (m Manager) observeStatus(ctx context.Context, deploymentValue Deployment, message string, converge bool) (Status, error) {
+func (m Manager) observeStatus(ctx context.Context, deploymentValue deploymentInfo, message string, converge bool) (Status, error) {
 	store := state.Store{Root: deploymentValue.Root}
 	deploymentState, err := store.ReadDeployment()
 	if err != nil {
@@ -211,12 +211,11 @@ func (m Manager) observeStatus(ctx context.Context, deploymentValue Deployment, 
 }
 
 func (m Manager) auditRunningNode(ctx context.Context, lifecycle vm.Lifecycle, node *state.NodeState, converge bool) (string, bool, error) {
-	identity := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
 	qmpErr := lifecycle.ValidateIdentity(ctx, node.Runtime.QMP, node.Node, node.VMUUID)
 	if err := ctx.Err(); err != nil {
 		return "inactive", false, err
 	}
-	processMatches := process.MatchesLive(identity, node.Invocation)
+	processMatches := process.MatchesLive(processIdentity(node.Process), node.Invocation)
 	if err := ctx.Err(); err != nil {
 		return "inactive", false, err
 	}
@@ -242,7 +241,7 @@ func (m Manager) auditRunningNode(ctx context.Context, lifecycle vm.Lifecycle, n
 		// socket from a live endpoint whose name responded but UUID query
 		// failed. Require the stricter runtime auditor to prove the whole
 		// QMP/process/pidfile identity dead before converging.
-		observation, auditErr := RuntimeIdentityAuditor(time.Second)(ctx, *node)
+		observation, auditErr := runtimeIdentityAuditor(time.Second)(ctx, *node)
 		if auditErr != nil {
 			return "inactive", false, fmt.Errorf("node %s runtime death audit is inconclusive: %w", node.Node, auditErr)
 		}
@@ -272,7 +271,7 @@ func (m Manager) auditRunningNode(ctx context.Context, lifecycle vm.Lifecycle, n
 // a killed CLI. A QMP-bound starting process is adopted; other live transitions
 // resume only with complete process identity; proven-dead runtimes are cleaned.
 func (m Manager) auditInterruptedNode(ctx context.Context, node *state.NodeState, resultMessage *string) (string, bool, error) {
-	observation, auditErr := RuntimeIdentityAuditor(time.Second)(ctx, *node)
+	observation, auditErr := runtimeIdentityAuditor(time.Second)(ctx, *node)
 	if auditErr != nil {
 		return "inactive", false, fmt.Errorf("node %s was interrupted mid-%s and its runtime death audit is inconclusive: %w", node.Node, node.Phase, auditErr)
 	}
@@ -318,7 +317,7 @@ func (m Manager) auditInterruptedNode(ctx context.Context, node *state.NodeState
 	}
 }
 
-func (m Manager) statusFor(ctx context.Context, deploymentValue Deployment, message string) (_ Status, returnErr error) {
+func (m Manager) statusFor(ctx context.Context, deploymentValue deploymentInfo, message string) (_ Status, returnErr error) {
 	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
 	if err != nil {
 		return Status{}, err
@@ -339,7 +338,7 @@ func (m Manager) Status(ctx context.Context) (Status, error) {
 
 // statusReadOnly never queues behind another barn command: while one holds
 // the deployment, it reports the recorded state without converging it.
-func (m Manager) statusReadOnly(ctx context.Context, deploymentValue Deployment) (_ Status, returnErr error) {
+func (m Manager) statusReadOnly(ctx context.Context, deploymentValue deploymentInfo) (_ Status, returnErr error) {
 	deploymentLock, holder, err := tryDeploymentLock(deploymentValue.Root, false)
 	if err != nil {
 		return Status{}, err

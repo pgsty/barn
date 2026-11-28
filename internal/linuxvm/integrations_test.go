@@ -139,7 +139,7 @@ func TestConnectionsLockedRequiresAndReusesExclusiveDeploymentLock(t *testing.T)
 		}
 	}
 	manager := Manager{BarnVersion: "test"}
-	if _, err := manager.ConnectionsLocked(context.Background(), startConfig.Deployment, nil); err == nil || !strings.Contains(err.Error(), "exclusive deployment lock") {
+	if _, err := manager.connectionsLocked(context.Background(), startConfig.Deployment, nil); err == nil || !strings.Contains(err.Error(), "exclusive deployment lock") {
 		t.Fatalf("missing token error = %v", err)
 	}
 	if err := os.MkdirAll(filepath.Join(startConfig.Deployment.Root, "locks"), 0o700); err != nil {
@@ -156,7 +156,7 @@ func TestConnectionsLockedRequiresAndReusesExclusiveDeploymentLock(t *testing.T)
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err = manager.ConnectionsLocked(ctx, startConfig.Deployment, deploymentLock)
+	_, err = manager.connectionsLocked(ctx, startConfig.Deployment, deploymentLock)
 	if err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("locked snapshot error = %v", err)
 	}

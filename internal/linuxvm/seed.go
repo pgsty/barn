@@ -11,7 +11,7 @@ import (
 	"github.com/pgsty/barn/internal/spec"
 )
 
-type SeedInput struct {
+type seedData struct {
 	FreshDisks map[string]map[string]bool
 	PublicKey  string
 	PrivateKey string
@@ -58,63 +58,93 @@ func cloudDisks(node spec.Node) ([]cloudinit.Disk, error) {
 	return result, nil
 }
 
-func RenderSeeds(resolved spec.Resolved, plan Plan, input SeedInput) (map[string]cloudinit.Files, error) {
+func validateSeedInput(resolved spec.Resolved, plan deploymentPlan, input seedData) (int, []cloudinit.Host, error) {
 	if err := validateResolved(resolved); err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	if len(plan.Nodes) != len(resolved.Nodes) || strings.TrimSpace(input.PublicKey) == "" {
-		return nil, errors.New("seed plan or public key is incomplete")
+		return 0, nil, errors.New("seed plan or public key is incomplete")
 	}
 	for _, nodeSpec := range resolved.Nodes {
 		if len(input.SpecHashes[nodeSpec.Name]) != 64 {
-			return nil, fmt.Errorf("seed node hash missing for node %s", nodeSpec.Name)
+			return 0, nil, fmt.Errorf("seed node hash missing for node %s", nodeSpec.Name)
 		}
 	}
 	prefix, err := prefixLength(resolved.Private.CIDR)
 	if err != nil {
+		return 0, nil, err
+	}
+	return prefix, deploymentHosts(resolved), nil
+}
+
+func renderNodeSeedPrepared(resolved spec.Resolved, plan deploymentPlan, input seedData, definition spec.Node, prefix int, hosts []cloudinit.Host, fresh map[string]bool) (cloudinit.Files, error) {
+	nodePlan, ok := plan.Node(definition.Name)
+	if !ok || nodePlan.Address != definition.Address {
+		return cloudinit.Files{}, fmt.Errorf("seed plan missing node %s", definition.Name)
+	}
+	generation := input.Generation[definition.Name]
+	if generation == 0 {
+		return cloudinit.Files{}, fmt.Errorf("seed generation missing for node %s", definition.Name)
+	}
+	disks, err := cloudDisks(definition)
+	if err != nil {
+		return cloudinit.Files{}, err
+	}
+	for index := range disks {
+		disks[index].Fresh = fresh[disks[index].Serial]
+	}
+	privateKey := ""
+	// Seed the deployment key into the control node from its first boot.
+	// A single-node deployment can later grow without rewriting or restarting
+	// that node; withholding the key until a peer exists would make the new
+	// peers unreachable from the Pigsty admin node after additive scale-out.
+	if definition.Control {
+		privateKey = input.PrivateKey
+		if privateKey == "" {
+			return cloudinit.Files{}, errors.New("control seed requires the deployment private key")
+		}
+	}
+	files, err := cloudinit.Render(cloudinit.Input{
+		Node: definition.Name, Hostname: definition.Name,
+		Generation: generation, SpecHash: input.SpecHashes[definition.Name], SSHUser: resolved.SSHUser,
+		PublicKey: strings.TrimSpace(input.PublicKey), PrivateKey: privateKey,
+		Control: definition.Control, MgmtMAC: nodePlan.ManagementMAC,
+		Private: &cloudinit.PrivateNetwork{MAC: nodePlan.PrivateMAC, Address: definition.Address, Prefix: prefix, HostAddress: resolved.Private.HostAddress},
+		Hosts:   hosts, Disks: disks, Shares: privateCloudShares(definition.Shares),
+	})
+	if err != nil {
+		return cloudinit.Files{}, fmt.Errorf("render private seed for %s: %w", definition.Name, err)
+	}
+	return files, nil
+}
+
+func renderNodeSeed(resolved spec.Resolved, plan deploymentPlan, input seedData, name string, fresh map[string]bool) (cloudinit.Files, error) {
+	prefix, hosts, err := validateSeedInput(resolved, plan, input)
+	if err != nil {
+		return cloudinit.Files{}, err
+	}
+	definition, ok := nodeSpec(resolved, name)
+	if !ok {
+		return cloudinit.Files{}, fmt.Errorf("resolved spec has no node %s", name)
+	}
+	if fresh == nil {
+		fresh = input.FreshDisks[name]
+	}
+	return renderNodeSeedPrepared(resolved, plan, input, definition, prefix, hosts, fresh)
+}
+
+func renderSeeds(resolved spec.Resolved, plan deploymentPlan, input seedData) (map[string]cloudinit.Files, error) {
+	prefix, hosts, err := validateSeedInput(resolved, plan, input)
+	if err != nil {
 		return nil, err
 	}
-	hosts := deploymentHosts(resolved)
 	result := make(map[string]cloudinit.Files, len(resolved.Nodes))
-	for _, nodeSpec := range resolved.Nodes {
-		nodePlan, ok := plan.Node(nodeSpec.Name)
-		if !ok || nodePlan.Address != nodeSpec.Address {
-			return nil, fmt.Errorf("seed plan missing node %s", nodeSpec.Name)
-		}
-		generation := input.Generation[nodeSpec.Name]
-		if generation == 0 {
-			return nil, fmt.Errorf("seed generation missing for node %s", nodeSpec.Name)
-		}
-		disks, err := cloudDisks(nodeSpec)
+	for _, definition := range resolved.Nodes {
+		files, err := renderNodeSeedPrepared(resolved, plan, input, definition, prefix, hosts, input.FreshDisks[definition.Name])
 		if err != nil {
 			return nil, err
 		}
-		for index := range disks {
-			disks[index].Fresh = input.FreshDisks[nodeSpec.Name][disks[index].Serial]
-		}
-		privateKey := ""
-		// Seed the deployment key into the control node from its first boot.
-		// A single-node deployment can later grow without rewriting or restarting
-		// that node; withholding the key until a peer exists would make the new
-		// peers unreachable from the Pigsty admin node after additive scale-out.
-		if nodeSpec.Control {
-			privateKey = input.PrivateKey
-			if privateKey == "" {
-				return nil, errors.New("control seed requires the deployment private key")
-			}
-		}
-		files, err := cloudinit.Render(cloudinit.Input{
-			Node: nodeSpec.Name, Hostname: nodeSpec.Name,
-			Generation: generation, SpecHash: input.SpecHashes[nodeSpec.Name], SSHUser: resolved.SSHUser,
-			PublicKey: strings.TrimSpace(input.PublicKey), PrivateKey: privateKey,
-			Control: nodeSpec.Control, MgmtMAC: nodePlan.ManagementMAC,
-			Private: &cloudinit.PrivateNetwork{MAC: nodePlan.PrivateMAC, Address: nodeSpec.Address, Prefix: prefix, HostAddress: resolved.Private.HostAddress},
-			Hosts:   hosts, Disks: disks, Shares: privateCloudShares(nodeSpec.Shares),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("render private seed for %s: %w", nodeSpec.Name, err)
-		}
-		result[nodeSpec.Name] = files
+		result[definition.Name] = files
 	}
 	return result, nil
 }

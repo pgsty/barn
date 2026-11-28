@@ -10,19 +10,19 @@ import (
 	"github.com/pgsty/barn/internal/fsutil"
 )
 
-type RollbackAction struct {
+type rollbackAction struct {
 	Path    string `json:"path"`
 	Kind    string `json:"kind"`
 	Applied bool   `json:"applied"`
 }
 
-type RollbackResult struct {
+type rollbackResult struct {
 	Node    string           `json:"node"`
 	Apply   bool             `json:"apply"`
-	Actions []RollbackAction `json:"actions"`
+	Actions []rollbackAction `json:"actions"`
 }
 
-func invocationRuntime(journal PrepareJournal) (string, string, error) {
+func invocationRuntime(journal prepareJournal) (string, string, error) {
 	qmpPath := ""
 	pidfile := ""
 	for index := 0; index < len(journal.Invocation.Args); index++ {
@@ -45,14 +45,14 @@ func invocationRuntime(journal PrepareJournal) (string, string, error) {
 	return qmpPath, pidfile, nil
 }
 
-func RollbackPrepared(deploymentValue Deployment, node string, apply bool) (RollbackResult, error) {
+func rollbackPrepared(deploymentValue deploymentInfo, node string, apply bool) (rollbackResult, error) {
 	nodeDir, err := deploymentValue.NodeDir(node)
 	if err != nil {
-		return RollbackResult{}, err
+		return rollbackResult{}, err
 	}
-	result := RollbackResult{Node: node, Apply: apply, Actions: []RollbackAction{}}
+	result := rollbackResult{Node: node, Apply: apply, Actions: []rollbackAction{}}
 	journalPath := filepath.Join(nodeDir, "private-prepare.json")
-	journal, err := ReadPrepareJournal(journalPath)
+	journal, err := readPrepareJournal(journalPath)
 	if err != nil {
 		return result, err
 	}
@@ -96,7 +96,16 @@ func RollbackPrepared(deploymentValue Deployment, node string, apply bool) (Roll
 	if err != nil {
 		return result, err
 	}
+	finderMetadata := ""
 	for _, entry := range entries {
+		if entry.Name() == ".DS_Store" {
+			path := filepath.Join(nodeDir, entry.Name())
+			if err := ownedRegularWithin(nodeDir, path); err != nil {
+				return result, err
+			}
+			finderMetadata = path
+			continue
+		}
 		if _, ok := allowed[entry.Name()]; !ok {
 			return result, fmt.Errorf("rollback node directory contains unexpected entry %q", entry.Name())
 		}
@@ -115,14 +124,19 @@ func RollbackPrepared(deploymentValue Deployment, node string, apply bool) (Roll
 				return result, err
 			}
 		}
-		result.Actions = append(result.Actions, RollbackAction{Path: artifact.Path, Kind: artifact.Kind, Applied: apply})
+		result.Actions = append(result.Actions, rollbackAction{Path: artifact.Path, Kind: artifact.Kind, Applied: apply})
+	}
+	if finderMetadata != "" && apply {
+		if err := removeOwnedRegularWithin(nodeDir, finderMetadata); err != nil {
+			return result, err
+		}
 	}
 	if apply {
 		if err := os.Remove(journalPath); err != nil {
 			return result, err
 		}
 	}
-	result.Actions = append(result.Actions, RollbackAction{Path: journalPath, Kind: "journal", Applied: apply})
+	result.Actions = append(result.Actions, rollbackAction{Path: journalPath, Kind: "journal", Applied: apply})
 	if apply {
 		entries, err := os.ReadDir(nodeDir)
 		if err != nil || len(entries) != 0 {
@@ -135,6 +149,6 @@ func RollbackPrepared(deploymentValue Deployment, node string, apply bool) (Roll
 			return result, err
 		}
 	}
-	result.Actions = append(result.Actions, RollbackAction{Path: nodeDir, Kind: "node-directory", Applied: apply})
+	result.Actions = append(result.Actions, rollbackAction{Path: nodeDir, Kind: "node-directory", Applied: apply})
 	return result, nil
 }

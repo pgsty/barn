@@ -56,15 +56,15 @@ func qemuVersionPreflight(ctx context.Context, profile platform.Profile, runner 
 	return qemuPath, version, nil
 }
 
-func selectDarwinBackend(version platform.Version, netdevHelp, socket string) Backend {
+func selectDarwinBackend(version platform.Version, netdevHelp, socket string) networkBackend {
 	streamReconnectMS := version.AtLeast(platform.Version{Major: 10, Minor: 2}) && strings.Contains(netdevHelp, "stream")
 	if !streamReconnectMS {
-		return Backend{DarwinSocket: socket, DarwinUseFD: true}
+		return networkBackend{DarwinSocket: socket, DarwinUseFD: true}
 	}
-	return Backend{DarwinSocket: socket, ReconnectMS: 1000}
+	return networkBackend{DarwinSocket: socket, ReconnectMS: 1000}
 }
 
-func resolveBackend(ctx context.Context, profile platform.Profile, layout subnet.Layout, report netpreflight.Report, qemuPath string, qemuVersion platform.Version, runner execx.Runner) (Backend, error) {
+func resolveBackend(ctx context.Context, profile platform.Profile, layout subnet.Layout, report netpreflight.Report, qemuPath string, qemuVersion platform.Version, runner execx.Runner) (networkBackend, error) {
 	if !report.Ready {
 		reason := report.Installation.Problem
 		if reason == "" && len(report.Findings) > 0 {
@@ -73,60 +73,60 @@ func resolveBackend(ctx context.Context, profile platform.Profile, layout subnet
 		if reason == "" {
 			reason = "Barn host network is not ready"
 		}
-		return Backend{}, &CapabilityError{Reason: reason}
+		return networkBackend{}, &CapabilityError{Reason: reason}
 	}
 	switch profile.OS {
 	case "darwin":
 		netdevResult, netdevErr := runner.Run(ctx, qemuPath, "-machine", "none", "-netdev", "help")
 		if netdevErr != nil {
-			return Backend{}, &CapabilityError{Reason: netdevErr.Error(), Cause: netdevErr}
+			return networkBackend{}, &CapabilityError{Reason: netdevErr.Error(), Cause: netdevErr}
 		}
 		backend := selectDarwinBackend(qemuVersion, string(netdevResult.Stdout)+string(netdevResult.Stderr), darwinnet.SocketPath)
 		backend.NetworkCIDR, backend.HostAddress, backend.DHCPEnd = layout.CIDR(), layout.HostAddress(), layout.DHCPEnd()
 		return backend, nil
 	case "linux":
 		if report.Installation.HelperPath == "" {
-			return Backend{}, &CapabilityError{Reason: "installed Linux network lacks qemu-bridge-helper"}
+			return networkBackend{}, &CapabilityError{Reason: "installed Linux network lacks qemu-bridge-helper"}
 		}
-		return Backend{
+		return networkBackend{
 			LinuxBridgeHelper: report.Installation.HelperPath,
 			NetworkCIDR:       layout.CIDR(),
 			HostAddress:       layout.HostAddress(),
 			DHCPEnd:           layout.DHCPEnd(),
 		}, nil
 	default:
-		return Backend{}, &CapabilityError{Reason: fmt.Sprintf("host preflight does not support %s", profile.OS)}
+		return networkBackend{}, &CapabilityError{Reason: fmt.Sprintf("host preflight does not support %s", profile.OS)}
 	}
 }
 
-func resolveBackendFromPreflight(ctx context.Context, profile platform.Profile, layout subnet.Layout, report netpreflight.Report, runner execx.Runner) (Backend, error) {
+func resolveBackendFromPreflight(ctx context.Context, profile platform.Profile, layout subnet.Layout, report netpreflight.Report, runner execx.Runner) (networkBackend, error) {
 	if runner == nil {
-		return Backend{}, &CapabilityError{Reason: "host preflight requires a command runner"}
+		return networkBackend{}, &CapabilityError{Reason: "host preflight requires a command runner"}
 	}
 	if profile.OS != "darwin" && profile.OS != "linux" {
-		return Backend{}, &CapabilityError{Reason: fmt.Sprintf("host preflight does not support %s", profile.OS)}
+		return networkBackend{}, &CapabilityError{Reason: fmt.Sprintf("host preflight does not support %s", profile.OS)}
 	}
 	qemuPath, qemuVersion, err := qemuVersionPreflight(ctx, profile, runner)
 	if err != nil {
-		return Backend{}, &CapabilityError{Reason: err.Error(), Cause: err}
+		return networkBackend{}, &CapabilityError{Reason: err.Error(), Cause: err}
 	}
 	return resolveBackend(ctx, profile, layout, report, qemuPath, qemuVersion, runner)
 }
 
-func PreflightHost(ctx context.Context, profile platform.Profile, expected *spec.PrivateNetwork, runner execx.Runner) (Backend, error) {
+func preflightHost(ctx context.Context, profile platform.Profile, expected *spec.PrivateNetwork, runner execx.Runner) (networkBackend, error) {
 	if runner == nil {
-		return Backend{}, &CapabilityError{Reason: "host preflight requires a command runner"}
+		return networkBackend{}, &CapabilityError{Reason: "host preflight requires a command runner"}
 	}
 	if profile.OS != "darwin" && profile.OS != "linux" {
-		return Backend{}, &CapabilityError{Reason: fmt.Sprintf("host preflight does not support %s", profile.OS)}
+		return networkBackend{}, &CapabilityError{Reason: fmt.Sprintf("host preflight does not support %s", profile.OS)}
 	}
 	layout, err := expectedPrivateLayout(expected)
 	if err != nil {
-		return Backend{}, &CapabilityError{Reason: err.Error()}
+		return networkBackend{}, &CapabilityError{Reason: err.Error()}
 	}
 	qemuPath, qemuVersion, err := qemuVersionPreflight(ctx, profile, runner)
 	if err != nil {
-		return Backend{}, &CapabilityError{Reason: err.Error(), Cause: err}
+		return networkBackend{}, &CapabilityError{Reason: err.Error(), Cause: err}
 	}
 	request := netpreflight.Request{OS: profile.OS, Arch: profile.Arch, Purpose: netpreflight.Use, Layout: layout}
 	report := netpreflight.Run(ctx, request, netpreflight.Probe{Runner: runner})

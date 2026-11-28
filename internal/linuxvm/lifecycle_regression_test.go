@@ -34,8 +34,8 @@ func TestSelectedRecreateAllowsPeerDriftAndStillPreflights(t *testing.T) {
 	manager := planFixtureManager(t)
 	manager.Nodes = []string{"node-1"}
 	preflightError := errors.New("fixture preflight failed")
-	manager.HostPreflight = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
-		return Backend{}, preflightError
+	manager.hostPreflightFn = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
+		return networkBackend{}, preflightError
 	}
 	_, err = manager.RecreateResolved(context.Background(), requested)
 	if !errors.Is(err, preflightError) {
@@ -141,11 +141,11 @@ func TestReloadPreflightsBeforeStoppingExistingNodes(t *testing.T) {
 			requested.Nodes = append(requested.Nodes, spec.Node{Name: "node-2", Address: "10.10.10.12", CPUs: 1, Memory: 2 * spec.GiB, RootDisk: 8 * spec.GiB})
 			manager := privateShareCapabilityManager(t, fixture, &rejectingPrivateShareRunner{})
 			if failure == "host unavailable" {
-				manager.HostPreflight = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
-					return Backend{}, errors.New(failure)
+				manager.hostPreflightFn = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
+					return networkBackend{}, errors.New(failure)
 				}
 			} else {
-				manager.ResolveImage = func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
+				manager.resolveImageFn = func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
 					return image.Entry{}, "", image.Metadata{}, errors.New(failure)
 				}
 			}
@@ -210,9 +210,9 @@ func TestWholeRecreateRefusesNodeOmittedFromInventory(t *testing.T) {
 	requested.Nodes = requested.Nodes[:1]
 	manager := planFixtureManager(t)
 	preflights := 0
-	manager.HostPreflight = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
+	manager.hostPreflightFn = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
 		preflights++
-		return Backend{DarwinSocket: "/fixture/vmnet.sock"}, nil
+		return networkBackend{DarwinSocket: "/fixture/vmnet.sock"}, nil
 	}
 	if _, err := manager.RecreateTargets(requested); !errors.Is(err, ErrNodesRemoved) || !strings.Contains(err.Error(), "node-1") {
 		t.Fatalf("recreate targets accepted an omitted node: %v", err)
@@ -270,7 +270,7 @@ func TestRecreateRechecksDeploymentAfterPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := privateShareCapabilityManager(t, fixture, &rejectingPrivateShareRunner{})
-	manager.HostPreflight = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
+	manager.hostPreflightFn = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
 		// Model another invocation publishing a newer inventory during preflight.
 		next := current
 		next.Resolved = cloneResolved(current.Resolved)
@@ -282,7 +282,7 @@ func TestRecreateRechecksDeploymentAfterPreflight(t *testing.T) {
 		if err := store.WriteDeployment(next); err != nil {
 			t.Fatal(err)
 		}
-		return Backend{DarwinSocket: "/fixture/vmnet.sock"}, nil
+		return networkBackend{DarwinSocket: "/fixture/vmnet.sock"}, nil
 	}
 	_, err = manager.RecreateResolved(context.Background(), current.Resolved)
 	if class, reason, _ := failure.Classify(err); class != failure.Conflict || reason != "deployment_changed" {
@@ -320,12 +320,12 @@ func TestRecreateRechecksNewlyCommittedOmittedNode(t *testing.T) {
 	requested := cloneResolved(current.Resolved)
 	requested.Nodes = requested.Nodes[:1]
 	manager := privateShareCapabilityManager(t, fixture, &rejectingPrivateShareRunner{})
-	manager.HostPreflight = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
+	manager.hostPreflightFn = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
 		// Committing a pending node does not change the deployment's spec hash.
 		if err := store.WriteNode(pending); err != nil {
 			t.Fatal(err)
 		}
-		return Backend{DarwinSocket: "/fixture/vmnet.sock"}, nil
+		return networkBackend{DarwinSocket: "/fixture/vmnet.sock"}, nil
 	}
 	if _, err := manager.RecreateResolved(context.Background(), requested); !errors.Is(err, ErrNodesRemoved) {
 		t.Fatalf("newly committed node was not protected: %v", err)

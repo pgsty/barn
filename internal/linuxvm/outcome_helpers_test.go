@@ -2,15 +2,15 @@ package linuxvm
 
 import "context"
 
-func prepareAll(ctx context.Context, config PrepareConfig, concurrency int) []PrepareOutcome {
+func prepareAll(ctx context.Context, config prepareOptions, concurrency int) []prepareOutcome {
 	names := make([]string, 0, len(config.Resolved.Nodes))
 	for _, node := range config.Resolved.Nodes {
 		names = append(names, node.Name)
 	}
-	return PrepareSelected(ctx, config, names, concurrency)
+	return prepareSelected(ctx, config, names, concurrency)
 }
 
-func readyNames(outcomes []StartOutcome) []string {
+func readyNames(outcomes []startOutcome) []string {
 	result := make([]string, 0, len(outcomes))
 	for _, outcome := range outcomes {
 		if outcome.Ready {
@@ -20,7 +20,7 @@ func readyNames(outcomes []StartOutcome) []string {
 	return result
 }
 
-func runningNames(outcomes []StartOutcome) []string {
+func runningNames(outcomes []startOutcome) []string {
 	result := make([]string, 0, len(outcomes))
 	for _, outcome := range outcomes {
 		if outcome.Running {
@@ -30,7 +30,7 @@ func runningNames(outcomes []StartOutcome) []string {
 	return result
 }
 
-func stoppedNames(outcomes []StopOutcome) []string {
+func stoppedNames(outcomes []stopOutcome) []string {
 	result := make([]string, 0, len(outcomes))
 	for _, outcome := range outcomes {
 		if outcome.Stopped {

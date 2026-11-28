@@ -29,15 +29,6 @@ type resizeGuestResources struct {
 	Memory int64
 }
 
-func resizeTargetNode(value spec.Resolved, name string) (spec.Node, bool) {
-	for _, node := range value.Nodes {
-		if node.Name == name {
-			return node, true
-		}
-	}
-	return spec.Node{}, false
-}
-
 func resizeTargets(current, desired spec.Resolved, selected []string, store state.Store) (spec.Resolved, []string, error) {
 	merged, err := applyNodeSelection(current, desired, selected)
 	if err != nil {
@@ -48,7 +39,7 @@ func resizeTargets(current, desired spec.Resolved, selected []string, store stat
 		return readErr == nil
 	}
 	for _, target := range merged.Nodes {
-		before, exists := resizeTargetNode(current, target.Name)
+		before, exists := nodeSpec(current, target.Name)
 		if exists && target.RootDisk > before.RootDisk && target.RootDisk%512 != 0 {
 			return spec.Resolved{}, nil, fmt.Errorf("node %s root target must align to 512 bytes", target.Name)
 		}
@@ -92,7 +83,7 @@ func resizeTargets(current, desired spec.Resolved, selected []string, store stat
 		if _, exists := resizeSet[name]; exists {
 			continue
 		}
-		if _, exists := resizeTargetNode(current, name); !exists {
+		if _, exists := nodeSpec(current, name); !exists {
 			return spec.Resolved{}, nil, fmt.Errorf("node %s has not been created; run `barn up %s` first", name, name)
 		}
 	}
@@ -384,7 +375,7 @@ func (m Manager) resizeOnline(ctx context.Context, desired spec.Node) (applied, 
 	// A decrease is always an offline operation. Checking the applied desired
 	// values first also avoids requiring guest SSH just to discover that a
 	// previously hotplugged VM must be restarted.
-	currentDefinition, ok := resizeTargetNode(deploymentState.Resolved, node.Node)
+	currentDefinition, ok := nodeSpec(deploymentState.Resolved, node.Node)
 	if !ok || node.RootResize != nil || desired.RootDisk != currentDefinition.RootDisk || desired.CPUs < currentDefinition.CPUs || desired.Memory < currentDefinition.Memory {
 		return false, false, nil
 	}
@@ -395,8 +386,7 @@ func (m Manager) resizeOnline(ctx context.Context, desired spec.Node) (applied, 
 	if err != nil {
 		return false, false, err
 	}
-	identity := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
-	if !process.MatchesLive(identity, node.Invocation) {
+	if !process.MatchesLive(processIdentity(node.Process), node.Invocation) {
 		return false, false, fmt.Errorf("node %s process identity does not match the recorded QEMU invocation", node.Node)
 	}
 	client := qmpResizeClient()
@@ -496,7 +486,7 @@ func (m Manager) resizeOffline(ctx context.Context, desired spec.Node) (string, 
 		if node.Phase != state.Running && node.Phase != state.Stopped && node.Phase != state.Prepared {
 			return interruptedPhaseError(node)
 		}
-		definition, exists := resizeTargetNode(deploymentState.Resolved, desired.Name)
+		definition, exists := nodeSpec(deploymentState.Resolved, desired.Name)
 		if !exists || node.RootResize != nil || definition.RootDisk != desired.RootDisk {
 			return errors.New("root size changed before CPU/memory resize; retry the command")
 		}
@@ -571,8 +561,8 @@ func (m Manager) Resize(ctx context.Context, requested spec.Resolved) (Status, e
 		m.Progress.Report(activity.Event{Phase: "resize", Node: name, Address: addresses[name], State: phase, Message: message, Done: done})
 	}
 	resourceChange := func(name string) string {
-		before, _ := resizeTargetNode(current.Resolved, name)
-		after, _ := resizeTargetNode(merged, name)
+		before, _ := nodeSpec(current.Resolved, name)
+		after, _ := nodeSpec(merged, name)
 		return fmt.Sprintf("CPU %d -> %d, RAM %.1f -> %.1f GiB", before.CPUs, after.CPUs, float64(before.Memory)/float64(spec.GiB), float64(after.Memory)/float64(spec.GiB)) + fmt.Sprintf(", root %.1f -> %.1f GiB", float64(before.RootDisk)/float64(spec.GiB), float64(after.RootDisk)/float64(spec.GiB))
 	}
 	for _, name := range selectedNames {
@@ -604,14 +594,14 @@ func (m Manager) Resize(ctx context.Context, requested spec.Resolved) (Status, e
 			continue
 		}
 		attempted++
-		target, ok := resizeTargetNode(merged, name)
+		target, ok := nodeSpec(merged, name)
 		if !ok {
 			failures = append(failures, NodeFailure{Node: name, Stage: "resize", Error: "desired node disappeared while resizing"})
 			reportNode(name, "failed", "desired node disappeared while resizing", true)
 			continue
 		}
 		reportNode(name, "resizing", resourceChange(name), false)
-		before, _ := resizeTargetNode(current.Resolved, name)
+		before, _ := nodeSpec(current.Resolved, name)
 		node, readErr := (state.Store{Root: deploymentValue.Root}).ReadNode(name)
 		if readErr != nil {
 			failures = append(failures, resizeNodeFailure(name, readErr))

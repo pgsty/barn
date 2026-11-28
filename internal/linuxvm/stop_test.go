@@ -61,11 +61,11 @@ func (fake *fakeStopLifecycle) StopImmediate(_ context.Context, node state.NodeS
 	return nil
 }
 
-func runningStopFixture(t *testing.T) StartConfig {
+func runningStopFixture(t *testing.T) startOptions {
 	t.Helper()
 	config, _ := preparedStartFixture(t)
 	config.Lifecycle = &fakeNodeLifecycle{failStart: map[string]bool{}, failReady: map[string]bool{}}
-	if _, err := StartPrepared(context.Background(), config); err != nil {
+	if _, err := startPrepared(context.Background(), config); err != nil {
 		t.Fatal(err)
 	}
 	return config
@@ -74,7 +74,7 @@ func runningStopFixture(t *testing.T) StartConfig {
 func TestStopRunningParallelAndIdempotent(t *testing.T) {
 	startConfig := runningStopFixture(t)
 	fake := &fakeStopLifecycle{fail: map[string]bool{}}
-	outcomes, err := StopRunning(context.Background(), StopConfig{
+	outcomes, err := stopRunning(context.Background(), stopConfig{
 		Deployment: startConfig.Deployment, Lifecycle: fake,
 		Nodes: startConfig.Nodes, Concurrency: 2, CleanupRuntime: func(state.NodeState) error { return nil },
 	})
@@ -96,7 +96,7 @@ func TestStopRunningParallelAndIdempotent(t *testing.T) {
 			t.Fatalf("stopped node %s = %#v, %v", name, node, err)
 		}
 	}
-	second, err := StopRunning(context.Background(), StopConfig{
+	second, err := stopRunning(context.Background(), stopConfig{
 		Deployment: startConfig.Deployment, Lifecycle: fake,
 		Nodes: startConfig.Nodes, Concurrency: 2, CleanupRuntime: func(state.NodeState) error { return nil },
 	})
@@ -125,7 +125,7 @@ func TestStopRunningPreservesPartialFailure(t *testing.T) {
 	}
 	addresses := resolvedNodeAddresses(deployment.Resolved)
 	latest := make(map[string]activity.Event)
-	outcomes, err := StopRunning(context.Background(), StopConfig{
+	outcomes, err := stopRunning(context.Background(), stopConfig{
 		Deployment: startConfig.Deployment, Lifecycle: fake,
 		Nodes: startConfig.Nodes, Concurrency: 2, CleanupRuntime: func(state.NodeState) error { return nil },
 		NodeAddresses: addresses, Progress: func(event activity.Event) {
@@ -160,7 +160,7 @@ func TestStopRunningPreservesPartialFailure(t *testing.T) {
 func TestStopRunningSelectedNodeKeepsPeer(t *testing.T) {
 	startConfig := runningStopFixture(t)
 	fake := &fakeStopLifecycle{fail: map[string]bool{}}
-	outcomes, err := StopRunning(context.Background(), StopConfig{
+	outcomes, err := stopRunning(context.Background(), stopConfig{
 		Deployment: startConfig.Deployment, Lifecycle: fake,
 		Nodes: []string{"meta"}, Concurrency: 1, CleanupRuntime: func(state.NodeState) error { return nil },
 	})
@@ -189,7 +189,7 @@ func TestStopRunningAcceptsAlreadyStoppedPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := &fakeStopLifecycle{fail: map[string]bool{"node-1": true}}
-	outcomes, err := StopRunning(context.Background(), StopConfig{
+	outcomes, err := stopRunning(context.Background(), stopConfig{
 		Deployment: startConfig.Deployment, Lifecycle: fake,
 		Nodes: startConfig.Nodes, Concurrency: 2, CleanupRuntime: func(state.NodeState) error { return nil },
 	})
@@ -242,7 +242,7 @@ func TestStopRunningImmediateUsesStopImmediateAndCleansRuntime(t *testing.T) {
 	cleaned := make(map[string]bool)
 	var cleanMu sync.Mutex
 	var sawPowerOff bool
-	outcomes, err := StopRunning(context.Background(), StopConfig{
+	outcomes, err := stopRunning(context.Background(), stopConfig{
 		Deployment:  startConfig.Deployment,
 		Lifecycle:   fake,
 		Nodes:       startConfig.Nodes,

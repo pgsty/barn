@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pgsty/barn/internal/sshkeys"
 	"github.com/pgsty/barn/internal/state"
 )
 
-func privateKeyPurgeFixture(t *testing.T) (Manager, Deployment, string) {
+func privateKeyPurgeFixture(t *testing.T) (Manager, deploymentInfo, string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("BARN_HOME", root)
-	deploymentValue := Deployment{Root: root}
+	deploymentValue := deploymentInfo{Root: root}
 	keysDir := filepath.Join(root, "keys")
 	if err := os.Mkdir(keysDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -31,7 +32,7 @@ func privateKeyPurgeFixture(t *testing.T) (Manager, Deployment, string) {
 
 func TestPrivatePurgeKeysPlansAppliesAndIsIdempotent(t *testing.T) {
 	manager, deploymentValue, keysDir := privateKeyPurgeFixture(t)
-	report, err := manager.PurgeKeys(context.Background(), false)
+	report, err := manager.purgeKeys(context.Background(), false)
 	if err != nil || report.Apply || len(report.Actions) != 3 {
 		t.Fatalf("plan = %#v, %v", report, err)
 	}
@@ -43,7 +44,7 @@ func TestPrivatePurgeKeysPlansAppliesAndIsIdempotent(t *testing.T) {
 			t.Fatalf("plan removed %s: %v", action.Path, err)
 		}
 	}
-	report, err = manager.PurgeKeys(context.Background(), true)
+	report, err = manager.purgeKeys(context.Background(), true)
 	if err != nil || !report.Apply || len(report.Actions) != 3 {
 		t.Fatalf("apply = %#v, %v", report, err)
 	}
@@ -58,7 +59,7 @@ func TestPrivatePurgeKeysPlansAppliesAndIsIdempotent(t *testing.T) {
 	if _, err := os.Lstat(deploymentValue.Root); err != nil {
 		t.Fatalf("deployment root was removed: %v", err)
 	}
-	report, err = manager.PurgeKeys(context.Background(), true)
+	report, err = manager.purgeKeys(context.Background(), true)
 	if err != nil || len(report.Actions) != 0 {
 		t.Fatalf("idempotent apply = %#v, %v", report, err)
 	}
@@ -73,8 +74,8 @@ func TestPrivatePurgeKeysBlocksRetainedArtifactsWithoutDeletingKeys(t *testing.T
 	if err := os.WriteFile(filepath.Join(nodeDir, "root.qcow2"), []byte("retained"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = manager.PurgeKeys(context.Background(), true)
-	var stateErr *KeyPurgeStateError
+	_, err = manager.purgeKeys(context.Background(), true)
+	var stateErr *sshkeys.PurgeStateError
 	if !errors.As(err, &stateErr) || !strings.Contains(err.Error(), "retained node artifact") {
 		t.Fatalf("retained artifact error = %T %v", err, err)
 	}
@@ -110,8 +111,8 @@ func TestPrivatePurgeKeysReportsLiveProcessAndDataDisksAsState(t *testing.T) {
 			if err := (state.Store{Root: deploymentValue.Root}).WriteNode(test.node); err != nil {
 				t.Fatal(err)
 			}
-			_, err := manager.PurgeKeys(context.Background(), true)
-			var stateErr *KeyPurgeStateError
+			_, err := manager.purgeKeys(context.Background(), true)
+			var stateErr *sshkeys.PurgeStateError
 			if !errors.As(err, &stateErr) || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("state preflight error = %T %v", err, err)
 			}
@@ -154,8 +155,8 @@ func TestPrivatePurgeKeysRejectsUnsafeKeyArtifactsAndPreservesOutside(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			manager, _, keysDir := privateKeyPurgeFixture(t)
 			test.mutate(t, t.TempDir(), keysDir)
-			_, err := manager.PurgeKeys(context.Background(), true)
-			var integrityErr *KeyPurgeIntegrityError
+			_, err := manager.purgeKeys(context.Background(), true)
+			var integrityErr *sshkeys.PurgeIntegrityError
 			if !errors.As(err, &integrityErr) {
 				t.Fatalf("unsafe key error = %T %v", err, err)
 			}

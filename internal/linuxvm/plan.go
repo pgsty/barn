@@ -1,5 +1,5 @@
-// Package private builds the deterministic node intent shared by Darwin
-// socket_vmnet and Linux bridge runtimes and drives the node lifecycle.
+// Package linuxvm builds the deterministic node intent shared by Darwin
+// socket_vmnet and Linux bridge runtimes and drives the Linux VM lifecycle.
 package linuxvm
 
 import (
@@ -16,9 +16,9 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-type UUIDSource func() (string, error)
+type uuidSource func() (string, error)
 
-type NodePlan struct {
+type plannedNode struct {
 	Name          string             `json:"name"`
 	Control       bool               `json:"control"`
 	Address       string             `json:"address"`
@@ -29,9 +29,9 @@ type NodePlan struct {
 	Runtime       state.RuntimePaths `json:"runtime"`
 }
 
-type Plan struct {
-	Control string     `json:"control"`
-	Nodes   []NodePlan `json:"nodes"`
+type deploymentPlan struct {
+	Control string        `json:"control"`
+	Nodes   []plannedNode `json:"nodes"`
 }
 
 func validateResolved(value spec.Resolved) error {
@@ -81,44 +81,44 @@ func runtimePaths(node string, uid int) (state.RuntimePaths, error) {
 	return state.RuntimePaths{Directory: directory, QMP: filepath.Join(directory, "qmp.sock"), PIDFile: filepath.Join(directory, "qemu.pid")}, nil
 }
 
-// Build derives the deterministic per-node intent. knownUUIDs preserves the
+// buildPlan derives the deterministic per-node intent. knownUUIDs preserves the
 // VM UUIDs of nodes that already have committed state.
-func Build(resolved spec.Resolved, ownerUID int, knownUUIDs map[string]string, source UUIDSource) (Plan, error) {
+func buildPlan(resolved spec.Resolved, ownerUID int, knownUUIDs map[string]string, source uuidSource) (deploymentPlan, error) {
 	if err := validateResolved(resolved); err != nil {
-		return Plan{}, err
+		return deploymentPlan{}, err
 	}
 	if ownerUID < 0 {
-		return Plan{}, errors.New("plan owner UID is invalid")
+		return deploymentPlan{}, errors.New("plan owner UID is invalid")
 	}
 	if source == nil {
 		source = identity.NewUUID
 	}
-	plan := Plan{Nodes: make([]NodePlan, 0, len(resolved.Nodes))}
+	plan := deploymentPlan{Nodes: make([]plannedNode, 0, len(resolved.Nodes))}
 	for _, node := range resolved.Nodes {
 		vmUUID := knownUUIDs[node.Name]
 		if vmUUID == "" {
 			generated, err := source()
 			if err != nil {
-				return Plan{}, err
+				return deploymentPlan{}, err
 			}
 			vmUUID = generated
 		}
 		if !identity.ValidUUID(vmUUID) {
-			return Plan{}, fmt.Errorf("node %s VM UUID is invalid", node.Name)
+			return deploymentPlan{}, fmt.Errorf("node %s VM UUID is invalid", node.Name)
 		}
 		managementMAC, err := identity.MAC(node.Address, identity.NICManagement)
 		if err != nil {
-			return Plan{}, err
+			return deploymentPlan{}, err
 		}
 		privateMAC, err := identity.MAC(node.Address, identity.NICPrivate)
 		if err != nil {
-			return Plan{}, err
+			return deploymentPlan{}, err
 		}
 		runtimeValue, err := runtimePaths(node.Name, ownerUID)
 		if err != nil {
-			return Plan{}, fmt.Errorf("node %s runtime path: %w", node.Name, err)
+			return deploymentPlan{}, fmt.Errorf("node %s runtime path: %w", node.Name, err)
 		}
-		nodePlan := NodePlan{
+		nodePlan := plannedNode{
 			Name: node.Name, Control: node.Control, Address: node.Address,
 			Aliases: append([]string(nil), node.Aliases...), ManagementMAC: managementMAC,
 			PrivateMAC: privateMAC, VMUUID: vmUUID, Runtime: runtimeValue,
@@ -131,11 +131,11 @@ func Build(resolved spec.Resolved, ownerUID int, knownUUIDs map[string]string, s
 	return plan, nil
 }
 
-func (plan Plan) Node(name string) (NodePlan, bool) {
+func (plan deploymentPlan) Node(name string) (plannedNode, bool) {
 	for _, node := range plan.Nodes {
 		if strings.EqualFold(node.Name, name) {
 			return node, true
 		}
 	}
-	return NodePlan{}, false
+	return plannedNode{}, false
 }

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,24 +17,22 @@ import (
 	"github.com/pgsty/barn/internal/vm"
 )
 
-type StopLifecycle interface {
+type stopLifecycle interface {
 	Stop(context.Context, state.NodeState, time.Duration) error
 	StopImmediate(context.Context, state.NodeState) error
 }
 
-func (l NativeLifecycle) Stop(ctx context.Context, node state.NodeState, timeout time.Duration) error {
-	identityValue := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
-	return l.VM.Stop(ctx, node.Runtime.QMP, node.Node, node.VMUUID, identityValue, node.Invocation, timeout)
+func (l nativeLifecycle) Stop(ctx context.Context, node state.NodeState, timeout time.Duration) error {
+	return l.VM.Stop(ctx, node.Runtime.QMP, node.Node, node.VMUUID, processIdentity(node.Process), node.Invocation, timeout)
 }
 
-func (l NativeLifecycle) StopImmediate(ctx context.Context, node state.NodeState) error {
-	identityValue := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
-	return l.VM.StopImmediate(ctx, node.Runtime.QMP, node.Node, node.VMUUID, identityValue, node.Invocation)
+func (l nativeLifecycle) StopImmediate(ctx context.Context, node state.NodeState) error {
+	return l.VM.StopImmediate(ctx, node.Runtime.QMP, node.Node, node.VMUUID, processIdentity(node.Process), node.Invocation)
 }
 
-type StopConfig struct {
-	Deployment     Deployment
-	Lifecycle      StopLifecycle
+type stopConfig struct {
+	Deployment     deploymentInfo
+	Lifecycle      stopLifecycle
 	Nodes          []string
 	NodeAddresses  map[string]string
 	Progress       activity.Reporter
@@ -47,18 +43,13 @@ type StopConfig struct {
 	Now            func() time.Time
 }
 
-type StopOutcome struct {
+type stopOutcome struct {
 	Node    string `json:"node"`
 	Stopped bool   `json:"stopped"`
 	Error   string `json:"error,omitempty"`
 }
 
-func (config StopConfig) now() time.Time {
-	if config.Now != nil {
-		return config.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (config stopConfig) now() time.Time { return nowOrUTC(config.Now) }
 
 // A prepared node may share a runtime path with a different BARN_HOME.
 // Never unlink a listening socket or a pidfile that still has a live owner.
@@ -70,9 +61,8 @@ func checkRuntimeUnused(node state.NodeState) error {
 			return fmt.Errorf("node %s runtime socket is still in use: %s", node.Node, node.Runtime.QMP)
 		}
 	}
-	if data, err := os.ReadFile(node.Runtime.PIDFile); err == nil {
-		pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-		if verdict := observeProcess(node, pid); pid > 0 && verdict != process.Dead && verdict != process.Foreign {
+	if pid, err := readPIDFile(node.Runtime.PIDFile); err == nil {
+		if verdict := observeProcess(node, pid); verdict != process.Dead && verdict != process.Foreign {
 			return fmt.Errorf("node %s runtime pidfile still refers to live process %d", node.Node, pid)
 		}
 	}
@@ -150,7 +140,7 @@ func loadStoppableNodes(store state.Store, names []string) ([]state.NodeState, e
 	return result, nil
 }
 
-func StopRunning(ctx context.Context, config StopConfig) ([]StopOutcome, error) {
+func stopRunning(ctx context.Context, config stopConfig) ([]stopOutcome, error) {
 	if config.Deployment.Root == "" || config.Lifecycle == nil {
 		return nil, errors.New("stop deployment or lifecycle is incomplete")
 	}
@@ -191,9 +181,9 @@ func StopRunning(ctx context.Context, config StopConfig) ([]StopOutcome, error) 
 		}
 	}
 	if !hasRunning {
-		outcomes := make([]StopOutcome, len(nodes))
+		outcomes := make([]stopOutcome, len(nodes))
 		for index, node := range nodes {
-			outcomes[index] = StopOutcome{Node: node.Node, Stopped: true}
+			outcomes[index] = stopOutcome{Node: node.Node, Stopped: true}
 			reportNode(node.Node, "stopped", "VM already stopped", true)
 		}
 		return outcomes, nil
@@ -201,7 +191,7 @@ func StopRunning(ctx context.Context, config StopConfig) ([]StopOutcome, error) 
 	if err := writeNodes(store, nodes); err != nil {
 		return nil, err
 	}
-	outcomes := make([]StopOutcome, len(nodes))
+	outcomes := make([]stopOutcome, len(nodes))
 	for index, node := range nodes {
 		outcomes[index].Node = node.Node
 		if node.Phase == state.Stopped || node.Phase == state.Destroying {
@@ -209,54 +199,46 @@ func StopRunning(ctx context.Context, config StopConfig) ([]StopOutcome, error) 
 			reportNode(node.Node, "stopped", "VM already stopped", true)
 		}
 	}
-	jobs := make(chan int)
-	var wait sync.WaitGroup
-	for worker := 0; worker < config.Concurrency; worker++ {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			for index := range jobs {
-				node := nodes[index]
-				var stopErr error
-				if config.Immediate {
-					reportNode(node.Node, "stopping", "powering off VM", false)
-					stopErr = config.Lifecycle.StopImmediate(ctx, node)
-				} else {
-					reportNode(node.Node, "stopping", "waiting for guest shutdown", false)
-					stopErr = config.Lifecycle.Stop(ctx, node, config.GuestTimeout)
-				}
-				if stopErr != nil {
-					outcomes[index].Error = stopErr.Error()
-					reportNode(node.Node, "failed", "shutdown failed: "+stopErr.Error(), true)
-					continue
-				}
-				reportNode(node.Node, "cleaning", "removing runtime files", false)
-				if err := config.CleanupRuntime(node); err != nil {
-					outcomes[index].Error = err.Error()
-					reportNode(node.Node, "failed", "runtime cleanup failed: "+err.Error(), true)
-					continue
-				}
-				node.Phase = state.Stopped
-				node.Process = state.ProcessIdentity{}
-				node.ResizeIncomplete = false
-				node.UpdatedAt = config.now()
-				if err := store.WriteNode(node); err != nil {
-					outcomes[index].Error = err.Error()
-					reportNode(node.Node, "failed", "saving stopped state failed: "+err.Error(), true)
-					continue
-				}
-				nodes[index] = node
-				outcomes[index].Stopped = true
-				reportNode(node.Node, "stopped", "VM stopped", true)
-			}
-		}()
-	}
+	stoppingIndices := make([]int, 0, len(nodes))
 	for index, node := range nodes {
 		if node.Phase == state.Stopping {
-			jobs <- index
+			stoppingIndices = append(stoppingIndices, index)
 		}
 	}
-	close(jobs)
-	wait.Wait()
+	runIndexedWorkers(len(stoppingIndices), config.Concurrency, func(slot int) {
+		index := stoppingIndices[slot]
+		node := nodes[index]
+		var stopErr error
+		if config.Immediate {
+			reportNode(node.Node, "stopping", "powering off VM", false)
+			stopErr = config.Lifecycle.StopImmediate(ctx, node)
+		} else {
+			reportNode(node.Node, "stopping", "waiting for guest shutdown", false)
+			stopErr = config.Lifecycle.Stop(ctx, node, config.GuestTimeout)
+		}
+		if stopErr != nil {
+			outcomes[index].Error = stopErr.Error()
+			reportNode(node.Node, "failed", "shutdown failed: "+stopErr.Error(), true)
+			return
+		}
+		reportNode(node.Node, "cleaning", "removing runtime files", false)
+		if err := config.CleanupRuntime(node); err != nil {
+			outcomes[index].Error = err.Error()
+			reportNode(node.Node, "failed", "runtime cleanup failed: "+err.Error(), true)
+			return
+		}
+		node.Phase = state.Stopped
+		node.Process = state.ProcessIdentity{}
+		node.ResizeIncomplete = false
+		node.UpdatedAt = config.now()
+		if err := store.WriteNode(node); err != nil {
+			outcomes[index].Error = err.Error()
+			reportNode(node.Node, "failed", "saving stopped state failed: "+err.Error(), true)
+			return
+		}
+		nodes[index] = node
+		outcomes[index].Stopped = true
+		reportNode(node.Node, "stopped", "VM stopped", true)
+	})
 	return outcomes, nil
 }

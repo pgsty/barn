@@ -76,7 +76,7 @@ func TestStartPreparedNoWaitStopsAtVerifiedProcessStart(t *testing.T) {
 	config.NoWait = true
 	fake := &fakeNodeLifecycle{failStart: map[string]bool{}, failReady: map[string]bool{"meta": true, "node-1": true}}
 	config.Lifecycle = fake
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(readyNames(outcomes)) != 0 || len(runningNames(outcomes)) != 2 || !outcomes[0].ReadinessSkipped || len(startFailures(outcomes)) != 0 {
 		t.Fatalf("no-wait outcomes=%#v err=%v", outcomes, err)
 	}
@@ -88,19 +88,19 @@ func TestStartPreparedNoWaitStopsAtVerifiedProcessStart(t *testing.T) {
 	}
 }
 
-func preparedStartFixture(t *testing.T) (StartConfig, []state.NodeState) {
+func preparedStartFixture(t *testing.T) (startOptions, []state.NodeState) {
 	t.Helper()
 	deploymentValue, prepareConfig, outcomes := commitFixture(t, &fakePrivateDisks{})
-	committed, err := CommitPrepared(deploymentValue, prepareConfig, outcomes, "test-version")
+	committed, err := commitPrepared(deploymentValue, prepareConfig, outcomes, "test-version")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, node := range committed.Nodes {
-		if err := FinalizePrepared(deploymentValue, node.Node); err != nil {
+		if err := finalizePrepared(deploymentValue, node.Node); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return StartConfig{
+	return startOptions{
 		Deployment: deploymentValue, Nodes: []string{"meta", "node-1"},
 		Concurrency: 2, ReadyTimeout: time.Second, SetupRuntime: func(string) error { return nil },
 	}, committed.Nodes
@@ -117,7 +117,7 @@ func TestStartPreparedParallelSuccess(t *testing.T) {
 	}
 	fake := &fakeNodeLifecycle{failStart: map[string]bool{}, failReady: map[string]bool{}}
 	config.Lifecycle = fake
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(readyNames(outcomes)) != 2 || len(runningNames(outcomes)) != 2 {
 		t.Fatalf("start outcomes=%#v err=%v", outcomes, err)
 	}
@@ -136,7 +136,7 @@ func TestStartPreparedPreservesRunningPeerOnReadinessFailure(t *testing.T) {
 	config, _ := preparedStartFixture(t)
 	fake := &fakeNodeLifecycle{failStart: map[string]bool{}, failReady: map[string]bool{"node-1": true}}
 	config.Lifecycle = fake
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(runningNames(outcomes)) != 2 || len(readyNames(outcomes)) != 1 || outcomes[1].Error == "" {
 		t.Fatalf("partial readiness outcomes=%#v err=%v", outcomes, err)
 	}
@@ -154,14 +154,14 @@ func TestStartPreparedRechecksRunningNodesWithoutRestart(t *testing.T) {
 	started := &fakeNodeLifecycle{failStart: map[string]bool{}, failReady: map[string]bool{}}
 	config.Lifecycle = started
 	config.NoWait = true
-	if _, err := StartPrepared(context.Background(), config); err != nil {
+	if _, err := startPrepared(context.Background(), config); err != nil {
 		t.Fatal(err)
 	}
 	// Every Start call would now fail, so a running node must only be rechecked.
 	recheck := &fakeNodeLifecycle{failStart: map[string]bool{"meta": true, "node-1": true}, failReady: map[string]bool{"node-1": true}}
 	config.Lifecycle = recheck
 	config.NoWait = false
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(runningNames(outcomes)) != 2 || len(readyNames(outcomes)) != 1 || outcomes[1].Error == "" {
 		t.Fatalf("running readiness outcomes=%#v err=%v", outcomes, err)
 	}
@@ -184,7 +184,7 @@ func TestStartPreparedLeavesFailedStartRecorded(t *testing.T) {
 	config, _ := preparedStartFixture(t)
 	fake := &fakeNodeLifecycle{failStart: map[string]bool{"node-1": true}, failReady: map[string]bool{}}
 	config.Lifecycle = fake
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(runningNames(outcomes)) != 1 || outcomes[1].Error == "" {
 		t.Fatalf("partial start outcomes=%#v err=%v", outcomes, err)
 	}
@@ -214,7 +214,7 @@ func TestStartPreparedCompensatesRunningStateWriteFailure(t *testing.T) {
 		}
 	}
 	config.Lifecycle = fake
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(outcomes) != 1 || outcomes[0].Error == "" {
 		t.Fatalf("write-failure outcomes=%#v err=%v", outcomes, err)
 	}
@@ -237,7 +237,7 @@ func (*bootstrapFailureLifecycle) WaitReady(context.Context, state.NodeState, ti
 func TestBootstrapFailureKeepsRunningGuestAndRecoveryClassification(t *testing.T) {
 	config, _ := preparedStartFixture(t)
 	config.Lifecycle = &bootstrapFailureLifecycle{}
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(outcomes) != 2 {
 		t.Fatalf("outcomes=%+v, err=%v", outcomes, err)
 	}

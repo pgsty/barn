@@ -92,7 +92,7 @@ func TestPrivatePreflightRejectsQEMUBelowProfileMinimum(t *testing.T) {
 	}
 	runner := &qemuVersionRunner{result: execx.Result{Stdout: []byte("QEMU emulator version 6.1.0\n")}}
 	expected := &spec.PrivateNetwork{CIDR: "10.10.10.0/24", HostAddress: "10.10.10.1", DHCPEnd: "10.10.10.8"}
-	_, err := PreflightHost(context.Background(), profile, expected, runner)
+	_, err := preflightHost(context.Background(), profile, expected, runner)
 	var capability *CapabilityError
 	if !errors.As(err, &capability) || !strings.Contains(err.Error(), "minimum is 6.2.0") {
 		t.Fatalf("version preflight error = %T %v", err, err)

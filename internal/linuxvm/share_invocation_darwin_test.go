@@ -15,7 +15,7 @@ import (
 
 type preparedShareLifecycle struct {
 	*fakeNodeLifecycle
-	native NativeLifecycle
+	native nativeLifecycle
 }
 
 func (l preparedShareLifecycle) PrepareStart(node state.NodeState) (state.NodeState, error) {
@@ -37,7 +37,7 @@ func TestDarwinShareInvocationIsPersistedBeforeStart(t *testing.T) {
 	if err := store.WriteNode(node); err != nil {
 		t.Fatal(err)
 	}
-	native := NativeLifecycle{Deployment: config.Deployment, Shares: map[string][]spec.Share{node.Node: {share}}}
+	native := nativeLifecycle{Deployment: config.Deployment, Shares: map[string][]spec.Share{node.Node: {share}}}
 	fake := &fakeNodeLifecycle{beforeReturn: func(starting state.NodeState) {
 		persisted, err := store.ReadNode(starting.Node)
 		if err != nil || !slices.Equal(starting.Invocation.Args, persisted.Invocation.Args) || persisted.Phase != state.Starting {
@@ -49,7 +49,7 @@ func TestDarwinShareInvocationIsPersistedBeforeStart(t *testing.T) {
 	}}
 	config.Nodes = []string{node.Node}
 	config.Lifecycle = preparedShareLifecycle{fake, native}
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(readyNames(outcomes)) != 1 {
 		t.Fatalf("start = %#v, %v", outcomes, err)
 	}

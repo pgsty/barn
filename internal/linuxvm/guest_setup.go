@@ -12,10 +12,10 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-type GuestSetupError struct{ Cause error }
+type guestSetupErr struct{ Cause error }
 
-func (e *GuestSetupError) Error() string { return "guest setup incomplete: " + e.Cause.Error() }
-func (e *GuestSetupError) Unwrap() error { return e.Cause }
+func (e *guestSetupErr) Error() string { return "guest setup incomplete: " + e.Cause.Error() }
+func (e *guestSetupErr) Unwrap() error { return e.Cause }
 
 // Host probes normally have a 15-second command budget. Guest setup has its
 // own longer context deadline and must be allowed to wait for guest devices.
@@ -42,10 +42,10 @@ func guestSetupError(cause error) error {
 		copy.Args = []string{"[guest setup]"}
 		cause = &copy
 	}
-	return &GuestSetupError{Cause: cause}
+	return &guestSetupErr{Cause: cause}
 }
 
-func (l NativeLifecycle) guestSetupScript(node state.NodeState, stages []string) (string, error) {
+func (l nativeLifecycle) guestSetupScript(node state.NodeState, stages []string) (string, error) {
 	resolved := l.Resolved
 	if resolved.Private == nil {
 		return "", fmt.Errorf("guest setup retry requires an applied private network")

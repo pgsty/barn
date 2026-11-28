@@ -51,14 +51,14 @@ func removeOwnedRegularWithin(root, path string) error {
 	return fsutil.SyncDir(root)
 }
 
-func privateNodeTargets(deploymentValue Deployment, node state.NodeState) (string, []string, error) {
+func privateNodeTargets(deploymentValue deploymentInfo, node state.NodeState) (string, []string, error) {
 	nodeDir, err := deploymentValue.NodeDir(node.Node)
 	if err != nil {
 		return "", nil, err
 	}
 	expected := map[string]struct{}{
 		filepath.Join(nodeDir, "state.json"): {}, node.RootDisk: {}, node.Seed: {},
-		filepath.Join(nodeDir, "serial.log"): {}, filepath.Join(nodeDir, "qemu.log"): {}, filepath.Join(nodeDir, "events.jsonl"): {},
+		filepath.Join(nodeDir, "serial.log"): {}, filepath.Join(nodeDir, "qemu.log"): {},
 	}
 	if node.NVRAM != "" {
 		expected[node.NVRAM] = struct{}{}
@@ -109,7 +109,7 @@ func privateNodeTargets(deploymentValue Deployment, node state.NodeState) (strin
 			ordered = append(ordered, disk.Path)
 		}
 	}
-	for _, path := range []string{node.Seed, node.NVRAM, filepath.Join(nodeDir, "serial.log"), filepath.Join(nodeDir, "qemu.log"), filepath.Join(nodeDir, "events.jsonl"), filepath.Join(nodeDir, "state.json")} {
+	for _, path := range []string{node.Seed, node.NVRAM, filepath.Join(nodeDir, "serial.log"), filepath.Join(nodeDir, "qemu.log"), filepath.Join(nodeDir, "state.json")} {
 		if path != "" {
 			ordered = append(ordered, path)
 		}
@@ -117,7 +117,7 @@ func privateNodeTargets(deploymentValue Deployment, node state.NodeState) (strin
 	return nodeDir, ordered, nil
 }
 
-func (m Manager) removeKnownHostEntries(ctx context.Context, deploymentValue Deployment, nodes []state.NodeState) error {
+func (m Manager) removeKnownHostEntries(ctx context.Context, deploymentValue deploymentInfo, nodes []state.NodeState) error {
 	sshKeygen, err := m.lookPath("ssh-keygen")
 	if err != nil {
 		return err
@@ -141,7 +141,7 @@ type destroyTargets struct {
 }
 
 // check runs under the same exclusive lock as every stop and removal.
-func (m Manager) destroy(ctx context.Context, check func(Deployment, state.DeploymentState) error) (_ Status, returnErr error) {
+func (m Manager) destroy(ctx context.Context, check func(deploymentInfo, state.DeploymentState) error) (_ Status, returnErr error) {
 	deploymentValue, err := m.openDeployment(false)
 	if err != nil {
 		return Status{}, err
@@ -207,7 +207,7 @@ func (m Manager) destroy(ctx context.Context, check func(Deployment, state.Deplo
 	}
 	if successor != "" {
 		if _, err := store.ReadNode(successor); err == nil {
-			if err := FinalizePrepared(deploymentValue, successor); err != nil {
+			if err := finalizePrepared(deploymentValue, successor); err != nil {
 				return Status{}, fmt.Errorf("will not destroy the control node: its successor %s has an unfinished prepare record: %w", successor, err)
 			}
 		} else if !missingPath(err) {
@@ -242,7 +242,7 @@ func (m Manager) destroy(ctx context.Context, check func(Deployment, state.Deplo
 	return m.finishDestroyedDeployment(ctx, deploymentValue, store, deploymentState, collected.nodes, selected, selectedSet, partial, successor)
 }
 
-func (m Manager) settleAndStopDestroyTargets(ctx context.Context, deploymentValue Deployment, store state.Store, deploymentState state.DeploymentState, selected []string, selectedSet map[string]struct{}, reportNode func(string, string, string, bool), activeNode *string) error {
+func (m Manager) settleAndStopDestroyTargets(ctx context.Context, deploymentValue deploymentInfo, store state.Store, deploymentState state.DeploymentState, selected []string, selectedSet map[string]struct{}, reportNode func(string, string, string, bool), activeNode *string) error {
 	// An interrupted start, stop, or destroy leaves a transitional phase.
 	// Settle it first (status proves the runtime dead, or live and ours), so
 	// destroy can finish the job instead of sending the user elsewhere.
@@ -295,7 +295,7 @@ func (m Manager) settleAndStopDestroyTargets(ctx context.Context, deploymentValu
 	return nil
 }
 
-func (m Manager) collectDestroyTargets(ctx context.Context, deploymentValue Deployment, store state.Store, deploymentState state.DeploymentState, selectedSet map[string]struct{}, reportNode func(string, string, string, bool), activeNode *string) (destroyTargets, error) {
+func (m Manager) collectDestroyTargets(ctx context.Context, deploymentValue deploymentInfo, store state.Store, deploymentState state.DeploymentState, selectedSet map[string]struct{}, reportNode func(string, string, string, bool), activeNode *string) (destroyTargets, error) {
 	result := destroyTargets{
 		nodes:    make([]state.NodeState, 0, len(deploymentState.Resolved.Nodes)),
 		allNodes: make([]state.NodeState, 0, len(deploymentState.Resolved.Nodes)),
@@ -322,14 +322,13 @@ func (m Manager) collectDestroyTargets(ctx context.Context, deploymentValue Depl
 		if node.Phase != state.Stopped && node.Phase != state.Prepared && node.Phase != state.Destroying {
 			return destroyTargets{}, interruptedPhaseError(node)
 		}
-		identityValue := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
-		if process.MatchesLive(identityValue, node.Invocation) || process.Alive(node.Process.PID) {
+		if process.MatchesLive(processIdentity(node.Process), node.Invocation) || process.Alive(node.Process.PID) {
 			return destroyTargets{}, fmt.Errorf("will not destroy node %s while its QEMU process is running", node.Node)
 		}
 		if err := checkRuntimeUnused(node); err != nil {
 			return destroyTargets{}, err
 		}
-		if err := FinalizePrepared(deploymentValue, node.Node); err != nil {
+		if err := finalizePrepared(deploymentValue, node.Node); err != nil {
 			return destroyTargets{}, fmt.Errorf("finish committed prepare for %s: %w", node.Node, err)
 		}
 		nodeDir, nodeTargets, err := privateNodeTargets(deploymentValue, node)
@@ -344,7 +343,7 @@ func (m Manager) collectDestroyTargets(ctx context.Context, deploymentValue Depl
 	return result, nil
 }
 
-func deleteDestroyedNode(deploymentValue Deployment, store state.Store, node state.NodeState, files []string, nodeDir string, persistentIdentities []persistent.Identity, reportNode func(string, string, string, bool)) error {
+func deleteDestroyedNode(deploymentValue deploymentInfo, store state.Store, node state.NodeState, files []string, nodeDir string, persistentIdentities []persistent.Identity, reportNode func(string, string, string, bool)) error {
 	reportNode(node.Node, "removing", "removing node files; keeping persistent disks", false)
 	for _, identityValue := range persistentIdentities {
 		if identityValue.Node != node.Node {
@@ -382,7 +381,7 @@ func deleteDestroyedNode(deploymentValue Deployment, store state.Store, node sta
 	return nil
 }
 
-func (m Manager) finishDestroyedDeployment(ctx context.Context, deploymentValue Deployment, store state.Store, deploymentState state.DeploymentState, nodes []state.NodeState, selected []string, selectedSet map[string]struct{}, partial bool, successor string) (Status, error) {
+func (m Manager) finishDestroyedDeployment(ctx context.Context, deploymentValue deploymentInfo, store state.Store, deploymentState state.DeploymentState, nodes []state.NodeState, selected []string, selectedSet map[string]struct{}, partial bool, successor string) (Status, error) {
 	m.report("destroy", "Removing known-host entries and updating deployment state")
 	if err := m.removeKnownHostEntries(ctx, deploymentValue, nodes); err != nil {
 		return Status{}, err
@@ -491,7 +490,7 @@ func (m Manager) Recreate(ctx context.Context) (Status, error) {
 	return m.RecreateResolved(ctx, deploymentState.Resolved)
 }
 
-func validatePrivateRecreatePersistent(deploymentValue Deployment, current, requested spec.Resolved) error {
+func validatePrivateRecreatePersistent(deploymentValue deploymentInfo, current, requested spec.Resolved) error {
 	currentIdentities, err := privatePersistentIdentities(deploymentValue, current)
 	if err != nil {
 		return err
@@ -553,14 +552,14 @@ func recreateScope(root string, current spec.Resolved, requested spec.Resolved, 
 	return requested, nil
 }
 
-func (m Manager) recreateDeployment() (Deployment, state.DeploymentState, error) {
+func (m Manager) recreateDeployment() (deploymentInfo, state.DeploymentState, error) {
 	deploymentValue, err := m.openDeployment(false)
 	if err != nil {
-		return Deployment{}, state.DeploymentState{}, err
+		return deploymentInfo{}, state.DeploymentState{}, err
 	}
 	deploymentState, err := (state.Store{Root: deploymentValue.Root}).ReadDeployment()
 	if err != nil {
-		return Deployment{}, state.DeploymentState{}, errors.New("the deployment has no valid state")
+		return deploymentInfo{}, state.DeploymentState{}, errors.New("the deployment has no valid state")
 	}
 	return deploymentValue, deploymentState, nil
 }
@@ -611,31 +610,18 @@ func (m Manager) RecreateResolved(ctx context.Context, requested spec.Resolved) 
 	if err != nil {
 		return Status{}, err
 	}
-	_, qemuPath, err := m.preflightBoot(ctx, runtimeRequested, requestedSelection)
+	_, qemuPath, _, err := m.preflightBoot(ctx, runtimeRequested, requestedSelection)
 	if err != nil {
 		return Status{}, err
 	}
 	destroyManager := m
-	if err := selectedShareSources(deploymentValue, requested, requestedSelection); err != nil {
-		return Status{}, err
-	}
-	shareBinaries, err := selectedShareInvocationBinaries(state.Store{Root: deploymentValue.Root}, deploymentState.Resolved, selected)
-	if err != nil {
-		return Status{}, err
-	}
-	if selectedHasShares(requested, requestedSelection) {
-		shareBinaries = append(shareBinaries, qemuPath)
-	}
-	if err := validatePrivateShareDeviceHelp(ctx, m.runner(), shareBinaries); err != nil {
-		return Status{}, err
-	}
-	if err := selectedShareAccess(deploymentValue, requested, requestedSelection); err != nil {
+	if err := m.preflightShares(ctx, deploymentValue, state.Store{Root: deploymentValue.Root}, deploymentState.Resolved, requested, requestedSelection, qemuPath); err != nil {
 		return Status{}, err
 	}
 	if len(selected) != len(deploymentState.Resolved.Nodes) {
 		destroyManager.allowPartialDestroy = true
 	}
-	if _, err := destroyManager.destroy(ctx, func(latestDeployment Deployment, latest state.DeploymentState) error {
+	if _, err := destroyManager.destroy(ctx, func(latestDeployment deploymentInfo, latest state.DeploymentState) error {
 		if latest.SpecHash != deploymentState.SpecHash {
 			return failure.New(failure.Conflict, errors.New("deployment changed while preparing recreate")).Because("deployment_changed").Then("review the inventory and retry recreate")
 		}

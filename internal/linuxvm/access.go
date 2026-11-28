@@ -191,3 +191,20 @@ func UnknownNodeError(name, where string, nodes []spec.Node) error {
 	}
 	return failure.New(failure.Usage, fmt.Errorf("the %s has no node %q; nodes: %s", where, name, strings.Join(names, ", "))).Because("unknown_node")
 }
+
+// RecordOperationEvent appends one command-phase event to <BARN_HOME>/events.jsonl,
+// initializing the data root if absent. Callers pass only non-sensitive phase and
+// classification summaries.
+func RecordOperationEvent(ctx context.Context, id, action, phase, level, message string) error {
+	root, err := state.ResolveDataRoot()
+	if err != nil {
+		return err
+	}
+	if err := (state.Store{Root: root}).EnsureRoot(); err != nil {
+		return err
+	}
+	return diagnostics.AppendEvent(ctx, filepath.Join(root, "events.jsonl"), diagnostics.Event{
+		Schema: 1, Time: time.Now().UTC(), Level: level, Node: "deployment",
+		OperationID: id, Action: action, Phase: phase, Message: message,
+	})
+}

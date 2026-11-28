@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/pgsty/barn/internal/failure"
 	"golang.org/x/sys/unix"
 )
 
@@ -43,7 +44,7 @@ func ValidateSSHArtifacts(root string) (privateKey, knownHosts string, err error
 		}
 		var integrityError *SSHArtifactError
 		if !errors.As(err, &integrityError) {
-			err = &SSHArtifactError{Err: err}
+			err = failure.New(failure.Integrity, &SSHArtifactError{Err: err})
 		}
 	}()
 	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {

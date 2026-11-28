@@ -13,12 +13,12 @@ func TestRenderSeedsPrivateContractAndKeyBoundary(t *testing.T) {
 	t.Parallel()
 	resolved := privateResolved()
 	resolved.Nodes[0].Disks = []spec.Disk{{Name: "data", Size: 4 * spec.GiB, Mount: "/data", Filesystem: "ext4"}}
-	plan, err := Build(resolved, os.Getuid(), nil, nil)
+	plan, err := buildPlan(resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicKey, privateKey := testSSHKeyPair(t)
-	files, err := RenderSeeds(resolved, plan, SeedInput{
+	files, err := renderSeeds(resolved, plan, seedData{
 		PublicKey: publicKey, PrivateKey: privateKey,
 		SpecHashes: map[string]string{"meta": strings.Repeat("a", 64), "node-1": strings.Repeat("a", 64)}, Generation: map[string]uint64{"meta": 1, "node-1": 1},
 	})
@@ -56,18 +56,18 @@ func TestRenderSeedsPrivateContractAndKeyBoundary(t *testing.T) {
 func TestRenderSeedsRequiresControlPrivateKeyAndEveryGeneration(t *testing.T) {
 	t.Parallel()
 	resolved := privateResolved()
-	plan, err := Build(resolved, os.Getuid(), nil, nil)
+	plan, err := buildPlan(resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicKey, privateKey := testSSHKeyPair(t)
-	input := SeedInput{PublicKey: publicKey, SpecHashes: map[string]string{"meta": strings.Repeat("a", 64), "node-1": strings.Repeat("a", 64)}, Generation: map[string]uint64{"meta": 1, "node-1": 1}}
-	if _, err := RenderSeeds(resolved, plan, input); err == nil {
+	input := seedData{PublicKey: publicKey, SpecHashes: map[string]string{"meta": strings.Repeat("a", 64), "node-1": strings.Repeat("a", 64)}, Generation: map[string]uint64{"meta": 1, "node-1": 1}}
+	if _, err := renderSeeds(resolved, plan, input); err == nil {
 		t.Fatal("control seed without private key accepted")
 	}
 	input.PrivateKey = privateKey
 	delete(input.Generation, "node-1")
-	if _, err := RenderSeeds(resolved, plan, input); err == nil {
+	if _, err := renderSeeds(resolved, plan, input); err == nil {
 		t.Fatal("missing worker generation accepted")
 	}
 }
@@ -76,12 +76,12 @@ func TestSingleNodeControlReceivesLateralKeyForFutureScaleOut(t *testing.T) {
 	t.Parallel()
 	resolved := privateResolved()
 	resolved.Nodes = resolved.Nodes[:1]
-	plan, err := Build(resolved, os.Getuid(), nil, nil)
+	plan, err := buildPlan(resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicKey, privateKey := testSSHKeyPair(t)
-	files, err := RenderSeeds(resolved, plan, SeedInput{PublicKey: publicKey, PrivateKey: privateKey, SpecHashes: map[string]string{"meta": strings.Repeat("a", 64)}, Generation: map[string]uint64{"meta": 1}})
+	files, err := renderSeeds(resolved, plan, seedData{PublicKey: publicKey, PrivateKey: privateKey, SpecHashes: map[string]string{"meta": strings.Repeat("a", 64)}, Generation: map[string]uint64{"meta": 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

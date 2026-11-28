@@ -36,12 +36,12 @@ func TestSelectedOperationsLeavePeerChangesPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	startupError := errors.New("fixture reached selected startup")
-	manager.LookPath = func(string) (string, error) { return "", startupError }
+	manager.lookPathFn = func(string) (string, error) { return "", startupError }
 	if _, err := manager.Up(context.Background(), desired); !errors.Is(err, startupError) {
 		t.Fatalf("selected up blocked before startup: %v", err)
 	}
-	manager.HostPreflight = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
-		return Backend{}, startupError
+	manager.hostPreflightFn = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
+		return networkBackend{}, startupError
 	}
 	if _, err := manager.Reload(context.Background(), desired); !errors.Is(err, startupError) {
 		t.Fatalf("selected reload blocked before preflight: %v", err)
@@ -217,12 +217,12 @@ func TestSequentialRecreatePreservesUnselectedDisksAndIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		controller.Prepare.Plan, err = Build(merged, os.Getuid(), map[string]string{peerName: peer.VMUUID}, nil)
+		controller.Prepare.Plan, err = buildPlan(merged, os.Getuid(), map[string]string{peerName: peer.VMUUID}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		publicKey, privateKey := testSSHKeyPair(t)
-		controller.Prepare.Seeds, err = RenderSeeds(merged, controller.Prepare.Plan, SeedInput{PublicKey: publicKey, PrivateKey: privateKey, SpecHashes: controller.Prepare.NodeHashes, Generation: map[string]uint64{"meta": 1, "node-1": 1}})
+		controller.Prepare.Seeds, err = renderSeeds(merged, controller.Prepare.Plan, seedData{PublicKey: publicKey, PrivateKey: privateKey, SpecHashes: controller.Prepare.NodeHashes, Generation: map[string]uint64{"meta": 1, "node-1": 1}})
 		if err != nil {
 			t.Fatal(err)
 		}

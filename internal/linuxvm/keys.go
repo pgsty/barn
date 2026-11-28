@@ -14,14 +14,9 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-type KeyPurgeAction = sshkeys.PurgeAction
-type KeyPurgeReport = sshkeys.PurgeReport
-type KeyPurgeStateError = sshkeys.PurgeStateError
-type KeyPurgeIntegrityError = sshkeys.PurgeIntegrityError
-
 // ensureNoRetainedNodes refuses a key purge while any node artifact remains.
 // A node directory counts as retained even when its state cannot be decoded.
-func ensureNoRetainedNodes(ctx context.Context, deploymentValue Deployment) error {
+func ensureNoRetainedNodes(ctx context.Context, deploymentValue deploymentInfo) error {
 	if err := ctx.Err(); err != nil {
 		return &sshkeys.PurgeStateError{Reason: fmt.Sprintf("preflight was canceled: %v", err)}
 	}
@@ -37,7 +32,15 @@ func ensureNoRetainedNodes(ctx context.Context, deploymentValue Deployment) erro
 		return nil
 	}
 	store := state.Store{Root: deploymentValue.Root}
+	retained := 0
 	for _, entry := range entries {
+		if entry.Name() == ".DS_Store" {
+			if err := ownedRegularWithin(nodesDir, filepath.Join(nodesDir, entry.Name())); err != nil {
+				return &sshkeys.PurgeIntegrityError{Reason: err.Error()}
+			}
+			continue
+		}
+		retained++
 		node, readErr := store.ReadNode(entry.Name())
 		if readErr != nil {
 			continue
@@ -49,33 +52,36 @@ func ensureNoRetainedNodes(ctx context.Context, deploymentValue Deployment) erro
 			return &sshkeys.PurgeStateError{Reason: fmt.Sprintf("node %s still retains %d data disk(s)", node.Node, len(node.DataDisks))}
 		}
 	}
-	return &sshkeys.PurgeStateError{Reason: fmt.Sprintf("%d retained node artifact(s) remain under %s; destroy them first", len(entries), nodesDir)}
+	if retained == 0 {
+		return nil
+	}
+	return &sshkeys.PurgeStateError{Reason: fmt.Sprintf("%d retained node artifact(s) remain under %s; destroy them first", retained, nodesDir)}
 }
 
-// PurgeKeys remains available after a full destroy removes state.json: it refuses
+// purgeKeys remains available after a full destroy removes state.json: it refuses
 // while node artifacts or retained persistent disks exist, then removes
 // exactly the allowlisted key files.
-func (m Manager) PurgeKeys(ctx context.Context, apply bool) (_ KeyPurgeReport, returnErr error) {
+func (m Manager) purgeKeys(ctx context.Context, apply bool) (_ sshkeys.PurgeReport, returnErr error) {
 	deploymentValue, err := m.openDeployment(false)
 	if err != nil {
-		return KeyPurgeReport{}, err
+		return sshkeys.PurgeReport{}, err
 	}
 	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
 	if err != nil {
-		return KeyPurgeReport{}, err
+		return sshkeys.PurgeReport{}, err
 	}
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment key purge lock")
 	}()
 	if err := ensureNoRetainedNodes(ctx, deploymentValue); err != nil {
-		return KeyPurgeReport{}, err
+		return sshkeys.PurgeReport{}, err
 	}
 	retainedDisks, err := persistent.Inventory(deploymentValue.Root)
 	if err != nil {
-		return KeyPurgeReport{}, &sshkeys.PurgeIntegrityError{Reason: fmt.Sprintf("inspect retained persistent disks: %v", err)}
+		return sshkeys.PurgeReport{}, &sshkeys.PurgeIntegrityError{Reason: fmt.Sprintf("inspect retained persistent disks: %v", err)}
 	}
 	if len(retainedDisks) != 0 {
-		return KeyPurgeReport{}, &sshkeys.PurgeStateError{Reason: fmt.Sprintf("%d persistent data disk(s) remain; explicitly delete them before purging keys", len(retainedDisks))}
+		return sshkeys.PurgeReport{}, &sshkeys.PurgeStateError{Reason: fmt.Sprintf("%d persistent data disk(s) remain; explicitly delete them before purging keys", len(retainedDisks))}
 	}
 	return sshkeys.PurgeKeys(deploymentValue.Root, apply)
 }

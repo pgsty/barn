@@ -128,10 +128,10 @@ func TestDiffResolvedTreatsExplicitImageEqualToNewDefaultAsUnchanged(t *testing.
 	}
 }
 
-func diffTestDeployment(t *testing.T) Deployment {
+func diffTestDeployment(t *testing.T) deploymentInfo {
 	t.Helper()
 	root := t.TempDir()
-	return Deployment{Root: root}
+	return deploymentInfo{Root: root}
 }
 
 func deploymentStateFor(t *testing.T, resolved spec.Resolved) state.DeploymentState {

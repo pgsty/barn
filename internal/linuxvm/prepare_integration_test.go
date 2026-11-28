@@ -49,14 +49,14 @@ func TestIntegrationRealPrivateOfflinePrepare(t *testing.T) {
 		resolved.Nodes[index].RootDisk = 8 * spec.GiB
 	}
 	resolved.Nodes[0].Disks = []spec.Disk{{Name: "data", Size: 4 * spec.GiB, Mount: "/data", Filesystem: "ext4"}}
-	plan, err := Build(resolved, os.Getuid(), nil, nil)
+	plan, err := buildPlan(resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hash, _ := spec.Hash(resolved)
 	nodeHashes, _ := spec.NodeHashes(resolved)
 	publicKey, privateKey := testSSHKeyPair(t)
-	seeds, err := RenderSeeds(resolved, plan, SeedInput{
+	seeds, err := renderSeeds(resolved, plan, seedData{
 		PublicKey:  publicKey,
 		PrivateKey: privateKey,
 		SpecHashes: nodeHashes, Generation: map[string]uint64{"meta": 1, "node-1": 1},
@@ -65,16 +65,16 @@ func TestIntegrationRealPrivateOfflinePrepare(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := execx.OSRunner{Timeout: 30 * time.Second, OutputLimit: 1 << 20}
-	config := PrepareConfig{
+	config := prepareOptions{
 		DeploymentRoot: output, Resolved: resolved, SpecHash: hash, NodeHashes: nodeHashes, Plan: plan, Seeds: seeds,
-		Bases:    map[string]BaseImage{"u24": {Path: imagePath, Alias: "u24", Release: "20260801", Digest: strings.Repeat("a", 64), VirtualSize: 3758096384}},
+		Bases:    map[string]baseImage{"u24": {Path: imagePath, Alias: "u24", Release: "20260801", Digest: strings.Repeat("a", 64), VirtualSize: 3758096384}},
 		SSHPorts: map[string]uint16{"meta": 2222, "node-1": 2223}, Profile: profile,
 		QEMUBinary: qemuPath, Firmware: firmware,
-		Backend: Backend{DarwinSocket: "/private/var/run/barn-vmnet.sock", ReconnectMS: 1000},
+		Backend: networkBackend{DarwinSocket: "/private/var/run/barn-vmnet.sock", ReconnectMS: 1000},
 		Disks:   disk.Manager{QEMUImg: qemuImg, Runner: runner},
 	}
 	outcomes := prepareAll(context.Background(), config, 2)
-	if len(PreparedNames(outcomes)) != 2 {
+	if len(preparedNames(outcomes)) != 2 {
 		t.Fatalf("real prepare outcomes = %#v", outcomes)
 	}
 	for _, outcome := range outcomes {
@@ -90,7 +90,7 @@ func TestIntegrationRealPrivateOfflinePrepare(t *testing.T) {
 				t.Fatalf("qemu-img check %s: %v", pathname, err)
 			}
 		}
-		if _, err := ReadPrepareJournal(artifacts.Journal); err != nil {
+		if _, err := readPrepareJournal(artifacts.Journal); err != nil {
 			t.Fatal(err)
 		}
 		if label, _, err := readSeedISO(artifacts.Seed); err != nil || label != "CIDATA" {

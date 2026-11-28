@@ -132,7 +132,7 @@ func validateRootInvocation(node state.NodeState, root, serial string) error {
 	return nil
 }
 
-func (m Manager) rootGuest(ctx context.Context, deployment Deployment, node state.NodeState, user, mode string, target int64, expected state.RootFilesystem) (state.RootFilesystem, error) {
+func (m Manager) rootGuest(ctx context.Context, deployment deploymentInfo, node state.NodeState, user, mode string, target int64, expected state.RootFilesystem) (state.RootFilesystem, error) {
 	ssh, err := m.lookPath("ssh")
 	if err != nil {
 		return state.RootFilesystem{}, err
@@ -167,12 +167,12 @@ func (m Manager) rootGuest(ctx context.Context, deployment Deployment, node stat
 type preparedRootResize struct {
 	applied   state.DeploymentState
 	journal   state.RootResize
-	backend   Backend
+	backend   networkBackend
 	qemuImg   string
 	unchanged bool
 }
 
-func (m Manager) prepareRootResize(ctx context.Context, deployment Deployment, store state.Store, target spec.Node) (preparedRootResize, error) {
+func (m Manager) prepareRootResize(ctx context.Context, deployment deploymentInfo, store state.Store, target spec.Node) (preparedRootResize, error) {
 	// Converge interrupted start/stop transitions while holding the same lock
 	// that will exclude new QEMU processes throughout the offline image edit.
 	if _, err := m.statusForLocked(ctx, deployment, ""); err != nil {
@@ -182,7 +182,7 @@ func (m Manager) prepareRootResize(ctx context.Context, deployment Deployment, s
 	if err != nil {
 		return preparedRootResize{}, err
 	}
-	before, found := resizeTargetNode(applied.Resolved, target.Name)
+	before, found := nodeSpec(applied.Resolved, target.Name)
 	if !found || !resourceOnlyNodeChange(applied.Resolved, before, applied.Resolved, target) {
 		return preparedRootResize{}, errors.New("node definition changed before root growth; retry with the current inventory")
 	}
@@ -242,7 +242,7 @@ func (m Manager) prepareRootResize(ctx context.Context, deployment Deployment, s
 	return preparedRootResize{applied: applied, journal: *node.RootResize, backend: backend, qemuImg: qemuImg}, nil
 }
 
-func (m Manager) buildRootResizeActions(ctx context.Context, deployment Deployment, store state.Store, target spec.Node, prepared preparedRootResize) (rootResizeActions, func(*state.RootResize) error) {
+func (m Manager) buildRootResizeActions(ctx context.Context, deployment deploymentInfo, store state.Store, target spec.Node, prepared preparedRootResize) (rootResizeActions, func(*state.RootResize) error) {
 	save := func(value *state.RootResize) error {
 		current, err := store.ReadNode(target.Name)
 		if err != nil {
@@ -287,7 +287,7 @@ func (m Manager) buildRootResizeActions(ctx context.Context, deployment Deployme
 			if err != nil {
 				return err
 			}
-			observation, err := RuntimeIdentityAuditor(time.Second)(ctx, node)
+			observation, err := runtimeIdentityAuditor(time.Second)(ctx, node)
 			if err != nil {
 				return err
 			}
@@ -311,7 +311,7 @@ func (m Manager) buildRootResizeActions(ctx context.Context, deployment Deployme
 			if err != nil {
 				return err
 			}
-			definition, _ := resizeTargetNode(current.Resolved, target.Name)
+			definition, _ := nodeSpec(current.Resolved, target.Name)
 			node, err := store.ReadNode(target.Name)
 			if err != nil {
 				return err

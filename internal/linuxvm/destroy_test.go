@@ -232,16 +232,16 @@ func TestPrivateDestroyPreservesAndPrepareReattachesPersistentDisk(t *testing.T)
 	prepare := privatePrepareConfig(t, deploymentValue.Root, &fakePrivateDisks{})
 	prepare.Resolved = deploymentState.Resolved
 	prepare.SpecHash = deploymentState.SpecHash
-	prepare.Plan, err = Build(prepare.Resolved, os.Getuid(), nil, nil)
+	prepare.Plan, err = buildPlan(prepare.Resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicKey, privateKey := testSSHKeyPair(t)
-	prepare.Seeds, err = RenderSeeds(prepare.Resolved, prepare.Plan, SeedInput{PublicKey: publicKey, PrivateKey: privateKey, SpecHashes: prepare.NodeHashes, Generation: map[string]uint64{"meta": 1, "node-1": 1}})
+	prepare.Seeds, err = renderSeeds(prepare.Resolved, prepare.Plan, seedData{PublicKey: publicKey, PrivateKey: privateKey, SpecHashes: prepare.NodeHashes, Generation: map[string]uint64{"meta": 1, "node-1": 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := PrepareNode(context.Background(), prepare, originalNode.Node)
+	artifacts, err := prepareNode(context.Background(), prepare, originalNode.Node)
 	if err != nil {
 		t.Fatal(err)
 	}

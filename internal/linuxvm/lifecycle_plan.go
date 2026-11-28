@@ -150,7 +150,7 @@ func recordPendingRootResizes(store state.Store, requested spec.Resolved, select
 		if err != nil || node.RootResize == nil {
 			continue
 		}
-		target, exists := resizeTargetNode(requested, name)
+		target, exists := nodeSpec(requested, name)
 		if exists && target.RootDisk != node.RootResize.Target {
 			result.Blocked = fmt.Sprintf("node %s root growth is pending; retry resize -D %dB %s", name, node.RootResize.Target, name)
 		}

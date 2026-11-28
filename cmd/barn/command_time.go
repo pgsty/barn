@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/linuxvm"
 	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/timejob"
@@ -19,15 +16,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type timeRun struct {
-	linuxvm.TimeReport
-	At    time.Time `json:"at"`
-	Error string    `json:"error,omitempty"`
-}
-
 type timeAutoResult struct {
 	timejob.Status
-	LastRun *timeRun `json:"last_run,omitempty"`
+	LastRun *linuxvm.TimeRun `json:"last_run,omitempty"`
 }
 
 func newTimeCommand(stdout, stderr io.Writer) *cobra.Command {
@@ -66,7 +57,7 @@ configuration and host time services are left to the administrator.`, Example: `
 			}
 			manager := linuxvm.Manager{Nodes: nodes, Progress: deferredProgressReporter(&progressItem)}
 			report, err := manager.Time(ctx, timesync.Options{Sync: name == "sync", Automatic: automatic, SkipBusy: automatic})
-			result := timeRun{TimeReport: report, At: time.Now().UTC()}
+			result := linuxvm.TimeRun{TimeReport: report, At: time.Now().UTC()}
 			if err != nil {
 				boundary := newCommandError(exitRuntime, err)
 				result.Error = boundary.failure.Error
@@ -75,7 +66,7 @@ configuration and host time services are left to the administrator.`, Example: `
 				}
 			}
 			if automatic {
-				if saveErr := saveTimeRun(result); saveErr != nil {
+				if saveErr := linuxvm.SaveLastTimeRun(result); saveErr != nil {
 					err = errors.Join(err, saveErr)
 					result.Error = newCommandError(exitRuntime, err).failure.Error
 					result.Message = err.Error()
@@ -143,7 +134,7 @@ configuration and host time services are left to the administrator.`, Example: `
 			}
 			result := timeAutoResult{Status: status}
 			if status.DataRoot != "" {
-				result.LastRun, err = readTimeRun(status.DataRoot)
+				result.LastRun, err = linuxvm.ReadLastTimeRun(status.DataRoot)
 				if err != nil {
 					return newRuntimeError(err)
 				}
@@ -173,33 +164,6 @@ configuration and host time services are left to the administrator.`, Example: `
 	}
 	command.AddCommand(auto)
 	return command
-}
-
-func saveTimeRun(result timeRun) error {
-	root, err := state.ResolveDataRoot()
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return fsutil.WriteJSONAtomic(filepath.Join(root, "time-last.json"), result, 0o600)
-}
-
-func readTimeRun(root string) (*timeRun, error) {
-	path := filepath.Join(root, "time-last.json")
-	data, _, err := fsutil.ReadBoundedRegular(path, 1<<20)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read latest time check: %w", err)
-	}
-	var result timeRun
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, fmt.Errorf("read latest time check: %w", err)
-	}
-	return &result, nil
 }
 
 func formatTimeOffset(node linuxvm.TimeNode) string {
@@ -256,7 +220,7 @@ func formatTimeMessage(node linuxvm.TimeNode) string {
 	}
 }
 
-func renderTime(writer io.Writer, result timeRun, quiet bool) error {
+func renderTime(writer io.Writer, result linuxvm.TimeRun, quiet bool) error {
 	rows := make([][]string, 0, len(result.Nodes))
 	for _, node := range result.Nodes {
 		if quiet && node.Action != "adjusted" && node.Error == "" {

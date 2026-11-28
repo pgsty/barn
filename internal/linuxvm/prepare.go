@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -23,12 +22,12 @@ import (
 	"github.com/pgsty/barn/internal/spec"
 )
 
-type DiskOps interface {
+type diskOps interface {
 	CreateOverlay(context.Context, string, string, int64) (disk.Info, error)
 	CreateBlank(context.Context, string, int64) (disk.Info, error)
 }
 
-type BaseImage struct {
+type baseImage struct {
 	Path        string
 	Alias       string
 	Release     string
@@ -36,7 +35,7 @@ type BaseImage struct {
 	VirtualSize int64
 }
 
-type Backend struct {
+type networkBackend struct {
 	DarwinSocket      string
 	ReconnectMS       int
 	DarwinUseFD       bool
@@ -46,7 +45,7 @@ type Backend struct {
 	DHCPEnd           string
 }
 
-type PrepareConfig struct {
+type prepareOptions struct {
 	DeploymentRoot string
 	Resolved       spec.Resolved
 	// SpecHash is the whole-deployment drift summary; NodeHashes carries each
@@ -54,33 +53,33 @@ type PrepareConfig struct {
 	// state bind to the node hash so peers can be added without touching them.
 	SpecHash        string
 	NodeHashes      map[string]string
-	Plan            Plan
+	Plan            deploymentPlan
 	Seeds           map[string]cloudinit.Files
-	SeedInput       *SeedInput
-	Bases           map[string]BaseImage
+	SeedInput       *seedData
+	Bases           map[string]baseImage
 	SSHPorts        map[string]uint16
 	Profile         platform.Profile
 	QEMUBinary      string
 	Firmware        platform.Firmware
 	UseUEFI         bool
-	Backend         Backend
-	Disks           DiskOps
-	OperationSource UUIDSource
+	Backend         networkBackend
+	Disks           diskOps
+	OperationSource uuidSource
 	Now             func() time.Time
 }
 
-type OwnedArtifact struct {
+type ownedArtifact struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
 }
 
-type PrepareJournal struct {
+type prepareJournal struct {
 	Schema         int             `json:"schema"`
 	OperationID    string          `json:"operation_id"`
 	Node           string          `json:"node"`
 	VMUUID         string          `json:"vm_uuid"`
 	SpecHash       string          `json:"spec_hash"`
-	Completed      []OwnedArtifact `json:"completed"`
+	Completed      []ownedArtifact `json:"completed"`
 	Invocation     qemu.Invocation `json:"invocation"`
 	Prepared       bool            `json:"prepared"`
 	StateCommitted bool            `json:"state_committed"`
@@ -89,7 +88,7 @@ type PrepareJournal struct {
 	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
-type DataArtifact struct {
+type dataArtifact struct {
 	Name   string `json:"name"`
 	Path   string `json:"path"`
 	Serial string `json:"serial"`
@@ -97,38 +96,38 @@ type DataArtifact struct {
 	Mount  string `json:"mount"`
 }
 
-type NodeArtifacts struct {
+type nodeArtifacts struct {
 	Name        string          `json:"name"`
 	NodeDir     string          `json:"node_dir"`
 	Journal     string          `json:"journal"`
 	Root        string          `json:"root"`
 	RootSerial  string          `json:"root_serial"`
-	Data        []DataArtifact  `json:"data"`
+	Data        []dataArtifact  `json:"data"`
 	Seed        string          `json:"seed"`
 	NVRAM       string          `json:"nvram,omitempty"`
 	SerialLog   string          `json:"serial_log"`
-	QEMULog     string          `json:"qemu_log"`
 	Invocation  qemu.Invocation `json:"invocation"`
 	ImageDigest string          `json:"image_digest"`
 }
 
-type PrepareOutcome struct {
+type prepareOutcome struct {
 	Node      string         `json:"node"`
-	Artifacts *NodeArtifacts `json:"artifacts,omitempty"`
+	Artifacts *nodeArtifacts `json:"artifacts,omitempty"`
 	Error     string         `json:"error,omitempty"`
 	Reason    string         `json:"reason,omitempty"`
 }
 
-func (config PrepareConfig) now() time.Time {
-	if config.Now != nil {
-		return config.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (config prepareOptions) now() time.Time { return nowOrUTC(config.Now) }
 
-func validatePrepareConfig(config PrepareConfig) error {
-	if config.DeploymentRoot == "" || !filepath.IsAbs(config.DeploymentRoot) || config.QEMUBinary == "" || !filepath.IsAbs(config.QEMUBinary) || config.Disks == nil || len(config.Plan.Nodes) != len(config.Resolved.Nodes) || len(config.Seeds) != len(config.Resolved.Nodes) || len(config.SpecHash) != 64 {
+func validatePrepareConfig(config prepareOptions) error {
+	hasSeeds := config.SeedInput != nil || len(config.Seeds) == len(config.Resolved.Nodes)
+	if config.DeploymentRoot == "" || !filepath.IsAbs(config.DeploymentRoot) || config.QEMUBinary == "" || !filepath.IsAbs(config.QEMUBinary) || config.Disks == nil || len(config.Plan.Nodes) != len(config.Resolved.Nodes) || !hasSeeds || len(config.SpecHash) != 64 {
 		return errors.New("prepare deployment, QEMU, disks, plan, or seeds are incomplete")
+	}
+	if config.SeedInput != nil {
+		if _, _, err := validateSeedInput(config.Resolved, config.Plan, *config.SeedInput); err != nil {
+			return err
+		}
 	}
 	for _, node := range config.Resolved.Nodes {
 		if len(config.NodeHashes[node.Name]) != 64 {
@@ -166,14 +165,14 @@ func nodeSpec(resolved spec.Resolved, name string) (spec.Node, bool) {
 	return spec.Node{}, false
 }
 
-func writePrepareJournal(path string, value PrepareJournal) error {
+func writePrepareJournal(path string, value prepareJournal) error {
 	if err := validatePrepareJournal(path, value); err != nil {
 		return err
 	}
 	return fsutil.WriteJSONAtomic(path, value, 0o600)
 }
 
-func appendCompleted(path string, journal *PrepareJournal, artifact OwnedArtifact, now time.Time) error {
+func appendCompleted(path string, journal *prepareJournal, artifact ownedArtifact, now time.Time) error {
 	journal.Completed = append(journal.Completed, artifact)
 	journal.UpdatedAt = now
 	return writePrepareJournal(path, *journal)
@@ -201,7 +200,7 @@ func copyFirmwareVars(source, target string) error {
 	return fsutil.SyncDir(filepath.Dir(target))
 }
 
-func privateBackend(config PrepareConfig, node NodePlan) *qemu.PrivateNetwork {
+func privateBackend(config prepareOptions, node plannedNode) *qemu.PrivateNetwork {
 	if config.Profile.OS == "darwin" {
 		if config.Backend.DarwinUseFD {
 			return &qemu.PrivateNetwork{MAC: node.PrivateMAC, FD: 3}
@@ -211,20 +210,20 @@ func privateBackend(config PrepareConfig, node NodePlan) *qemu.PrivateNetwork {
 	return &qemu.PrivateNetwork{MAC: node.PrivateMAC, Bridge: "barn0", BridgeHelper: config.Backend.LinuxBridgeHelper}
 }
 
-func PrepareNode(ctx context.Context, config PrepareConfig, name string) (NodeArtifacts, error) {
+func prepareNode(ctx context.Context, config prepareOptions, name string) (nodeArtifacts, error) {
 	if err := validatePrepareConfig(config); err != nil {
-		return NodeArtifacts{}, err
+		return nodeArtifacts{}, err
 	}
 	nodePlan, ok := config.Plan.Node(name)
 	if !ok {
-		return NodeArtifacts{}, fmt.Errorf("plan has no node %s", name)
+		return nodeArtifacts{}, fmt.Errorf("plan has no node %s", name)
 	}
 	definition, ok := nodeSpec(config.Resolved, name)
 	if !ok {
-		return NodeArtifacts{}, fmt.Errorf("resolved spec has no node %s", name)
+		return nodeArtifacts{}, fmt.Errorf("resolved spec has no node %s", name)
 	}
 	if err := hostshare.Validate(config.DeploymentRoot, definition.Shares); err != nil {
-		return NodeArtifacts{}, err
+		return nodeArtifacts{}, err
 	}
 	baseAlias := definition.Image
 	if baseAlias == "" {
@@ -232,52 +231,55 @@ func PrepareNode(ctx context.Context, config PrepareConfig, name string) (NodeAr
 	}
 	base, ok := config.Bases[baseAlias]
 	if !ok || !filepath.IsAbs(base.Path) || base.Digest == "" {
-		return NodeArtifacts{}, fmt.Errorf("node %s has no validated base image", name)
+		return nodeArtifacts{}, fmt.Errorf("node %s has no validated base image", name)
 	}
-	seedFiles, ok := config.Seeds[name]
-	if !ok {
-		return NodeArtifacts{}, fmt.Errorf("node %s has no rendered seed", name)
+	var seedFiles cloudinit.Files
+	if config.SeedInput == nil {
+		seedFiles, ok = config.Seeds[name]
+		if !ok {
+			return nodeArtifacts{}, fmt.Errorf("node %s has no rendered seed", name)
+		}
 	}
 	sshPort := config.SSHPorts[name]
 	if sshPort == 0 {
-		return NodeArtifacts{}, fmt.Errorf("node %s has no management SSH port", name)
+		return nodeArtifacts{}, fmt.Errorf("node %s has no management SSH port", name)
 	}
 	persistentIdentities, err := privatePersistentDesiredIdentities(privatePrepareDeployment(config), config.Resolved)
 	if err != nil {
-		return NodeArtifacts{}, err
+		return nodeArtifacts{}, err
 	}
 	if _, err := persistent.ValidateDesired(privatePrepareDeployment(config).Root, persistentIdentities); err != nil {
-		return NodeArtifacts{}, err
+		return nodeArtifacts{}, err
 	}
 	operationID, err := identity.NewUUID()
 	if config.OperationSource != nil {
 		operationID, err = config.OperationSource()
 	}
 	if err != nil || !identity.ValidUUID(operationID) {
-		return NodeArtifacts{}, errors.New("prepare operation UUID is invalid")
+		return nodeArtifacts{}, errors.New("prepare operation UUID is invalid")
 	}
 	nodesDir := filepath.Join(config.DeploymentRoot, "nodes")
 	if err := os.Mkdir(nodesDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return NodeArtifacts{}, err
+		return nodeArtifacts{}, err
 	}
 	if info, err := os.Lstat(nodesDir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 {
-		return NodeArtifacts{}, errors.New("nodes directory is unsafe")
+		return nodeArtifacts{}, errors.New("nodes directory is unsafe")
 	}
 	nodeDir := filepath.Join(nodesDir, name)
 	if err := os.Mkdir(nodeDir, 0o700); err != nil {
 		if !errors.Is(err, os.ErrExist) {
-			return NodeArtifacts{}, fmt.Errorf("create new private node directory: %w", err)
+			return nodeArtifacts{}, fmt.Errorf("create new private node directory: %w", err)
 		}
 		if err := ctx.Err(); err != nil {
-			return NodeArtifacts{}, err
+			return nodeArtifacts{}, err
 		}
 		info, err := os.Lstat(nodeDir)
 		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
-			return NodeArtifacts{}, fmt.Errorf("preserved unsafe unfinished node directory %s", nodeDir)
+			return nodeArtifacts{}, fmt.Errorf("preserved unsafe unfinished node directory %s", nodeDir)
 		}
 		metadata, ok := info.Sys().(*syscall.Stat_t)
 		if !ok || metadata.Uid != uint32(os.Geteuid()) {
-			return NodeArtifacts{}, fmt.Errorf("preserved unfinished node directory %s owned by another user", nodeDir)
+			return nodeArtifacts{}, fmt.Errorf("preserved unfinished node directory %s owned by another user", nodeDir)
 		}
 		// An offline prepare may leave a journal after a disk/tool failure, and
 		// the user usually edits the inventory before retrying. Reuse the
@@ -286,41 +288,41 @@ func PrepareNode(ctx context.Context, config PrepareConfig, name string) (NodeAr
 		// artifacts, and any unrecognized file.
 		entries, err := os.ReadDir(nodeDir)
 		if err != nil {
-			return NodeArtifacts{}, err
+			return nodeArtifacts{}, err
 		}
 		if len(entries) != 0 {
-			journal, err := ReadPrepareJournal(filepath.Join(nodeDir, "private-prepare.json"))
+			journal, err := readPrepareJournal(filepath.Join(nodeDir, "private-prepare.json"))
 			if err != nil || journal.Node != name {
 				names := make([]string, 0, len(entries))
 				for _, entry := range entries {
 					names = append(names, entry.Name())
 				}
-				return NodeArtifacts{}, fmt.Errorf("unfinished node directory %s holds files without a readable prepare record (%s); move them away, then retry", nodeDir, strings.Join(names, ", "))
+				return nodeArtifacts{}, fmt.Errorf("unfinished node directory %s holds files without a readable prepare record (%s); move them away, then retry", nodeDir, strings.Join(names, ", "))
 			}
 			for _, path := range []string{nodePlan.Runtime.QMP, nodePlan.Runtime.PIDFile} {
 				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-					return NodeArtifacts{}, fmt.Errorf("unfinished node %s has runtime artifacts; run barn status before retrying", name)
+					return nodeArtifacts{}, fmt.Errorf("unfinished node %s has runtime artifacts; run barn status before retrying", name)
 				}
 			}
-			if _, err := RollbackPrepared(privatePrepareDeployment(config), name, true); err != nil {
-				return NodeArtifacts{}, fmt.Errorf("preserved unfinished node %s: %w", name, err)
+			if _, err := rollbackPrepared(privatePrepareDeployment(config), name, true); err != nil {
+				return nodeArtifacts{}, fmt.Errorf("preserved unfinished node %s: %w", name, err)
 			}
 		} else if err := os.Remove(nodeDir); err != nil {
 			// A crash between creating the directory and the first journal
 			// write leaves it empty; there is nothing to roll back.
-			return NodeArtifacts{}, err
+			return nodeArtifacts{}, err
 		}
 		if err := os.Mkdir(nodeDir, 0o700); err != nil {
-			return NodeArtifacts{}, fmt.Errorf("create recovered private node directory: %w", err)
+			return nodeArtifacts{}, fmt.Errorf("create recovered private node directory: %w", err)
 		}
 	}
 	now := config.now()
 	journalPath := filepath.Join(nodeDir, "private-prepare.json")
-	journal := PrepareJournal{Schema: 1, OperationID: operationID, Node: name, VMUUID: nodePlan.VMUUID, SpecHash: config.NodeHashes[name], StartedAt: now, UpdatedAt: now, Completed: []OwnedArtifact{}}
+	journal := prepareJournal{Schema: 1, OperationID: operationID, Node: name, VMUUID: nodePlan.VMUUID, SpecHash: config.NodeHashes[name], StartedAt: now, UpdatedAt: now, Completed: []ownedArtifact{}}
 	if err := writePrepareJournal(journalPath, journal); err != nil {
-		return NodeArtifacts{}, err
+		return nodeArtifacts{}, err
 	}
-	artifacts := NodeArtifacts{Name: name, NodeDir: nodeDir, Journal: journalPath, Root: filepath.Join(nodeDir, "root.qcow2"), Seed: filepath.Join(nodeDir, "seed.iso"), SerialLog: filepath.Join(nodeDir, "serial.log"), QEMULog: filepath.Join(nodeDir, "qemu.log"), ImageDigest: base.Digest}
+	artifacts := nodeArtifacts{Name: name, NodeDir: nodeDir, Journal: journalPath, Root: filepath.Join(nodeDir, "root.qcow2"), Seed: filepath.Join(nodeDir, "seed.iso"), SerialLog: filepath.Join(nodeDir, "serial.log"), ImageDigest: base.Digest}
 	artifacts.RootSerial, err = identity.DiskSerial(name, "root")
 	if err != nil {
 		return artifacts, err
@@ -328,7 +330,7 @@ func PrepareNode(ctx context.Context, config PrepareConfig, name string) (NodeAr
 	if _, err := config.Disks.CreateOverlay(ctx, base.Path, artifacts.Root, definition.RootDisk); err != nil {
 		return artifacts, err
 	}
-	if err := appendCompleted(journalPath, &journal, OwnedArtifact{Kind: "root-overlay", Path: artifacts.Root}, config.now()); err != nil {
+	if err := appendCompleted(journalPath, &journal, ownedArtifact{Kind: "root-overlay", Path: artifacts.Root}, config.now()); err != nil {
 		return artifacts, err
 	}
 	qemuData := make([]qemu.Disk, 0, len(definition.Disks))
@@ -342,28 +344,25 @@ func PrepareNode(ctx context.Context, config PrepareConfig, name string) (NodeAr
 		if err != nil {
 			return artifacts, err
 		}
-		artifacts.Data = append(artifacts.Data, DataArtifact{Name: diskSpec.Name, Path: path, Serial: serial, Size: diskSpec.Size, Mount: diskSpec.Mount})
+		artifacts.Data = append(artifacts.Data, dataArtifact{Name: diskSpec.Name, Path: path, Serial: serial, Size: diskSpec.Size, Mount: diskSpec.Mount})
 		qemuData = append(qemuData, qemu.Disk{Path: path, Serial: serial})
 		freshDisks[serial] = created
 		if created {
-			if err := appendCompleted(journalPath, &journal, OwnedArtifact{Kind: "data-disk", Path: path}, config.now()); err != nil {
+			if err := appendCompleted(journalPath, &journal, ownedArtifact{Kind: "data-disk", Path: path}, config.now()); err != nil {
 				return artifacts, err
 			}
 		}
 	}
 	if config.SeedInput != nil {
-		input := *config.SeedInput
-		input.FreshDisks = map[string]map[string]bool{name: freshDisks}
-		seeds, err := RenderSeeds(config.Resolved, config.Plan, input)
+		seedFiles, err = renderNodeSeed(config.Resolved, config.Plan, *config.SeedInput, name, freshDisks)
 		if err != nil {
 			return artifacts, err
 		}
-		seedFiles = seeds[name]
 	}
 	if err := cloudinit.BuildISO(artifacts.Seed, seedFiles); err != nil {
 		return artifacts, err
 	}
-	if err := appendCompleted(journalPath, &journal, OwnedArtifact{Kind: "seed", Path: artifacts.Seed}, config.now()); err != nil {
+	if err := appendCompleted(journalPath, &journal, ownedArtifact{Kind: "seed", Path: artifacts.Seed}, config.now()); err != nil {
 		return artifacts, err
 	}
 	var firmware *qemu.Firmware
@@ -372,7 +371,7 @@ func PrepareNode(ctx context.Context, config PrepareConfig, name string) (NodeAr
 		if err := copyFirmwareVars(config.Firmware.Vars, artifacts.NVRAM); err != nil {
 			return artifacts, err
 		}
-		if err := appendCompleted(journalPath, &journal, OwnedArtifact{Kind: "nvram", Path: artifacts.NVRAM}, config.now()); err != nil {
+		if err := appendCompleted(journalPath, &journal, ownedArtifact{Kind: "nvram", Path: artifacts.NVRAM}, config.now()); err != nil {
 			return artifacts, err
 		}
 		firmware = &qemu.Firmware{Code: config.Firmware.Code, Vars: artifacts.NVRAM}
@@ -400,40 +399,26 @@ func PrepareNode(ctx context.Context, config PrepareConfig, name string) (NodeAr
 	return artifacts, nil
 }
 
-func PrepareSelected(ctx context.Context, config PrepareConfig, names []string, concurrency int) []PrepareOutcome {
-	concurrency = boundedConcurrency(len(names), concurrency)
-	outcomes := make([]PrepareOutcome, len(names))
-	jobs := make(chan int)
-	var wait sync.WaitGroup
-	for worker := 0; worker < concurrency; worker++ {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			for index := range jobs {
-				name := names[index]
-				outcomes[index].Node = name
-				if err := ctx.Err(); err != nil {
-					outcomes[index].Error = err.Error()
-					continue
-				}
-				artifacts, err := PrepareNode(ctx, config, name)
-				if err != nil {
-					outcomes[index].Error, outcomes[index].Reason = err.Error(), failureReason(err)
-					continue
-				}
-				outcomes[index].Artifacts = &artifacts
-			}
-		}()
-	}
-	for index := range names {
-		jobs <- index
-	}
-	close(jobs)
-	wait.Wait()
+func prepareSelected(ctx context.Context, config prepareOptions, names []string, concurrency int) []prepareOutcome {
+	outcomes := make([]prepareOutcome, len(names))
+	runIndexedWorkers(len(names), concurrency, func(index int) {
+		name := names[index]
+		outcomes[index].Node = name
+		if err := ctx.Err(); err != nil {
+			outcomes[index].Error = err.Error()
+			return
+		}
+		artifacts, err := prepareNode(ctx, config, name)
+		if err != nil {
+			outcomes[index].Error, outcomes[index].Reason = err.Error(), failureReason(err)
+			return
+		}
+		outcomes[index].Artifacts = &artifacts
+	})
 	return outcomes
 }
 
-func PreparedNames(outcomes []PrepareOutcome) []string {
+func preparedNames(outcomes []prepareOutcome) []string {
 	names := make([]string, 0, len(outcomes))
 	for _, outcome := range outcomes {
 		if outcome.Artifacts != nil && outcome.Error == "" {

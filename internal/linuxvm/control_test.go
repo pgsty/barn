@@ -116,7 +116,7 @@ func TestDestroyFinishesMixedPreparedAndDestroyingNodes(t *testing.T) {
 
 func TestControlElectionFinalizesCommittedPeerJournal(t *testing.T) {
 	deployment, prepare, outcomes := commitFixture(t, &fakePrivateDisks{})
-	if _, err := CommitPrepared(deployment, prepare, outcomes, "test"); err != nil {
+	if _, err := commitPrepared(deployment, prepare, outcomes, "test"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("BARN_HOME", deployment.Root)
@@ -125,7 +125,7 @@ func TestControlElectionFinalizesCommittedPeerJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A later lifecycle must not find a prepare journal tied to the old hash.
-	if err := FinalizePrepared(deployment, "node-1"); err != nil {
+	if err := finalizePrepared(deployment, "node-1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := (Manager{}).integrationSnapshot(context.Background()); err != nil {
@@ -153,14 +153,14 @@ func TestDestroyingNodeWithLivePIDIsNotStoppable(t *testing.T) {
 // destroy before anything is deleted: the old control node, its disks, and the
 // deployment definition stay intact, and the error names the successor.
 func TestControlDestroyRefusesUnfinishableSuccessorJournalBeforeDeleting(t *testing.T) {
-	for name, damage := range map[string]func(t *testing.T, store state.Store, deployment Deployment){
-		"uncommitted journal": func(t *testing.T, _ state.Store, deployment Deployment) {
+	for name, damage := range map[string]func(t *testing.T, store state.Store, deployment deploymentInfo){
+		"uncommitted journal": func(t *testing.T, _ state.Store, deployment deploymentInfo) {
 			dir, err := deployment.NodeDir("node-1")
 			if err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join(dir, "private-prepare.json")
-			journal, err := ReadPrepareJournal(path)
+			journal, err := readPrepareJournal(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -170,7 +170,7 @@ func TestControlDestroyRefusesUnfinishableSuccessorJournalBeforeDeleting(t *test
 				t.Fatal(err)
 			}
 		},
-		"journal older than a resize": func(t *testing.T, store state.Store, _ Deployment) {
+		"journal older than a resize": func(t *testing.T, store state.Store, _ deploymentInfo) {
 			current, err := store.ReadDeployment()
 			if err != nil {
 				t.Fatal(err)
@@ -188,13 +188,13 @@ func TestControlDestroyRefusesUnfinishableSuccessorJournalBeforeDeleting(t *test
 	} {
 		t.Run(name, func(t *testing.T) {
 			deployment, prepare, outcomes := commitFixture(t, &fakePrivateDisks{})
-			if _, err := CommitPrepared(deployment, prepare, outcomes, "test"); err != nil {
+			if _, err := commitPrepared(deployment, prepare, outcomes, "test"); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("BARN_HOME", deployment.Root)
 			writeDestroyKeyFixtures(t, deployment.Root)
 			store := state.Store{Root: deployment.Root}
-			if err := FinalizePrepared(deployment, "meta"); err != nil {
+			if err := finalizePrepared(deployment, "meta"); err != nil {
 				t.Fatal(err)
 			}
 			damage(t, store, deployment)

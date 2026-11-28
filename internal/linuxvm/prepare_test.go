@@ -65,7 +65,7 @@ func (fake *fakePrivateDisks) CreateBlank(_ context.Context, target string, size
 	return fake.create(target, size)
 }
 
-func privatePrepareConfig(t *testing.T, root string, disks DiskOps) PrepareConfig {
+func privatePrepareConfig(t *testing.T, root string, disks diskOps) prepareOptions {
 	t.Helper()
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func privatePrepareConfig(t *testing.T, root string, disks DiskOps) PrepareConfi
 	resolved.Nodes[0].RootDisk = 8 * spec.GiB
 	resolved.Nodes[1].RootDisk = 8 * spec.GiB
 	resolved.Nodes[0].Disks = []spec.Disk{{Name: "data", Size: 4 * spec.GiB, Mount: "/data", Filesystem: "ext4"}}
-	plan, err := Build(resolved, os.Getuid(), nil, nil)
+	plan, err := buildPlan(resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func privatePrepareConfig(t *testing.T, root string, disks DiskOps) PrepareConfi
 		t.Fatal(err)
 	}
 	publicKey, privateKey := testSSHKeyPair(t)
-	seeds, err := RenderSeeds(resolved, plan, SeedInput{
+	seeds, err := renderSeeds(resolved, plan, seedData{
 		PublicKey: publicKey, PrivateKey: privateKey,
 		SpecHashes: nodeHashes, Generation: map[string]uint64{"meta": 1, "node-1": 1},
 	})
@@ -106,13 +106,13 @@ func privatePrepareConfig(t *testing.T, root string, disks DiskOps) PrepareConfi
 	if err != nil {
 		t.Fatal(err)
 	}
-	return PrepareConfig{
+	return prepareOptions{
 		DeploymentRoot: root, Resolved: resolved, SpecHash: hash, NodeHashes: nodeHashes, Plan: plan, Seeds: seeds,
-		Bases:    map[string]BaseImage{"u24": {Path: base, Alias: "u24", Release: "test", Digest: strings.Repeat("a", 64), VirtualSize: 4 * spec.GiB}},
+		Bases:    map[string]baseImage{"u24": {Path: base, Alias: "u24", Release: "test", Digest: strings.Repeat("a", 64), VirtualSize: 4 * spec.GiB}},
 		SSHPorts: map[string]uint16{"meta": 2222, "node-1": 2223},
 		Profile:  profile, QEMUBinary: "/opt/qemu/bin/qemu-system-aarch64",
 		Firmware: platform.Firmware{Code: code, Vars: vars},
-		Backend:  Backend{DarwinSocket: "/private/var/run/barn-vmnet.sock", ReconnectMS: 1000},
+		Backend:  networkBackend{DarwinSocket: "/private/var/run/barn-vmnet.sock", ReconnectMS: 1000},
 		Disks:    disks,
 	}
 }
@@ -122,7 +122,7 @@ func TestPrepareAllBuildsJournaledOfflineArtifacts(t *testing.T) {
 	fake := &fakePrivateDisks{barrier: make(chan struct{})}
 	config := privatePrepareConfig(t, root, fake)
 	outcomes := prepareAll(context.Background(), config, 2)
-	if names := PreparedNames(outcomes); len(names) != 2 || names[0] != "meta" || names[1] != "node-1" {
+	if names := preparedNames(outcomes); len(names) != 2 || names[0] != "meta" || names[1] != "node-1" {
 		t.Fatalf("prepared outcomes = %#v names=%v", outcomes, names)
 	}
 	if fake.maxActive < 2 {
@@ -130,7 +130,7 @@ func TestPrepareAllBuildsJournaledOfflineArtifacts(t *testing.T) {
 	}
 	for _, outcome := range outcomes {
 		artifacts := outcome.Artifacts
-		journal, err := ReadPrepareJournal(artifacts.Journal)
+		journal, err := readPrepareJournal(artifacts.Journal)
 		if err != nil || !journal.Prepared || journal.Invocation.Binary == "" || journal.SpecHash != config.NodeHashes[outcome.Node] {
 			t.Fatalf("journal %s = %#v, %v", outcome.Node, journal, err)
 		}
@@ -159,14 +159,14 @@ func TestPrepareAllPreservesSuccessOnPartialFailure(t *testing.T) {
 	fake := &fakePrivateDisks{failSubstring: "node-1/root.qcow2"}
 	config := privatePrepareConfig(t, root, fake)
 	outcomes := prepareAll(context.Background(), config, 2)
-	if names := PreparedNames(outcomes); len(names) != 1 || names[0] != "meta" {
+	if names := preparedNames(outcomes); len(names) != 1 || names[0] != "meta" {
 		t.Fatalf("partial prepared names = %v outcomes=%#v", names, outcomes)
 	}
 	if outcomes[1].Error == "" || outcomes[1].Artifacts != nil {
 		t.Fatalf("failed node outcome = %#v", outcomes[1])
 	}
 	failedJournal := filepath.Join(root, "nodes", "node-1", "private-prepare.json")
-	journal, err := ReadPrepareJournal(failedJournal)
+	journal, err := readPrepareJournal(failedJournal)
 	if err != nil || journal.Prepared || len(journal.Completed) != 0 {
 		t.Fatalf("partial journal = %#v, %v", journal, err)
 	}
@@ -178,7 +178,7 @@ func TestPrepareAllPreservesSuccessOnPartialFailure(t *testing.T) {
 func TestPrepareJournalStrictness(t *testing.T) {
 	root := t.TempDir()
 	config := privatePrepareConfig(t, root, &fakePrivateDisks{})
-	artifacts, err := PrepareNode(context.Background(), config, "meta")
+	artifacts, err := prepareNode(context.Background(), config, "meta")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestPrepareJournalStrictness(t *testing.T) {
 	if err := os.WriteFile(artifacts.Journal, append(data, []byte("{}")...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadPrepareJournal(artifacts.Journal); err == nil {
+	if _, err := readPrepareJournal(artifacts.Journal); err == nil {
 		t.Fatal("trailing private journal JSON accepted")
 	}
 }
@@ -199,7 +199,7 @@ func TestPrepareRetryRecoversOfflineFailureAndPreservesPeers(t *testing.T) {
 	fake := &fakePrivateDisks{failSubstring: "node-1/root.qcow2"}
 	config := privatePrepareConfig(t, root, fake)
 	outcomes := prepareAll(context.Background(), config, 2)
-	if len(PreparedNames(outcomes)) != 1 {
+	if len(preparedNames(outcomes)) != 1 {
 		t.Fatalf("expected partial prepare: %+v", outcomes)
 	}
 	peer := filepath.Join(root, "nodes", "meta", "root.qcow2")
@@ -208,7 +208,7 @@ func TestPrepareRetryRecoversOfflineFailureAndPreservesPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.failSubstring = ""
-	if _, err := PrepareNode(context.Background(), config, "node-1"); err != nil {
+	if _, err := prepareNode(context.Background(), config, "node-1"); err != nil {
 		t.Fatalf("repeated up cannot recover: %v", err)
 	}
 	after, err := os.Stat(peer)
@@ -224,12 +224,12 @@ func TestPrepareRetryRecoversAfterTheNodeDefinitionChanged(t *testing.T) {
 	root := t.TempDir()
 	fake := &fakePrivateDisks{failSubstring: "meta/data.qcow2"}
 	config := privatePrepareConfig(t, root, fake)
-	if _, err := PrepareNode(context.Background(), config, "meta"); err == nil {
+	if _, err := prepareNode(context.Background(), config, "meta"); err == nil {
 		t.Fatal("expected data disk failure")
 	}
 	fake.failSubstring = ""
 	config.NodeHashes["meta"] = strings.Repeat("e", 64)
-	if _, err := PrepareNode(context.Background(), config, "meta"); err != nil {
+	if _, err := prepareNode(context.Background(), config, "meta"); err != nil {
 		t.Fatalf("edited inventory cannot recover: %v", err)
 	}
 }
@@ -240,7 +240,7 @@ func TestPrepareRetryRemovesAnEmptyUnfinishedDirectory(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "nodes", "meta"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PrepareNode(context.Background(), config, "meta"); err != nil {
+	if _, err := prepareNode(context.Background(), config, "meta"); err != nil {
 		t.Fatalf("crash before the first journal write cannot recover: %v", err)
 	}
 }
@@ -249,7 +249,7 @@ func TestPrepareRetryPreservesUnrecognizedArtifacts(t *testing.T) {
 	root := t.TempDir()
 	fake := &fakePrivateDisks{failSubstring: "meta/data.qcow2"}
 	config := privatePrepareConfig(t, root, fake)
-	if _, err := PrepareNode(context.Background(), config, "meta"); err == nil {
+	if _, err := prepareNode(context.Background(), config, "meta"); err == nil {
 		t.Fatal("expected data disk failure")
 	}
 	manual := filepath.Join(root, "nodes", "meta", "manual.img")
@@ -257,7 +257,7 @@ func TestPrepareRetryPreservesUnrecognizedArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.failSubstring = ""
-	if _, err := PrepareNode(context.Background(), config, "meta"); err == nil {
+	if _, err := prepareNode(context.Background(), config, "meta"); err == nil {
 		t.Fatal("unrecognized artifacts were discarded")
 	}
 	for _, file := range []string{manual, filepath.Join(root, "nodes", "meta", "root.qcow2")} {
@@ -269,14 +269,14 @@ func TestPrepareRetryPreservesUnrecognizedArtifacts(t *testing.T) {
 
 func TestPrepareRetryDoesNotReplaceCommittedDisk(t *testing.T) {
 	deployment, config, outcomes := commitFixture(t, &fakePrivateDisks{})
-	if _, err := CommitPrepared(deployment, config, outcomes, "test-version"); err != nil {
+	if _, err := commitPrepared(deployment, config, outcomes, "test-version"); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.Stat(outcomes[0].Artifacts.Root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PrepareNode(context.Background(), config, outcomes[0].Node); err == nil {
+	if _, err := prepareNode(context.Background(), config, outcomes[0].Node); err == nil {
 		t.Fatal("committed node was prepared again")
 	}
 	after, err := os.Stat(outcomes[0].Artifacts.Root)

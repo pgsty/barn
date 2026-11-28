@@ -128,21 +128,21 @@ func TestPrivateSelectedFreshUpResolvesOnlySelectedImageAndAddress(t *testing.T)
 	resolvedImages := make([]string, 0)
 	preflightAddresses := make([]string, 0)
 	manager := Manager{
-		Nodes: []string{"node-2"}, BarnVersion: "test", Runner: failAfterSelectedImageRunner{},
-		NativeProfile: func() (platform.Profile, error) { return profile, nil },
-		NetworkPreflight: func(_ context.Context, _ platform.Profile, request netpreflight.Request, _ execx.Runner) netpreflight.Report {
+		Nodes: []string{"node-2"}, BarnVersion: "test", execRunner: failAfterSelectedImageRunner{},
+		nativeProfileFn: func() (platform.Profile, error) { return profile, nil },
+		networkPreflightFn: func(_ context.Context, _ platform.Profile, request netpreflight.Request, _ execx.Runner) netpreflight.Report {
 			preflightAddresses = append(preflightAddresses, request.Addresses...)
 			return netpreflight.Report{Ready: true}
 		},
-		HostPreflight: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
-			return Backend{DarwinSocket: "/fixture/vmnet.sock"}, nil
+		hostPreflightFn: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
+			return networkBackend{DarwinSocket: "/fixture/vmnet.sock"}, nil
 		},
-		DialSSHAddress: func(string, string) (net.Conn, error) { return nil, errors.New("unused") },
-		LookPath:       func(name string) (string, error) { return "/fixture/" + name, nil },
-		LookupImage: func(_ context.Context, alias, arch string) (image.Entry, error) {
+		dialSSHAddressFn: func(string, string) (net.Conn, error) { return nil, errors.New("unused") },
+		lookPathFn:       func(name string) (string, error) { return "/fixture/" + name, nil },
+		lookupImageFn: func(_ context.Context, alias, arch string) (image.Entry, error) {
 			return image.Entry{Alias: alias, Release: "test", Arch: arch, Boot: "uefi", SHA256: strings.Repeat("a", 64)}, nil
 		},
-		ResolveImage: func(_ context.Context, alias, arch string) (image.Entry, string, image.Metadata, error) {
+		resolveImageFn: func(_ context.Context, alias, arch string) (image.Entry, string, image.Metadata, error) {
 			resolvedImages = append(resolvedImages, alias)
 			return image.Entry{Alias: alias, Release: "test", Arch: arch, Boot: "uefi", SHA256: strings.Repeat("a", 64)}, "/fixture/base.qcow2", image.Metadata{VirtualSize: 8 * spec.GiB}, nil
 		},
@@ -166,14 +166,14 @@ func planFixtureManager(t *testing.T) Manager {
 		t.Fatal(err)
 	}
 	return Manager{
-		NativeProfile: func() (platform.Profile, error) { return profile, nil },
-		DialSSHAddress: func(string, string) (net.Conn, error) {
+		nativeProfileFn: func() (platform.Profile, error) { return profile, nil },
+		dialSSHAddressFn: func(string, string) (net.Conn, error) {
 			return nil, errors.New("fixture address unused")
 		},
-		HostPreflight: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
-			return Backend{}, nil
+		hostPreflightFn: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
+			return networkBackend{}, nil
 		},
-		NetworkPreflight: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
+		networkPreflightFn: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
 			return netpreflight.Report{Ready: true}
 		},
 	}
@@ -256,8 +256,8 @@ func TestPrivatePlanFiltersPendingPeersToSelection(t *testing.T) {
 		t.Fatalf("selected partial plan = %#v, %v", plan, err)
 	}
 	imageStage := errors.New("fixture reached selected image download")
-	manager.LookPath = func(name string) (string, error) { return "/fixture/" + name, nil }
-	manager.ResolveImage = func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
+	manager.lookPathFn = func(name string) (string, error) { return "/fixture/" + name, nil }
+	manager.resolveImageFn = func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
 		return image.Entry{}, "", image.Metadata{}, imageStage
 	}
 	if _, err := manager.Up(context.Background(), resolved); !errors.Is(err, imageStage) {
@@ -330,13 +330,13 @@ func TestPrivatePlanWorksBeforeHostNetworkSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := Manager{
-		NativeProfile: func() (platform.Profile, error) { return profile, nil },
-		NetworkPreflight: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
+		nativeProfileFn: func() (platform.Profile, error) { return profile, nil },
+		networkPreflightFn: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
 			return netpreflight.Report{Ready: false, ExitCode: 4, Findings: []netpreflight.Finding{{Code: "installation.network_mismatch", Severity: netpreflight.Error, Class: netpreflight.State, Evidence: "installed=10.10.10.0/24 requested=172.31.251.0/24"}}}
 		},
-		HostPreflight: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
+		hostPreflightFn: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
 			t.Fatal("host backend preflight ran after typed network mismatch")
-			return Backend{}, nil
+			return networkBackend{}, nil
 		},
 	}
 	requested := singlePrivateResolved()
@@ -372,14 +372,14 @@ func TestRestartAndRecreatePreflightBeforeLifecycleMutation(t *testing.T) {
 			}
 			preflightCalls := 0
 			manager := Manager{
-				NativeProfile: func() (platform.Profile, error) { return profile, nil },
-				NetworkPreflight: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
+				nativeProfileFn: func() (platform.Profile, error) { return profile, nil },
+				networkPreflightFn: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
 					preflightCalls++
 					return netpreflight.Report{Ready: false, ExitCode: 4, Findings: []netpreflight.Finding{{Code: "installation.network_mismatch", Severity: netpreflight.Error, Class: netpreflight.State, Evidence: "mismatch"}}}
 				},
-				HostPreflight: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
+				hostPreflightFn: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
 					t.Fatal("host preflight ran after the typed gate failed")
-					return Backend{}, nil
+					return networkBackend{}, nil
 				},
 			}
 			if command == "restart" {
@@ -454,32 +454,32 @@ func persistPrivateShare(t *testing.T, store state.Store, share spec.Share) stat
 	return deploymentState
 }
 
-func privateShareCapabilityManager(t *testing.T, fixture StartConfig, runner execx.Runner) Manager {
+func privateShareCapabilityManager(t *testing.T, fixture startOptions, runner execx.Runner) Manager {
 	t.Helper()
 	profile, err := platform.Resolve("darwin", "arm64")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return Manager{
-		Runner:        runner,
-		NativeProfile: func() (platform.Profile, error) { return profile, nil },
-		NetworkPreflight: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
+		execRunner:      runner,
+		nativeProfileFn: func() (platform.Profile, error) { return profile, nil },
+		networkPreflightFn: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
 			return netpreflight.Report{Ready: true}
 		},
-		HostPreflight: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
-			return Backend{DarwinSocket: "/fixture/vmnet.sock"}, nil
+		hostPreflightFn: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
+			return networkBackend{DarwinSocket: "/fixture/vmnet.sock"}, nil
 		},
-		LookPath: func(name string) (string, error) { return "/fixture/" + name, nil },
-		FirmwareLookup: func(platform.Profile, string) (platform.Firmware, error) {
+		lookPathFn: func(name string) (string, error) { return "/fixture/" + name, nil },
+		firmwareLookupFn: func(platform.Profile, string) (platform.Firmware, error) {
 			return platform.Firmware{Code: "/fixture/code.fd", Vars: "/fixture/vars.fd"}, nil
 		},
-		ResolveImage: func(_ context.Context, alias, arch string) (image.Entry, string, image.Metadata, error) {
+		resolveImageFn: func(_ context.Context, alias, arch string) (image.Entry, string, image.Metadata, error) {
 			return image.Entry{Alias: alias, Release: "test", Arch: arch, Boot: "uefi", SHA256: strings.Repeat("a", 64)}, "/fixture/base.qcow2", image.Metadata{VirtualSize: 8 * spec.GiB}, nil
 		},
 	}
 }
 
-func assertPrivateShareCapabilityFailurePreservesState(t *testing.T, fixture StartConfig, beforeNode state.NodeState, err error) {
+func assertPrivateShareCapabilityFailurePreservesState(t *testing.T, fixture startOptions, beforeNode state.NodeState, err error) {
 	t.Helper()
 	var capability *CapabilityError
 	if !errors.As(err, &capability) {
@@ -615,7 +615,7 @@ func TestPrivateRecreateSelectedRuntimeInputsPrecedeDestroy(t *testing.T) {
 			name: "foreign emulator missing",
 			mutate: func(manager *Manager, requested *spec.Resolved) {
 				requested.Arch = "amd64"
-				manager.LookPath = func(name string) (string, error) {
+				manager.lookPathFn = func(name string) (string, error) {
 					if name == "qemu-system-x86_64" {
 						return "", errors.New("foreign emulator absent")
 					}
@@ -627,7 +627,7 @@ func TestPrivateRecreateSelectedRuntimeInputsPrecedeDestroy(t *testing.T) {
 		{
 			name: "firmware missing",
 			mutate: func(manager *Manager, _ *spec.Resolved) {
-				manager.FirmwareLookup = func(platform.Profile, string) (platform.Firmware, error) {
+				manager.firmwareLookupFn = func(platform.Profile, string) (platform.Firmware, error) {
 					return platform.Firmware{}, errors.New("firmware absent")
 				}
 			},
@@ -636,7 +636,7 @@ func TestPrivateRecreateSelectedRuntimeInputsPrecedeDestroy(t *testing.T) {
 		{
 			name: "image unavailable",
 			mutate: func(manager *Manager, _ *spec.Resolved) {
-				manager.ResolveImage = func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
+				manager.resolveImageFn = func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
 					return image.Entry{}, "", image.Metadata{}, errors.New("image unavailable")
 				}
 			},
@@ -676,14 +676,14 @@ func TestPrivatePlanDoesNotRequireForeignRuntimeInstallation(t *testing.T) {
 	resolved.Arch = "amd64"
 	profile, _ := platform.Resolve("darwin", "arm64")
 	manager := Manager{
-		NativeProfile: func() (platform.Profile, error) { return profile, nil },
-		NetworkPreflight: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
+		nativeProfileFn: func() (platform.Profile, error) { return profile, nil },
+		networkPreflightFn: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
 			return netpreflight.Report{Ready: true}
 		},
-		HostPreflight: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
-			return Backend{DarwinSocket: "/fixture/vmnet.sock"}, nil
+		hostPreflightFn: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
+			return networkBackend{DarwinSocket: "/fixture/vmnet.sock"}, nil
 		},
-		LookPath: func(name string) (string, error) { return "", fmt.Errorf("missing %s", name) },
+		lookPathFn: func(name string) (string, error) { return "", fmt.Errorf("missing %s", name) },
 	}
 	if plan, err := manager.Plan(context.Background(), resolved); err != nil || plan.Action != "create" || len(plan.Create) != 1 {
 		t.Fatalf("foreign offline plan = %#v, %v", plan, err)
@@ -698,7 +698,7 @@ func TestManagerUsesResolvedReadinessTimeout(t *testing.T) {
 	if err != nil || timeout != 750*time.Millisecond {
 		t.Fatalf("resolved timeout = %s, %v", timeout, err)
 	}
-	timeout, err = (Manager{ReadyTimeout: 2 * time.Second}).readyTimeout(resolved)
+	timeout, err = (Manager{sshReadyTimeout: 2 * time.Second}).readyTimeout(resolved)
 	if err != nil || timeout != 2*time.Second {
 		t.Fatalf("manager override timeout = %s, %v", timeout, err)
 	}
@@ -784,20 +784,20 @@ func TestResolveRuntimeQEMUValidatesSelectedBinaryAndBackend(t *testing.T) {
 	t.Parallel()
 	host, _ := platform.Resolve("darwin", "arm64")
 	foreign, _ := platform.ResolveRuntime(host, "amd64", false)
-	backend := Backend{DarwinSocket: "/fixture/vmnet.sock", NetworkCIDR: "10.10.10.0/24", HostAddress: "10.10.10.1", DHCPEnd: "10.10.10.8"}
+	backend := networkBackend{DarwinSocket: "/fixture/vmnet.sock", NetworkCIDR: "10.10.10.0/24", HostAddress: "10.10.10.1", DHCPEnd: "10.10.10.8"}
 	manager := Manager{
-		Runner:   runtimeProbeRunner{version: "QEMU emulator version 11.1.0\n", netdev: "stream\n"},
-		LookPath: func(string) (string, error) { return "/fixture/qemu-system-x86_64", nil },
+		execRunner: runtimeProbeRunner{version: "QEMU emulator version 11.1.0\n", netdev: "stream\n"},
+		lookPathFn: func(string) (string, error) { return "/fixture/qemu-system-x86_64", nil },
 	}
 	path, selected, err := manager.resolveRuntimeQEMU(context.Background(), foreign, backend)
 	if err != nil || path != "/fixture/qemu-system-x86_64" || selected.ReconnectMS != 1000 || selected.DarwinUseFD || selected.NetworkCIDR != backend.NetworkCIDR {
 		t.Fatalf("selected runtime QEMU = %q %#v %v", path, selected, err)
 	}
-	manager.Runner = runtimeProbeRunner{version: "QEMU emulator version 8.1.0\n", netdev: "stream\n"}
+	manager.execRunner = runtimeProbeRunner{version: "QEMU emulator version 8.1.0\n", netdev: "stream\n"}
 	if _, _, err := manager.resolveRuntimeQEMU(context.Background(), foreign, backend); err == nil || !strings.Contains(err.Error(), "minimum") {
 		t.Fatalf("old selected QEMU error = %v", err)
 	}
-	manager.Runner = runtimeProbeRunner{version: "QEMU emulator version 11.1.0\n", netdev: "tap\n"}
+	manager.execRunner = runtimeProbeRunner{version: "QEMU emulator version 11.1.0\n", netdev: "tap\n"}
 	if _, selected, err := manager.resolveRuntimeQEMU(context.Background(), foreign, backend); err != nil || !selected.DarwinUseFD || selected.ReconnectMS != 0 {
 		t.Fatalf("selected QEMU FD fallback = %#v %v", selected, err)
 	}
@@ -868,7 +868,7 @@ func TestSelectRuntimeCompatibilityPolicy(t *testing.T) {
 
 func TestResolveBasesKeepsBareAndPinnedReferencesDistinct(t *testing.T) {
 	t.Parallel()
-	manager := Manager{ResolveImage: func(_ context.Context, reference, arch string) (image.Entry, string, image.Metadata, error) {
+	manager := Manager{resolveImageFn: func(_ context.Context, reference, arch string) (image.Entry, string, image.Metadata, error) {
 		release := "new"
 		digest := strings.Repeat("a", 64)
 		if strings.Contains(reference, "@old") {

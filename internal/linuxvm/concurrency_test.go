@@ -93,12 +93,12 @@ func TestStartPreparedConcurrencyIncludesReadiness(t *testing.T) {
 			config.Concurrency, config.Lifecycle = manager.concurrency(len(config.Nodes)), barrier
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			var outcomes []StartOutcome
+			var outcomes []startOutcome
 			var err error
 			finished := make(chan struct{})
 			go func() {
 				defer close(finished)
-				outcomes, err = StartPrepared(ctx, config)
+				outcomes, err = startPrepared(ctx, config)
 			}()
 			var release sync.Once
 			defer func() {

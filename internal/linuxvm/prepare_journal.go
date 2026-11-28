@@ -14,7 +14,7 @@ import (
 
 const maxPrepareJournalBytes = 1 << 20
 
-func validatePrepareJournal(path string, value PrepareJournal) error {
+func validatePrepareJournal(path string, value prepareJournal) error {
 	if value.Schema != 1 || !identity.ValidUUID(value.OperationID) || !identity.ValidUUID(value.VMUUID) || !naming.ValidNodeName(value.Node) || len(value.SpecHash) != 64 || value.StartedAt.IsZero() || value.UpdatedAt.Before(value.StartedAt) {
 		return errors.New("prepare journal identity, hash, or time is invalid")
 	}
@@ -60,20 +60,20 @@ func validatePrepareJournal(path string, value PrepareJournal) error {
 	return nil
 }
 
-func ReadPrepareJournal(path string) (PrepareJournal, error) {
+func readPrepareJournal(path string) (prepareJournal, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return PrepareJournal{}, err
+		return prepareJournal{}, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > maxPrepareJournalBytes {
-		return PrepareJournal{}, errors.New("prepare journal is unsafe")
+		return prepareJournal{}, errors.New("prepare journal is unsafe")
 	}
-	var value PrepareJournal
+	var value prepareJournal
 	if err := fsutil.ReadStrictJSON(path, maxPrepareJournalBytes, &value); err != nil {
-		return PrepareJournal{}, err
+		return prepareJournal{}, err
 	}
 	if err := validatePrepareJournal(path, value); err != nil {
-		return PrepareJournal{}, err
+		return prepareJournal{}, err
 	}
 	return value, nil
 }

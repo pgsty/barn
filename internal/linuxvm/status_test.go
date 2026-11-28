@@ -18,7 +18,7 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-func statusFixture(t *testing.T) (StartConfig, state.Store) {
+func statusFixture(t *testing.T) (startOptions, state.Store) {
 	t.Helper()
 	config, _ := preparedStartFixture(t)
 	t.Setenv("BARN_HOME", config.Deployment.Root)
@@ -156,7 +156,7 @@ func TestStatusAdoptsQMPBoundInterruptedStart(t *testing.T) {
 	}
 	manager := Manager{BarnVersion: "test"}
 	writeRecoveryKeys(t, store.Root)
-	if _, _, _, err := manager.ensureKeys(context.Background(), Deployment{Root: store.Root}); err != nil {
+	if _, _, _, err := manager.ensureKeys(context.Background(), deploymentInfo{Root: store.Root}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(store.Root, "keys", "known_hosts"), nil, 0600); err != nil {

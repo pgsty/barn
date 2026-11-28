@@ -58,7 +58,7 @@ func TestStartPersistsRecoveredPortBeforeLaunching(t *testing.T) {
 			t.Errorf("launch and saved state disagree: %v", err)
 		}
 	}}}
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || len(startFailures(outcomes)) != 0 || len(outcomes[0].Repairs) != 1 {
 		t.Fatalf("outcomes=%+v err=%v", outcomes, err)
 	}
@@ -80,7 +80,7 @@ func TestUnrecoverableNodeDoesNotPreventHealthyPeerStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.Lifecycle = &recoveringPortLifecycle{}
-	outcomes, err := StartPrepared(context.Background(), config)
+	outcomes, err := startPrepared(context.Background(), config)
 	if err != nil || outcomes[0].Running || !outcomes[1].Ready || len(startFailures(outcomes)) != 1 {
 		t.Fatalf("outcomes=%+v err=%v", outcomes, err)
 	}

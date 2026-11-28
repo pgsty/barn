@@ -262,7 +262,7 @@ func TestOnlineResizeRetainsPartialHotplugFailure(t *testing.T) {
 			if failAt == "second-cpu" {
 				target.CPUs, target.Memory = 3, 2*spec.GiB
 			}
-			manager := Manager{BarnVersion: "test", Runner: resizeGuestRunner{}, LookPath: func(name string) (string, error) { return "/fixture/" + name, nil }}
+			manager := Manager{BarnVersion: "test", execRunner: resizeGuestRunner{}, lookPathFn: func(name string) (string, error) { return "/fixture/" + name, nil }}
 			var applied, changed bool
 			var err error
 			if failAt == "recovery-failure" {

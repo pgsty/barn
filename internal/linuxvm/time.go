@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
@@ -154,81 +153,74 @@ func (m Manager) Time(ctx context.Context, options timesync.Options) (_ TimeRepo
 	}
 	report.Nodes = make([]TimeNode, len(names))
 	uuid := make([]string, len(names))
-	var group sync.WaitGroup
-	slots := make(chan struct{}, 4)
-	for index, name := range names {
-		group.Go(func() {
-			row := TimeNode{Name: name}
-			defer func() {
-				if row.Error != "" && row.Action == "" {
-					row.Action = "failed"
-				}
-				report.Nodes[index] = row
-			}()
+	runIndexedWorkers(len(names), m.concurrency(len(names)), func(index int) {
+		name := names[index]
+		row := TimeNode{Name: name}
+		defer func() {
+			if row.Error != "" && row.Action == "" {
+				row.Action = "failed"
+			}
+			report.Nodes[index] = row
+		}()
+		if ctx.Err() != nil {
+			row.Error = ctx.Err().Error()
+			return
+		}
+		node, err := store.ReadNode(name)
+		if errors.Is(err, os.ErrNotExist) || err == nil && (node.Phase == state.Stopped || node.Phase == state.Prepared || node.Phase == state.Absent) {
+			row.Action = "skipped-stopped"
+			return
+		}
+		if err != nil {
+			row.Error = err.Error()
+			return
+		}
+		uuid[index] = node.VMUUID
+		selected := m
+		selected.Nodes = []string{name}
+		nodeCtx, cancel := context.WithTimeout(ctx, timesync.Timeout)
+		defer cancel()
+		connections, err := selected.connectionsLocked(nodeCtx, deployment, held)
+		if err != nil {
+			row.Error = err.Error()
+			return
+		}
+		connection := connections[0]
+		expectedHash := node.GuestSpecHash
+		if expectedHash == "" {
+			expectedHash = node.SpecHash
+		}
+		expected := spec.ReadyMarker{Node: name, Generation: node.Generation, SpecHash: expectedHash}
+		args := openssh.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
+		if args == nil {
+			row.Error = "invalid management SSH arguments"
+			return
+		}
+		settings := options
+		record := records[name]
+		if record.UUID == node.VMUUID {
+			age := time.Since(record.AdjustedAt)
+			settings.RecentlyAdjusted = !record.AdjustedAt.IsZero() && age >= 0 && age < 10*time.Minute
+			settings.LastAdjustedAt = record.AdjustedAt
+			settings.LastMonotonicNS = record.MonotonicNS
+			settings.LatchedConflict = record.Conflict
+		}
+		row.Result, err = timesync.Run(nodeCtx, m.runner(), sshPath, args, expected, settings)
+		var transport *execx.CommandError
+		if options.Automatic && row.Before == nil && errors.As(err, &transport) && transport.ExitCode == 255 && nodeCtx.Err() == nil {
+			// Management SSH may lag host resume. Retry one transport failure
+			// within the existing deadline, before any clock write was attempted.
 			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			case <-ctx.Done():
-				row.Error = ctx.Err().Error()
-				return
+			case <-time.After(time.Second):
+				row.Result, err = timesync.Run(nodeCtx, m.runner(), sshPath, args, expected, settings)
+			case <-nodeCtx.Done():
+				err = nodeCtx.Err()
 			}
-			node, err := store.ReadNode(name)
-			if errors.Is(err, os.ErrNotExist) || err == nil && (node.Phase == state.Stopped || node.Phase == state.Prepared || node.Phase == state.Absent) {
-				row.Action = "skipped-stopped"
-				return
-			}
-			if err != nil {
-				row.Error = err.Error()
-				return
-			}
-			uuid[index] = node.VMUUID
-			selected := m
-			selected.Nodes = []string{name}
-			nodeCtx, cancel := context.WithTimeout(ctx, timesync.Timeout)
-			defer cancel()
-			connections, err := selected.ConnectionsLocked(nodeCtx, deployment, held)
-			if err != nil {
-				row.Error = err.Error()
-				return
-			}
-			connection := connections[0]
-			expectedHash := node.GuestSpecHash
-			if expectedHash == "" {
-				expectedHash = node.SpecHash
-			}
-			expected := spec.ReadyMarker{Node: name, Generation: node.Generation, SpecHash: expectedHash}
-			args := openssh.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
-			if args == nil {
-				row.Error = "invalid management SSH arguments"
-				return
-			}
-			settings := options
-			record := records[name]
-			if record.UUID == node.VMUUID {
-				age := time.Since(record.AdjustedAt)
-				settings.RecentlyAdjusted = !record.AdjustedAt.IsZero() && age >= 0 && age < 10*time.Minute
-				settings.LastAdjustedAt = record.AdjustedAt
-				settings.LastMonotonicNS = record.MonotonicNS
-				settings.LatchedConflict = record.Conflict
-			}
-			row.Result, err = timesync.Run(nodeCtx, m.runner(), sshPath, args, expected, settings)
-			var transport *execx.CommandError
-			if options.Automatic && row.Before == nil && errors.As(err, &transport) && transport.ExitCode == 255 && nodeCtx.Err() == nil {
-				// Management SSH may lag host resume. Retry one transport failure
-				// within the existing deadline, before any clock write was attempted.
-				select {
-				case <-time.After(time.Second):
-					row.Result, err = timesync.Run(nodeCtx, m.runner(), sshPath, args, expected, settings)
-				case <-nodeCtx.Done():
-					err = nodeCtx.Err()
-				}
-			}
-			if err != nil {
-				row.Error = err.Error()
-			}
-		})
-	}
-	group.Wait()
+		}
+		if err != nil {
+			row.Error = err.Error()
+		}
+	})
 	failures := []NodeFailure{}
 	changed := false
 	for index, row := range report.Nodes {
@@ -286,4 +278,41 @@ func (m Manager) SyncGuestTime(ctx context.Context, nodes []string) error {
 		return errors.New(report.Message)
 	}
 	return err
+}
+
+// TimeRun records one timestamped time status/sync report stored as time-last.json.
+type TimeRun struct {
+	TimeReport
+	At    time.Time `json:"at"`
+	Error string    `json:"error,omitempty"`
+}
+
+// SaveLastTimeRun persists the latest automatic time check under BARN_HOME if
+// the deployment root exists.
+func SaveLastTimeRun(result TimeRun) error {
+	root, err := state.ResolveDataRoot()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return fsutil.WriteJSONAtomic(filepath.Join(root, "time-last.json"), result, 0o600)
+}
+
+// ReadLastTimeRun loads the latest recorded automatic time check under root.
+func ReadLastTimeRun(root string) (*TimeRun, error) {
+	path := filepath.Join(root, "time-last.json")
+	data, _, err := fsutil.ReadBoundedRegular(path, 1<<20)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read latest time check: %w", err)
+	}
+	var result TimeRun
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, fmt.Errorf("read latest time check: %w", err)
+	}
+	return &result, nil
 }

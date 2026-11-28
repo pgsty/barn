@@ -22,7 +22,7 @@ func privateFilesystem(value string) string {
 	return value
 }
 
-func privatePersistentIdentities(deploymentValue Deployment, resolved spec.Resolved) ([]persistent.Identity, error) {
+func privatePersistentIdentities(deploymentValue deploymentInfo, resolved spec.Resolved) ([]persistent.Identity, error) {
 	result := make([]persistent.Identity, 0)
 	for _, node := range resolved.Nodes {
 		for _, definition := range node.Disks {
@@ -47,7 +47,7 @@ func privatePersistentIdentities(deploymentValue Deployment, resolved spec.Resol
 // Barn-owned and remain part of the validation set until explicitly deleted.
 // A retained disk belonging to a node that is still present must remain
 // declared by that node's persistent configuration.
-func privatePersistentDesiredIdentities(deploymentValue Deployment, resolved spec.Resolved) ([]persistent.Identity, error) {
+func privatePersistentDesiredIdentities(deploymentValue deploymentInfo, resolved spec.Resolved) ([]persistent.Identity, error) {
 	desired, err := privatePersistentIdentities(deploymentValue, resolved)
 	if err != nil {
 		return nil, err
@@ -72,7 +72,7 @@ func privatePersistentDesiredIdentities(deploymentValue Deployment, resolved spe
 	return desired, nil
 }
 
-func validatePrivatePersistentDesired(deploymentValue Deployment, resolved spec.Resolved) error {
+func validatePrivatePersistentDesired(deploymentValue deploymentInfo, resolved spec.Resolved) error {
 	desired, err := privatePersistentDesiredIdentities(deploymentValue, resolved)
 	if err != nil {
 		return err
@@ -81,7 +81,7 @@ func validatePrivatePersistentDesired(deploymentValue Deployment, resolved spec.
 	return err
 }
 
-func activePersistentDiskKeys(deploymentValue Deployment, resolved spec.Resolved) (map[string]struct{}, error) {
+func activePersistentDiskKeys(deploymentValue deploymentInfo, resolved spec.Resolved) (map[string]struct{}, error) {
 	store := state.Store{Root: deploymentValue.Root}
 	result := make(map[string]struct{})
 	for _, definition := range resolved.Nodes {
@@ -101,11 +101,11 @@ func activePersistentDiskKeys(deploymentValue Deployment, resolved spec.Resolved
 	return result, nil
 }
 
-func privatePrepareDeployment(config PrepareConfig) Deployment {
-	return Deployment{Root: config.DeploymentRoot}
+func privatePrepareDeployment(config prepareOptions) deploymentInfo {
+	return deploymentInfo{Root: config.DeploymentRoot}
 }
 
-func validatePrivatePersistentState(deploymentValue Deployment, deploymentState state.DeploymentState, nodes []state.NodeState) ([]persistent.Identity, error) {
+func validatePrivatePersistentState(deploymentValue deploymentInfo, deploymentState state.DeploymentState, nodes []state.NodeState) ([]persistent.Identity, error) {
 	desired, err := privatePersistentIdentities(deploymentValue, deploymentState.Resolved)
 	if err != nil {
 		return nil, err
@@ -177,7 +177,7 @@ type privateDiskInspector interface {
 	Inspect(context.Context, string) (disk.Info, error)
 }
 
-func resolvePrivateDataDisk(ctx context.Context, config PrepareConfig, nodeDir string, definition spec.Disk, serial string) (string, bool, error) {
+func resolvePrivateDataDisk(ctx context.Context, config prepareOptions, nodeDir string, definition spec.Disk, serial string) (string, bool, error) {
 	defaultPath := filepath.Join(nodeDir, definition.Name+".qcow2")
 	if !definition.Persistent {
 		if _, err := config.Disks.CreateBlank(ctx, defaultPath, definition.Size); err != nil {
@@ -211,15 +211,6 @@ func resolvePrivateDataDisk(ctx context.Context, config PrepareConfig, nodeDir s
 		}
 	}
 	return record.Path, false, nil
-}
-
-// PersistentDisks returns the strict deployment inventory without mutation.
-func (m Manager) PersistentDisks() ([]persistent.Record, error) {
-	deploymentValue, err := m.openDeployment(false)
-	if err != nil {
-		return nil, err
-	}
-	return persistent.Inventory(deploymentValue.Root)
 }
 
 // DeletePersistent is the only private API which deletes retained data disks.

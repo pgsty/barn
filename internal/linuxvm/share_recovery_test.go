@@ -22,8 +22,8 @@ func TestMissingSharePrepareIsScopedAndRetryable(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.Resolved.Nodes[0].Shares = []spec.Share{share}
-	outcomes := PrepareSelected(context.Background(), config, []string{"meta", "node-1"}, 2)
-	if len(PreparedNames(outcomes)) != 1 || PreparedNames(outcomes)[0] != "node-1" {
+	outcomes := prepareSelected(context.Background(), config, []string{"meta", "node-1"}, 2)
+	if len(preparedNames(outcomes)) != 1 || preparedNames(outcomes)[0] != "node-1" {
 		t.Fatalf("missing source must fail only meta: %+v", outcomes)
 	}
 	for _, want := range []string{share.Host, share.Guest, "restore"} {
@@ -40,7 +40,7 @@ func TestMissingSharePrepareIsScopedAndRetryable(t *testing.T) {
 	if err := os.Mkdir(share.Host, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PrepareNode(context.Background(), config, "meta"); err != nil {
+	if _, err := prepareNode(context.Background(), config, "meta"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -64,7 +64,7 @@ func TestStartMissingShareDoesNotAbortPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := privateShareCapabilityManager(t, fixture, unavailableSharePeerRunner{})
-	manager.DialSSHAddress = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
+	manager.dialSSHAddressFn = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
 	_, err := manager.Start(context.Background())
 	var partial *PartialError
 	if !errors.As(err, &partial) || partial.Total != 2 || len(partial.Failures) != 2 {
@@ -97,10 +97,10 @@ func TestUpAttemptsExistingPeersAfterNewNodePrepareFailure(t *testing.T) {
 	requested.Nodes = append(requested.Nodes, third)
 	manager := privateShareCapabilityManager(t, fixture, unavailableSharePeerRunner{})
 	manager.BarnVersion = "test"
-	manager.HostPreflight = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (Backend, error) {
-		return Backend{DarwinSocket: "/fixture/vmnet.sock", ReconnectMS: 1000}, nil
+	manager.hostPreflightFn = func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
+		return networkBackend{DarwinSocket: "/fixture/vmnet.sock", ReconnectMS: 1000}, nil
 	}
-	manager.DialSSHAddress = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
+	manager.dialSSHAddressFn = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
 	_, err = manager.Up(context.Background(), requested)
 	var partial *PartialError
 	if !errors.As(err, &partial) || partial.Total != 3 || len(partial.Failures) != 3 {
@@ -123,7 +123,7 @@ func TestUpExistingPartialStartKeepsNodeStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := privateShareCapabilityManager(t, fixture, unavailableSharePeerRunner{})
-	manager.DialSSHAddress = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
+	manager.dialSSHAddressFn = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
 	status, err := manager.Up(context.Background(), cloneResolved(persisted.Resolved))
 	var partial *PartialError
 	if !errors.As(err, &partial) || partial.Total != 2 {

@@ -23,19 +23,19 @@ import (
 	"github.com/pgsty/barn/internal/vm"
 )
 
-// NodeLifecycle starts one guest, undoes a start whose state could not be
+// nodeLifecycle starts one guest, undoes a start whose state could not be
 // persisted, and waits for the guest's ready marker.
-type NodeLifecycle interface {
+type nodeLifecycle interface {
 	Start(context.Context, state.NodeState) (process.Identity, error)
 	AbortStart(context.Context, state.NodeState, process.Identity) error
 	WaitReady(context.Context, state.NodeState, time.Duration) ([]state.GuestWarning, error)
 }
 
-type NativeLifecycle struct {
+type nativeLifecycle struct {
 	RetryGuestSetup bool
 	Resolved        spec.Resolved
 	VM              vm.Lifecycle
-	Deployment      Deployment
+	Deployment      deploymentInfo
 	Shares          map[string][]spec.Share
 	SSHPath         string
 	PrivateKey      string
@@ -43,7 +43,7 @@ type NativeLifecycle struct {
 	DarwinSocket    string
 }
 
-func (l NativeLifecycle) stageControlSSH(ctx context.Context, node state.NodeState) error {
+func (l nativeLifecycle) stageControlSSH(ctx context.Context, node state.NodeState) error {
 	runner, ok := l.VM.Runner.(execx.StdinRunner)
 	if !ok {
 		return errors.New("guest SSH runner cannot stream control key material")
@@ -73,7 +73,7 @@ func (l NativeLifecycle) stageControlSSH(ctx context.Context, node state.NodeSta
 	return nil
 }
 
-func (l NativeLifecycle) PrepareStart(node state.NodeState) (state.NodeState, error) {
+func (l nativeLifecycle) PrepareStart(node state.NodeState) (state.NodeState, error) {
 	if node.PendingInvocation.Binary != "" {
 		node.Invocation = node.PendingInvocation
 		node.PendingInvocation = qemu.Invocation{}
@@ -86,7 +86,7 @@ func (l NativeLifecycle) PrepareStart(node state.NodeState) (state.NodeState, er
 	return node, errors.Join(err, bundle.Close())
 }
 
-func (l NativeLifecycle) privateNetworkFile() (*os.File, error) {
+func (l nativeLifecycle) privateNetworkFile() (*os.File, error) {
 	if l.DarwinSocket == "" {
 		return nil, errors.New("FD invocation has no Darwin socket")
 	}
@@ -107,7 +107,7 @@ func (l NativeLifecycle) privateNetworkFile() (*os.File, error) {
 	return file, nil
 }
 
-func (l NativeLifecycle) Start(ctx context.Context, node state.NodeState) (_ process.Identity, returnErr error) {
+func (l nativeLifecycle) Start(ctx context.Context, node state.NodeState) (_ process.Identity, returnErr error) {
 	bundle, err := openPrivateNodeShares(l.Deployment, l.Shares, node)
 	if err != nil {
 		return process.Identity{}, err
@@ -153,14 +153,14 @@ func (l NativeLifecycle) Start(ctx context.Context, node state.NodeState) (_ pro
 	return identityValue, nil
 }
 
-func (l NativeLifecycle) AbortStart(ctx context.Context, node state.NodeState, identity process.Identity) error {
+func (l nativeLifecycle) AbortStart(ctx context.Context, node state.NodeState, identity process.Identity) error {
 	if err := l.VM.AbortIdentity(ctx, node.Runtime.QMP, node.Node, node.VMUUID, identity, node.Invocation); err != nil {
 		return err
 	}
 	return cleanupRuntime(node)
 }
 
-func (l NativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, timeout time.Duration) ([]state.GuestWarning, error) {
+func (l nativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, timeout time.Duration) ([]state.GuestWarning, error) {
 	l.VM.HostKeyAlias = openssh.HostKeyAlias(node.VMUUID)
 	if l.RetryGuestSetup {
 		l.VM.GuestSetupVersion = cloudinit.SetupVersion
@@ -263,9 +263,9 @@ func (l NativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, ti
 	return append(warnings, notices...), err
 }
 
-type StartConfig struct {
-	Deployment Deployment
-	Lifecycle  NodeLifecycle
+type startOptions struct {
+	Deployment deploymentInfo
+	Lifecycle  nodeLifecycle
 	Nodes      []string
 	// NodeAddresses carries the resolved fixed IPs to the presentation layer.
 	// Runtime node state intentionally does not duplicate inventory addresses.
@@ -286,7 +286,7 @@ func resolvedNodeAddresses(resolved spec.Resolved) map[string]string {
 	return addresses
 }
 
-type StartOutcome struct {
+type startOutcome struct {
 	Warnings         []state.GuestWarning `json:"warnings,omitempty"`
 	Repairs          []string             `json:"repairs,omitempty"`
 	BootstrapFailed  bool                 `json:"bootstrap_failed,omitempty"`
@@ -299,12 +299,7 @@ type StartOutcome struct {
 	Reason           string               `json:"reason,omitempty"`
 }
 
-func (config StartConfig) now() time.Time {
-	if config.Now != nil {
-		return config.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (config startOptions) now() time.Time { return nowOrUTC(config.Now) }
 
 func setupRuntime(path string) error {
 	if err := runtimepath.Ensure(path, os.Getuid()); err != nil {
@@ -368,7 +363,7 @@ func writeNodes(store state.Store, nodes []state.NodeState) error {
 	return nil
 }
 
-func StartPrepared(ctx context.Context, config StartConfig) ([]StartOutcome, error) {
+func startPrepared(ctx context.Context, config startOptions) ([]startOutcome, error) {
 	if config.Deployment.Root == "" || config.Lifecycle == nil {
 		return nil, errors.New("start deployment or lifecycle is incomplete")
 	}
@@ -384,7 +379,7 @@ func StartPrepared(ctx context.Context, config StartConfig) ([]StartOutcome, err
 	if err != nil {
 		return nil, err
 	}
-	outcomes := make([]StartOutcome, len(nodes))
+	outcomes := make([]startOutcome, len(nodes))
 	portProbe, recoverPorts := config.Lifecycle.(interface {
 		PortAvailable(string, uint16) bool
 	})
@@ -444,83 +439,70 @@ func StartPrepared(ctx context.Context, config StartConfig) ([]StartOutcome, err
 	for _, node := range nodes {
 		reportNode(node, "queued", "waiting to start")
 	}
-	jobs := make(chan int)
-	var wait sync.WaitGroup
-	for worker := 0; worker < config.Concurrency; worker++ {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			for index := range jobs {
-				node := nodes[index]
-				if outcomes[index].Error != "" {
-					reportNode(node, "failed", "start failed")
-					continue
-				}
-				reportNode(node, "starting", "starting QEMU")
-				if node.Phase == state.Running {
-					outcomes[index].Running = true
-				} else if err := startOne(ctx, config, store, &node); err != nil {
-					outcomes[index].Error, outcomes[index].Reason = err.Error(), failureReason(err)
-					reportNode(node, "failed", "start failed: "+err.Error())
-					continue
-				}
-				nodes[index] = node
-				outcomes[index].Running = true
-				if config.NoWait {
-					outcomes[index].ReadinessSkipped = true
-					reportNode(node, "started", "QEMU started; SSH readiness skipped")
-					continue
-				}
-				reportNode(node, "waiting for guest setup", "waiting for guest setup")
-				warnings, err := config.Lifecycle.WaitReady(ctx, node, config.ReadyTimeout)
-				if err != nil {
-					outcomes[index].Error = err.Error()
-					var bootstrap *vm.BootstrapError
-					var setup *GuestSetupError
-					outcomes[index].SetupFailed = errors.As(err, &setup)
-					outcomes[index].BootstrapFailed = errors.As(err, &bootstrap)
-					if outcomes[index].SetupFailed {
-						reportNode(node, "setup incomplete", "guest setup incomplete: "+err.Error())
-					} else if outcomes[index].BootstrapFailed {
-						reportNode(node, "setup failed", "guest bootstrap failed: "+err.Error())
-					} else {
-						reportNode(node, "SSH pending", "SSH readiness pending: "+err.Error())
-					}
-					continue
-				}
-				limitations := make([]state.GuestWarning, 0, len(warnings))
-				for _, warning := range warnings {
-					if warning.Stage == "disk-reset" {
-						outcomes[index].Repairs = append(outcomes[index].Repairs, warning.Detail)
-					} else {
-						limitations = append(limitations, warning)
-					}
-				}
-				warnings = limitations
-				outcomes[index].Warnings = warnings
-				if !slices.Equal(node.GuestWarnings, warnings) {
-					if err := store.WriteGuestWarnings(node, warnings); err != nil {
-						outcomes[index].Warnings = append(outcomes[index].Warnings, state.GuestWarning{Stage: "warning-state", Detail: "could not save guest warnings: " + err.Error()})
-					}
-				}
-				outcomes[index].Ready = true
-				if len(warnings) > 0 {
-					reportNode(node, "limited", "SSH ready; guest limitations detected")
-				} else {
-					reportNode(node, "ready", "SSH ready")
-				}
+	runIndexedWorkers(len(nodes), config.Concurrency, func(index int) {
+		node := nodes[index]
+		if outcomes[index].Error != "" {
+			reportNode(node, "failed", "start failed")
+			return
+		}
+		reportNode(node, "starting", "starting QEMU")
+		if node.Phase == state.Running {
+			outcomes[index].Running = true
+		} else if err := startOne(ctx, config, store, &node); err != nil {
+			outcomes[index].Error, outcomes[index].Reason = err.Error(), failureReason(err)
+			reportNode(node, "failed", "start failed: "+err.Error())
+			return
+		}
+		nodes[index] = node
+		outcomes[index].Running = true
+		if config.NoWait {
+			outcomes[index].ReadinessSkipped = true
+			reportNode(node, "started", "QEMU started; SSH readiness skipped")
+			return
+		}
+		reportNode(node, "waiting for guest setup", "waiting for guest setup")
+		warnings, err := config.Lifecycle.WaitReady(ctx, node, config.ReadyTimeout)
+		if err != nil {
+			outcomes[index].Error = err.Error()
+			var bootstrap *vm.BootstrapError
+			var setup *guestSetupErr
+			outcomes[index].SetupFailed = errors.As(err, &setup)
+			outcomes[index].BootstrapFailed = errors.As(err, &bootstrap)
+			if outcomes[index].SetupFailed {
+				reportNode(node, "setup incomplete", "guest setup incomplete: "+err.Error())
+			} else if outcomes[index].BootstrapFailed {
+				reportNode(node, "setup failed", "guest bootstrap failed: "+err.Error())
+			} else {
+				reportNode(node, "SSH pending", "SSH readiness pending: "+err.Error())
 			}
-		}()
-	}
-	for index := range nodes {
-		jobs <- index
-	}
-	close(jobs)
-	wait.Wait()
+			return
+		}
+		limitations := make([]state.GuestWarning, 0, len(warnings))
+		for _, warning := range warnings {
+			if warning.Stage == "disk-reset" {
+				outcomes[index].Repairs = append(outcomes[index].Repairs, warning.Detail)
+			} else {
+				limitations = append(limitations, warning)
+			}
+		}
+		warnings = limitations
+		outcomes[index].Warnings = warnings
+		if !slices.Equal(node.GuestWarnings, warnings) {
+			if err := store.WriteGuestWarnings(node, warnings); err != nil {
+				outcomes[index].Warnings = append(outcomes[index].Warnings, state.GuestWarning{Stage: "warning-state", Detail: "could not save guest warnings: " + err.Error()})
+			}
+		}
+		outcomes[index].Ready = true
+		if len(warnings) > 0 {
+			reportNode(node, "limited", "SSH ready; guest limitations detected")
+		} else {
+			reportNode(node, "ready", "SSH ready")
+		}
+	})
 	return outcomes, nil
 }
 
-func statusWithReadiness(status Status, outcomes []StartOutcome) Status {
+func statusWithReadiness(status Status, outcomes []startOutcome) Status {
 	for index := range status.Nodes {
 		for _, outcome := range outcomes {
 			if status.Nodes[index].Name != outcome.Node {
@@ -540,7 +522,7 @@ func statusWithReadiness(status Status, outcomes []StartOutcome) Status {
 // startOne launches QEMU for a prepared or stopped node and persists its
 // process identity. A persist failure stops the process again so state and
 // reality never disagree.
-func startOne(ctx context.Context, config StartConfig, store state.Store, node *state.NodeState) error {
+func startOne(ctx context.Context, config startOptions, store state.Store, node *state.NodeState) error {
 	if err := config.SetupRuntime(node.Runtime.Directory); err != nil {
 		return err
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-func (NativeLifecycle) PortAvailable(bind string, port uint16) bool {
+func (nativeLifecycle) PortAvailable(bind string, port uint16) bool {
 	listener, err := net.Listen("tcp", net.JoinHostPort(bind, strconv.Itoa(int(port))))
 	if err != nil {
 		return false

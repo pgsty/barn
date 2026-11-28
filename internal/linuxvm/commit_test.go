@@ -10,20 +10,20 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-func commitFixture(t *testing.T, disks DiskOps) (Deployment, PrepareConfig, []PrepareOutcome) {
+func commitFixture(t *testing.T, disks diskOps) (deploymentInfo, prepareOptions, []prepareOutcome) {
 	t.Helper()
 	root := t.TempDir()
-	deploymentValue := Deployment{Root: root}
+	deploymentValue := deploymentInfo{Root: root}
 	config := privatePrepareConfig(t, deploymentValue.Root, disks)
 	// privatePrepareConfig creates a fresh intent; rebuild it for the current
 	// owner before preparing or committing state.
 	var err error
-	config.Plan, err = Build(config.Resolved, os.Getuid(), nil, nil)
+	config.Plan, err = buildPlan(config.Resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicKey, privateKey := testSSHKeyPair(t)
-	config.Seeds, err = RenderSeeds(config.Resolved, config.Plan, SeedInput{
+	config.Seeds, err = renderSeeds(config.Resolved, config.Plan, seedData{
 		PublicKey:  publicKey,
 		PrivateKey: privateKey,
 		SpecHashes: config.NodeHashes, Generation: map[string]uint64{"meta": 1, "node-1": 1},
@@ -37,7 +37,7 @@ func commitFixture(t *testing.T, disks DiskOps) (Deployment, PrepareConfig, []Pr
 
 func TestCommitPreparedStateAndFinalization(t *testing.T) {
 	deploymentValue, config, outcomes := commitFixture(t, &fakePrivateDisks{})
-	result, err := CommitPrepared(deploymentValue, config, outcomes, "test-version")
+	result, err := commitPrepared(deploymentValue, config, outcomes, "test-version")
 	if err != nil || len(result.Nodes) != 2 || len(result.Failed) != 0 || result.Deployment.Resolved.Network != "private" {
 		t.Fatalf("commit result = %#v, %v", result, err)
 	}
@@ -48,21 +48,21 @@ func TestCommitPreparedStateAndFinalization(t *testing.T) {
 			t.Fatalf("persisted node %s = %#v, %v", node.Node, persisted, err)
 		}
 		journalPath := filepath.Join(filepath.Dir(node.RootDisk), "private-prepare.json")
-		journal, err := ReadPrepareJournal(journalPath)
+		journal, err := readPrepareJournal(journalPath)
 		if err != nil || !journal.StateCommitted {
 			t.Fatalf("committed journal %s = %#v, %v", node.Node, journal, err)
 		}
 	}
 	// State commit is idempotent before the finalizer removes the journal.
-	second, err := CommitPrepared(deploymentValue, config, outcomes, "test-version")
+	second, err := commitPrepared(deploymentValue, config, outcomes, "test-version")
 	if err != nil || len(second.Nodes) != 2 {
 		t.Fatalf("idempotent commit = %#v, %v", second, err)
 	}
 	for _, node := range result.Nodes {
-		if err := FinalizePrepared(deploymentValue, node.Node); err != nil {
+		if err := finalizePrepared(deploymentValue, node.Node); err != nil {
 			t.Fatal(err)
 		}
-		if err := FinalizePrepared(deploymentValue, node.Node); err != nil {
+		if err := finalizePrepared(deploymentValue, node.Node); err != nil {
 			t.Fatalf("repeated finalization: %v", err)
 		}
 		if _, err := os.Lstat(filepath.Join(filepath.Dir(node.RootDisk), "private-prepare.json")); !os.IsNotExist(err) {
@@ -73,7 +73,7 @@ func TestCommitPreparedStateAndFinalization(t *testing.T) {
 
 func TestCommitPreparedPreservesSuccessfulNodeOnPeerFailure(t *testing.T) {
 	deploymentValue, config, outcomes := commitFixture(t, &fakePrivateDisks{failSubstring: "node-1/root.qcow2"})
-	result, err := CommitPrepared(deploymentValue, config, outcomes, "test-version")
+	result, err := commitPrepared(deploymentValue, config, outcomes, "test-version")
 	if err != nil || len(result.Nodes) != 1 || len(result.Failed) != 1 || result.Nodes[0].Node != "meta" || result.Failed[0] != "node-1" {
 		t.Fatalf("partial commit = %#v, %v", result, err)
 	}
@@ -84,7 +84,7 @@ func TestCommitPreparedPreservesSuccessfulNodeOnPeerFailure(t *testing.T) {
 	if _, err := store.ReadNode("node-1"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed peer gained state: %v", err)
 	}
-	partial, err := ReadPrepareJournal(filepath.Join(deploymentValue.Root, "nodes", "node-1", "private-prepare.json"))
+	partial, err := readPrepareJournal(filepath.Join(deploymentValue.Root, "nodes", "node-1", "private-prepare.json"))
 	if err != nil || partial.Prepared || partial.StateCommitted {
 		t.Fatalf("failed peer journal = %#v, %v", partial, err)
 	}

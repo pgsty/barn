@@ -35,7 +35,7 @@ func TestTimeNoDeploymentAndInvalidTimeout(t *testing.T) {
 			t.Fatalf("%v: code %d stdout=%s stderr=%s", test.args, code, &out, &stderr)
 		}
 		if test.code == exitOK {
-			var result timeRun
+			var result linuxvm.TimeRun
 			if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.Message != "no deployment" || stderr.Len() != 0 {
 				t.Fatalf("automatic no-op: stdout=%s stderr=%s err=%v", &out, &stderr, err)
 			}
@@ -103,7 +103,7 @@ func TestTimePreservesStructuredErrorContractAndQuietStderr(t *testing.T) {
 
 func TestRenderTimeFormatsTableWithNTPSourceAndPurgeCleansTimeFiles(t *testing.T) {
 	synced := true
-	runValue := timeRun{
+	runValue := linuxvm.TimeRun{
 		TimeReport: linuxvm.TimeReport{
 			Source: "host",
 			Nodes: []linuxvm.TimeNode{

@@ -26,16 +26,16 @@ func integrationHome(home string) (string, error) {
 	return os.UserHomeDir()
 }
 
-func (m Manager) integrationSnapshot(ctx context.Context) (_ Deployment, _ state.DeploymentState, _ []state.NodeState, returnErr error) {
+func (m Manager) integrationSnapshot(ctx context.Context) (_ deploymentInfo, _ state.DeploymentState, _ []state.NodeState, returnErr error) {
 	deploymentValue, err := m.openDeployment(false)
 	if err != nil {
-		return Deployment{}, state.DeploymentState{}, nil, err
+		return deploymentInfo{}, state.DeploymentState{}, nil, err
 	}
 	// Integrations only read state, which is published atomically: while
 	// another command holds the deployment, read without queueing behind it.
 	deploymentLock, _, err := tryDeploymentLock(deploymentValue.Root, true)
 	if err != nil {
-		return Deployment{}, state.DeploymentState{}, nil, err
+		return deploymentInfo{}, state.DeploymentState{}, nil, err
 	}
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment integration snapshot lock")
@@ -43,15 +43,15 @@ func (m Manager) integrationSnapshot(ctx context.Context) (_ Deployment, _ state
 	return m.integrationSnapshotLocked(deploymentValue)
 }
 
-func (m Manager) integrationSnapshotLocked(deploymentValue Deployment) (Deployment, state.DeploymentState, []state.NodeState, error) {
+func (m Manager) integrationSnapshotLocked(deploymentValue deploymentInfo) (deploymentInfo, state.DeploymentState, []state.NodeState, error) {
 	store := state.Store{Root: deploymentValue.Root}
 	deploymentState, err := store.ReadDeployment()
 	if err != nil {
-		return Deployment{}, state.DeploymentState{}, nil, err
+		return deploymentInfo{}, state.DeploymentState{}, nil, err
 	}
 	selected, err := committedNodeNames(store, deploymentState.Resolved, m.Nodes)
 	if err != nil {
-		return Deployment{}, state.DeploymentState{}, nil, err
+		return deploymentInfo{}, state.DeploymentState{}, nil, err
 	}
 	selectedSet := nodeNameSet(selected)
 	filtered := cloneResolved(deploymentState.Resolved)
@@ -63,14 +63,14 @@ func (m Manager) integrationSnapshotLocked(deploymentValue Deployment) (Deployme
 		}
 		node, err := store.ReadNode(definition.Name)
 		if err != nil {
-			return Deployment{}, state.DeploymentState{}, nil, err
+			return deploymentInfo{}, state.DeploymentState{}, nil, err
 		}
 		expectedHash, hashErr := spec.NodeHash(deploymentState.Resolved, definition.Name)
 		if hashErr != nil || node.SpecHash != expectedHash {
-			return Deployment{}, state.DeploymentState{}, nil, fmt.Errorf("node %s state does not match its resolved node hash", definition.Name)
+			return deploymentInfo{}, state.DeploymentState{}, nil, fmt.Errorf("node %s state does not match its resolved node hash", definition.Name)
 		}
 		if node.SSHPort == 0 || node.Phase == state.Absent {
-			return Deployment{}, state.DeploymentState{}, nil, fmt.Errorf("node %s has no installable SSH endpoint", definition.Name)
+			return deploymentInfo{}, state.DeploymentState{}, nil, fmt.Errorf("node %s has no installable SSH endpoint", definition.Name)
 		}
 		filtered.Nodes = append(filtered.Nodes, cloneNode(definition))
 		nodes = append(nodes, node)
@@ -79,35 +79,14 @@ func (m Manager) integrationSnapshotLocked(deploymentValue Deployment) (Deployme
 	return deploymentValue, deploymentState, nodes, nil
 }
 
-func validateSSHArtifacts(deploymentValue Deployment) (string, string, error) {
+func validateSSHArtifacts(deploymentValue deploymentInfo) (string, string, error) {
 	return sshkeys.ValidateSSHArtifacts(deploymentValue.Root)
 }
 
-// Connections resolves and verifies a selected batch while holding the
-// deployment exclusive lock across the complete snapshot and runtime checks.
-func (m Manager) Connections(ctx context.Context) (_ []Connection, returnErr error) {
-	deploymentValue, err := m.openDeployment(false)
-	if err != nil {
-		return nil, err
-	}
-	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment connections lock")
-	}()
-	deploymentValue, err = m.openDeployment(false)
-	if err != nil {
-		return nil, err
-	}
-	return m.ConnectionsLocked(ctx, deploymentValue, deploymentLock)
-}
-
-// ConnectionsLocked is the non-locking provisioning entrypoint. The caller
+// connectionsLocked is the non-locking provisioning entrypoint. The caller
 // must pass the live exclusive deployment lock token and keep it held for the
 // complete remote operation, preventing lifecycle changes after validation.
-func (m Manager) ConnectionsLocked(ctx context.Context, deploymentValue Deployment, deploymentLock *lock.File) ([]Connection, error) {
+func (m Manager) connectionsLocked(ctx context.Context, deploymentValue deploymentInfo, deploymentLock *lock.File) ([]Connection, error) {
 	if err := deploymentLock.ValidateExclusive(deploymentLockPath(deploymentValue.Root)); err != nil {
 		return nil, fmt.Errorf("connections require the matching exclusive deployment lock: %w", err)
 	}
@@ -126,11 +105,10 @@ func (m Manager) ConnectionsLocked(ctx context.Context, deploymentValue Deployme
 		if node.Phase != state.Running {
 			return nil, notRunningError(node.Node)
 		}
-		identity := process.Identity{PID: node.Process.PID, Executable: node.Process.Executable, Started: node.Process.Started, ArgvHash: node.Process.ArgvHash}
 		if err := lifecycle.ValidateIdentity(ctx, node.Runtime.QMP, node.Node, node.VMUUID); err != nil {
 			return nil, fmt.Errorf("node %s QMP identity does not match: %w", node.Node, err)
 		}
-		if !process.MatchesLive(identity, node.Invocation) {
+		if !process.MatchesLive(processIdentity(node.Process), node.Invocation) {
 			return nil, fmt.Errorf("node %s recorded process identity does not match", node.Node)
 		}
 		connections = append(connections, Connection{

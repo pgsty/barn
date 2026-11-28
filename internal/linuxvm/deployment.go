@@ -17,34 +17,35 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/sshconfig"
 	"github.com/pgsty/barn/internal/state"
 )
 
-// Deployment locates the single global deployment. Its root IS the data root:
+// deploymentInfo locates the single global deployment. Its root IS the data root:
 // state, nodes, keys, and retained disks all live directly under it.
-type Deployment struct {
+type deploymentInfo struct {
 	Root string
 }
 
-func (d Deployment) NodeDir(name string) (string, error) {
+func (d deploymentInfo) NodeDir(name string) (string, error) {
 	return state.Store{Root: d.Root}.NodeDir(name)
 }
 
-func (d Deployment) EnsureNodeDir(name string) (string, error) {
+func (d deploymentInfo) EnsureNodeDir(name string) (string, error) {
 	return state.Store{Root: d.Root}.EnsureNodeDir(name)
 }
 
 // openDeployment resolves the deployment root; with create it also ensures
 // the root and lock directories exist.
-func openDeployment(create bool) (Deployment, error) {
+func openDeployment(create bool) (deploymentInfo, error) {
 	root, err := state.ResolveDataRoot()
 	if err != nil {
-		return Deployment{}, err
+		return deploymentInfo{}, err
 	}
-	value := Deployment{Root: root}
+	value := deploymentInfo{Root: root}
 	if create {
 		if err := (state.Store{Root: root}).EnsureRoot(); err != nil {
-			return Deployment{}, err
+			return deploymentInfo{}, err
 		}
 	}
 	return value, nil
@@ -144,11 +145,8 @@ func lockHolder(path string) string {
 	return fmt.Sprintf("%s (pid %d, since %s)", holder.Command, holder.PID, holder.Started.Local().Format("15:04:05"))
 }
 
-// Open returns the deployment handle without creating or locking anything.
-func Open() (Deployment, error) { return openDeployment(false) }
-
-// AcquireLock takes the deployment lock; the caller must Release it.
-func AcquireLock(ctx context.Context, deployment Deployment, shared bool) (*lock.File, error) {
+// acquireLock takes the deployment lock; the caller must Release it.
+func acquireLock(ctx context.Context, deployment deploymentInfo, shared bool) (*lock.File, error) {
 	return acquireDeploymentLock(ctx, deployment.Root, shared, nil)
 }
 
@@ -156,7 +154,7 @@ func AcquireLock(ctx context.Context, deployment Deployment, shared bool) (*lock
 // deployment state documents. Images stay cached; persistent disks must have
 // been deleted already.
 func (m Manager) PurgeDeployment(ctx context.Context) error {
-	if _, err := m.PurgeKeys(ctx, true); err != nil {
+	if _, err := m.purgeKeys(ctx, true); err != nil {
 		return err
 	}
 	root, err := state.ResolveDataRoot()
@@ -176,9 +174,9 @@ func (m Manager) PurgeDeployment(ctx context.Context) error {
 	return nil
 }
 
-// VerifyResidualPurgeRoot checks whether root exists and is a current-user
+// verifyResidualPurgeRoot checks whether root exists and is a current-user
 // real directory protected from group/world writes before a residual purge.
-func VerifyResidualPurgeRoot(root string) (exists bool, err error) {
+func verifyResidualPurgeRoot(root string) (exists bool, err error) {
 	info, statErr := os.Lstat(root)
 	if errors.Is(statErr, os.ErrNotExist) {
 		return false, nil
@@ -188,9 +186,49 @@ func VerifyResidualPurgeRoot(root string) (exists bool, err error) {
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 != 0 || int(stat.Uid) != os.Geteuid() {
-		return true, fmt.Errorf("deployment root is not a current-user directory protected from group/world writes: %s", root)
+		return true, failure.New(failure.Integrity, fmt.Errorf("deployment root is not a current-user directory protected from group/world writes: %s", root))
 	}
 	return true, nil
+}
+
+// ResidualPurgeResult summarizes a state-less residual purge.
+type ResidualPurgeResult struct {
+	DeletedDisks int
+	SSHConfig    sshconfig.Result
+	SSHError     error
+}
+
+// InspectResidualPurge resolves and validates BARN_HOME before confirming a
+// residual purge when state.json is absent.
+func InspectResidualPurge() (root string, exists bool, err error) {
+	root, err = state.ResolveDataRoot()
+	if err != nil {
+		return "", false, failure.New(failure.Integrity, err)
+	}
+	exists, err = verifyResidualPurgeRoot(root)
+	return root, exists, err
+}
+
+// PurgeResidual deletes strictly inventoried persistent disks, allowlisted
+// keys, residual deployment files, and the Barn SSH config fragment when
+// deployment state.json is already absent.
+func (m Manager) PurgeResidual(ctx context.Context) (ResidualPurgeResult, error) {
+	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing retained persistent disks"})
+	deleted, err := m.DeletePersistent(ctx)
+	if err != nil {
+		return ResidualPurgeResult{}, failure.New(failure.Integrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", err))
+	}
+	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing deployment keys and state"})
+	if err := m.PurgeDeployment(ctx); err != nil {
+		return ResidualPurgeResult{}, fmt.Errorf("purge residual deployment data: %w", err)
+	}
+	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing the SSH client configuration"})
+	sshResult, sshErr := m.RemoveSSHConfig("barn", "")
+	return ResidualPurgeResult{
+		DeletedDisks: len(deleted),
+		SSHConfig:    sshResult,
+		SSHError:     sshErr,
+	}, nil
 }
 
 // DeploymentInUse refuses privileged network teardown while any recorded node
@@ -205,7 +243,7 @@ func DeploymentInUse(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	audit := RuntimeIdentityAuditor(time.Second)
+	audit := runtimeIdentityAuditor(time.Second)
 	for _, name := range names {
 		node, readErr := store.ReadNode(name)
 		if readErr != nil {

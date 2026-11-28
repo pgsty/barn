@@ -74,10 +74,10 @@ func (e *PartialError) Error() string {
 	return message
 }
 
-type Controller struct {
-	Deployment   Deployment
-	Prepare      PrepareConfig
-	Lifecycle    NodeLifecycle
+type vmController struct {
+	Deployment   deploymentInfo
+	Prepare      prepareOptions
+	Lifecycle    nodeLifecycle
 	Concurrency  int
 	ReadyTimeout time.Duration
 	NoWait       bool
@@ -88,15 +88,15 @@ type Controller struct {
 	Progress     activity.Reporter
 }
 
-type CreateResult struct {
-	Prepare []PrepareOutcome `json:"prepare"`
-	Commit  CommitResult     `json:"commit"`
-	Start   []StartOutcome   `json:"start"`
+type createOutcome struct {
+	Prepare []prepareOutcome `json:"prepare"`
+	Commit  commitResult     `json:"commit"`
+	Start   []startOutcome   `json:"start"`
 }
 
-type FailedRollback struct {
+type failedRollback struct {
 	Node   string         `json:"node"`
-	Result RollbackResult `json:"result"`
+	Result rollbackResult `json:"result"`
 }
 
 func newPartialError(failures []NodeFailure, total int) *PartialError {
@@ -105,7 +105,7 @@ func newPartialError(failures []NodeFailure, total int) *PartialError {
 	return &PartialError{Total: total, Failures: ordered}
 }
 
-func startFailures(outcomes []StartOutcome) []NodeFailure {
+func startFailures(outcomes []startOutcome) []NodeFailure {
 	failures := make([]NodeFailure, 0)
 	for _, outcome := range outcomes {
 		if outcome.Error == "" && (outcome.Ready || outcome.ReadinessSkipped) {
@@ -130,7 +130,7 @@ func startFailures(outcomes []StartOutcome) []NodeFailure {
 	return failures
 }
 
-func createFailures(result CreateResult) []NodeFailure {
+func createFailures(result createOutcome) []NodeFailure {
 	failed := make(map[string]NodeFailure)
 	for _, outcome := range result.Prepare {
 		if outcome.Error != "" {
@@ -152,8 +152,8 @@ func createFailures(result CreateResult) []NodeFailure {
 	return failures
 }
 
-func (controller Controller) CreateAndStart(ctx context.Context) (_ CreateResult, returnErr error) {
-	result := CreateResult{}
+func (controller vmController) CreateAndStart(ctx context.Context) (_ createOutcome, returnErr error) {
+	result := createOutcome{}
 	if controller.Deployment.Root == "" || controller.Prepare.DeploymentRoot != controller.Deployment.Root || controller.Lifecycle == nil || controller.Version == "" {
 		return result, fmt.Errorf("controller deployment, prepare, lifecycle, or version is incomplete")
 	}
@@ -180,7 +180,7 @@ func (controller Controller) CreateAndStart(ctx context.Context) (_ CreateResult
 		})
 	}
 	controller.Progress.Report(activity.Event{Phase: "prepare", Message: fmt.Sprintf("Preparing disks and cloud-init for %d node(s)", len(createNames))})
-	result.Prepare = PrepareSelected(ctx, controller.Prepare, createNames, controller.Concurrency)
+	result.Prepare = prepareSelected(ctx, controller.Prepare, createNames, controller.Concurrency)
 	for _, outcome := range result.Prepare {
 		if outcome.Error == "" {
 			continue
@@ -190,9 +190,9 @@ func (controller Controller) CreateAndStart(ctx context.Context) (_ CreateResult
 			Message: "preparation failed: " + outcome.Error, Done: true,
 		})
 	}
-	controller.Progress.Report(activity.Event{Phase: "prepare", Message: fmt.Sprintf("Prepared %d of %d node(s)", len(PreparedNames(result.Prepare)), len(createNames)), Done: true})
+	controller.Progress.Report(activity.Event{Phase: "prepare", Message: fmt.Sprintf("Prepared %d of %d node(s)", len(preparedNames(result.Prepare)), len(createNames)), Done: true})
 	controller.Progress.Report(activity.Event{Phase: "commit", Message: "Committing prepared node state"})
-	result.Commit, err = CommitPrepared(controller.Deployment, controller.Prepare, result.Prepare, controller.Version)
+	result.Commit, err = commitPrepared(controller.Deployment, controller.Prepare, result.Prepare, controller.Version)
 	for _, name := range result.Commit.Failed {
 		controller.Progress.Report(activity.Event{
 			Phase: "guest-ready", Node: name, Address: addresses[name], State: "prepare failed",
@@ -206,7 +206,7 @@ func (controller Controller) CreateAndStart(ctx context.Context) (_ CreateResult
 		return result, newPartialError(createFailures(result), len(createNames))
 	}
 	for _, node := range result.Commit.Nodes {
-		if err := FinalizePrepared(controller.Deployment, node.Node); err != nil {
+		if err := finalizePrepared(controller.Deployment, node.Node); err != nil {
 			return result, errors.Join(err, finalizePreparedNodes(controller.Deployment, result.Commit.Nodes))
 		}
 	}
@@ -238,7 +238,7 @@ func (controller Controller) CreateAndStart(ctx context.Context) (_ CreateResult
 			startMessage = fmt.Sprintf("Starting %d node(s) without waiting for guest readiness", len(startNames))
 		}
 		controller.Progress.Report(activity.Event{Phase: "guest-ready", Message: startMessage})
-		result.Start, err = StartPrepared(ctx, StartConfig{
+		result.Start, err = startPrepared(ctx, startOptions{
 			Deployment: controller.Deployment, Lifecycle: controller.Lifecycle,
 			Nodes: startNames, NodeAddresses: addresses, Concurrency: controller.Concurrency, ReadyTimeout: controller.ReadyTimeout, NoWait: controller.NoWait,
 			SetupRuntime: controller.SetupRuntime, Progress: controller.Progress,
@@ -261,23 +261,23 @@ func (controller Controller) CreateAndStart(ctx context.Context) (_ CreateResult
 	return result, nil
 }
 
-func RollbackFailedPrepares(deploymentValue Deployment, result CreateResult, apply bool) ([]FailedRollback, error) {
-	rollbacks := make([]FailedRollback, 0)
+func rollbackFailedPrepares(deploymentValue deploymentInfo, result createOutcome, apply bool) ([]failedRollback, error) {
+	rollbacks := make([]failedRollback, 0)
 	for _, outcome := range result.Prepare {
 		if outcome.Error == "" {
 			continue
 		}
-		rollback, err := RollbackPrepared(deploymentValue, outcome.Node, apply)
+		rollback, err := rollbackPrepared(deploymentValue, outcome.Node, apply)
 		if err != nil {
 			return rollbacks, err
 		}
-		rollbacks = append(rollbacks, FailedRollback{Node: outcome.Node, Result: rollback})
+		rollbacks = append(rollbacks, failedRollback{Node: outcome.Node, Result: rollback})
 	}
 	return rollbacks, nil
 }
 
-func rollbackCreateFailure(deploymentValue Deployment, result CreateResult, operationErr error) error {
-	rollbacks, err := RollbackFailedPrepares(deploymentValue, result, true)
+func rollbackCreateFailure(deploymentValue deploymentInfo, result createOutcome, operationErr error) error {
+	rollbacks, err := rollbackFailedPrepares(deploymentValue, result, true)
 	if err != nil {
 		return fmt.Errorf("%w; requested failed-prepare rollback also failed: %v", operationErr, err)
 	}

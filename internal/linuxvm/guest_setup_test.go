@@ -32,7 +32,7 @@ func TestGuestRepairOwnsItsDeadline(t *testing.T) {
 func TestGuestSetupErrorRetainsCauseWithoutEncodedPayload(t *testing.T) {
 	command := &execx.CommandError{Binary: "ssh", Args: []string{strings.Repeat("encoded-script", 1000)}, ExitCode: 1, Stderr: "guest setup already running"}
 	err := guestSetupError(command)
-	var typed *GuestSetupError
+	var typed *guestSetupErr
 	if !errors.As(err, &typed) || !strings.Contains(err.Error(), command.Stderr) || len(err.Error()) > 250 {
 		t.Fatalf("bad error: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestUpReportsDisappearedControlKeyWithoutFailingManagementSSH(t *testing.T)
 	}
 	node := state.NodeState{Node: "meta", VMUUID: "fixture", Generation: 1, SpecHash: strings.Repeat("a", 64), SSHPort: 2222}
 	runner := &setupRetryRunner{node: node, controlKeyMissing: true}
-	lifecycle := NativeLifecycle{RetryGuestSetup: true, Resolved: privateResolved(), VM: vm.Lifecycle{Runner: runner, SSHUser: "dba"}, PrivateKey: key, KnownHosts: key + ".known", SSHPath: "ssh"}
+	lifecycle := nativeLifecycle{RetryGuestSetup: true, Resolved: privateResolved(), VM: vm.Lifecycle{Runner: runner, SSHUser: "dba"}, PrivateKey: key, KnownHosts: key + ".known", SSHPath: "ssh"}
 	warnings, err := lifecycle.WaitReady(context.Background(), node, time.Second)
 	if err != nil || len(warnings) != 1 || warnings[0].Stage != "control-ssh" {
 		t.Fatalf("missing control key was hidden or blocked management SSH: %+v %v", warnings, err)
@@ -114,7 +114,7 @@ func TestUpRetriesOnlyIncompleteGuestSetup(t *testing.T) {
 			if scenario == "limited" || scenario == "start" {
 				runner.warnings = []state.GuestWarning{{Stage: "shares", Detail: "read-only"}}
 			}
-			lifecycle := NativeLifecycle{RetryGuestSetup: scenario != "start", Resolved: privateResolved(), VM: vm.Lifecycle{Runner: runner, SSHUser: "dba"}, PrivateKey: key, KnownHosts: key + ".known", SSHPath: "ssh"}
+			lifecycle := nativeLifecycle{RetryGuestSetup: scenario != "start", Resolved: privateResolved(), VM: vm.Lifecycle{Runner: runner, SSHUser: "dba"}, PrivateKey: key, KnownHosts: key + ".known", SSHPath: "ssh"}
 			warnings, err := lifecycle.WaitReady(context.Background(), node, time.Second)
 			if err != nil {
 				t.Fatal(err)

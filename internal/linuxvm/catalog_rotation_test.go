@@ -17,7 +17,7 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-func retiredImageFixture(t *testing.T, pinned bool) (StartConfig, spec.Resolved, []state.NodeState) {
+func retiredImageFixture(t *testing.T, pinned bool) (startOptions, spec.Resolved, []state.NodeState) {
 	t.Helper()
 	fixture, nodes := preparedStartFixture(t)
 	t.Setenv("BARN_HOME", fixture.Deployment.Root)
@@ -57,14 +57,14 @@ func TestChangedDefaultImageDoesNotReuseCommittedInheritedImage(t *testing.T) {
 	}
 	lookedUp := false
 	manager := Manager{
-		LookupImage: func(_ context.Context, alias, arch string) (image.Entry, error) {
+		lookupImageFn: func(_ context.Context, alias, arch string) (image.Entry, error) {
 			lookedUp = true
 			if alias != "d13" {
 				t.Fatalf("looked up image %q", alias)
 			}
 			return image.Entry{Alias: alias, Release: "current", Arch: arch, Boot: "uefi"}, nil
 		},
-		ResolveImage: func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
+		resolveImageFn: func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
 			return image.Entry{}, "", image.Metadata{}, errors.New("unexpected image download")
 		},
 	}
@@ -74,7 +74,7 @@ func TestChangedDefaultImageDoesNotReuseCommittedInheritedImage(t *testing.T) {
 	}
 }
 
-func assertCatalogOperationsPreserveFiles(t *testing.T, fixture StartConfig, nodes []state.NodeState) func() {
+func assertCatalogOperationsPreserveFiles(t *testing.T, fixture startOptions, nodes []state.NodeState) func() {
 	t.Helper()
 	paths := []string{filepath.Join(fixture.Deployment.Root, "state.json"), filepath.Join(fixture.Deployment.Root, "base.qcow2")}
 	for _, node := range nodes {
@@ -112,11 +112,11 @@ func TestPlanAndReloadUseCommittedImagesAfterCatalogRotation(t *testing.T) {
 			fixture, resolved, nodes := retiredImageFixture(t, pinned)
 			defer assertCatalogOperationsPreserveFiles(t, fixture, nodes)()
 			manager := privateShareCapabilityManager(t, fixture, &rejectingPrivateShareRunner{})
-			manager.LookupImage = func(context.Context, string, string) (image.Entry, error) {
+			manager.lookupImageFn = func(context.Context, string, string) (image.Entry, error) {
 				t.Error("unchanged nodes consulted the active catalog")
 				return image.Entry{}, errors.New("retired release")
 			}
-			manager.ResolveImage = func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
+			manager.resolveImageFn = func(context.Context, string, string) (image.Entry, string, image.Metadata, error) {
 				t.Error("unchanged nodes tried to download an image")
 				return image.Entry{}, "", image.Metadata{}, errors.New("unexpected download")
 			}
@@ -126,7 +126,7 @@ func TestPlanAndReloadUseCommittedImagesAfterCatalogRotation(t *testing.T) {
 				if err != nil || plan.Action != "start" || len(plan.Create) != 0 || strings.Join(plan.Images, ",") != "u24@test/arm64" {
 					t.Fatalf("selected=%v: plan=%#v, %v", selected, plan, err)
 				}
-				if _, _, err := manager.preflightBoot(context.Background(), resolved, nil); err != nil {
+				if _, _, _, err := manager.preflightBoot(context.Background(), resolved, nil); err != nil {
 					t.Fatalf("existing-node preflight: %v", err)
 				}
 			}
@@ -154,15 +154,15 @@ func TestCatalogRotationResolvesOnlyAddedNodes(t *testing.T) {
 	defer assertCatalogOperationsPreserveFiles(t, fixture, nodes)()
 	resolved.Nodes = append(resolved.Nodes, spec.Node{Name: "node-2", Image: "u24", Address: "10.10.10.12", CPUs: 1, Memory: 2 * spec.GiB, RootDisk: 8 * spec.GiB})
 	manager := privateShareCapabilityManager(t, fixture, &rejectingPrivateShareRunner{})
-	manager.DialSSHAddress = planFixtureManager(t).DialSSHAddress
-	manager.LookupImage = func(_ context.Context, alias, arch string) (image.Entry, error) {
+	manager.dialSSHAddressFn = planFixtureManager(t).dialSSHAddressFn
+	manager.lookupImageFn = func(_ context.Context, alias, arch string) (image.Entry, error) {
 		if alias != "u24" {
 			t.Fatalf("looked up retired peer image %q", alias)
 		}
 		return image.Entry{Alias: alias, Release: "current", Arch: arch, Boot: "uefi"}, nil
 	}
 	downloadFailure := errors.New("new image download unavailable")
-	manager.ResolveImage = func(_ context.Context, alias, _ string) (image.Entry, string, image.Metadata, error) {
+	manager.resolveImageFn = func(_ context.Context, alias, _ string) (image.Entry, string, image.Metadata, error) {
 		if alias != "u24" {
 			t.Fatalf("downloaded retired peer image %q", alias)
 		}
@@ -196,7 +196,7 @@ func TestRetiredImagesStillRequireCatalogForNewOrReplacedNodes(t *testing.T) {
 			defer assertCatalogOperationsPreserveFiles(t, fixture, nodes)()
 			manager := privateShareCapabilityManager(t, fixture, &rejectingPrivateShareRunner{})
 			retired := errors.New("requested release is absent from the active catalog")
-			manager.LookupImage = func(context.Context, string, string) (image.Entry, error) {
+			manager.lookupImageFn = func(context.Context, string, string) (image.Entry, error) {
 				return image.Entry{}, retired
 			}
 			switch scenario {
@@ -231,9 +231,9 @@ func TestCatalogRotationStillChecksCommittedBootCompatibility(t *testing.T) {
 		}
 	}
 	manager := planFixtureManager(t)
-	manager.NativeProfile = func() (platform.Profile, error) { return platform.Resolve("linux", "amd64") }
+	manager.nativeProfileFn = func() (platform.Profile, error) { return platform.Resolve("linux", "amd64") }
 	retired := errors.New("committed image is absent from the active catalog")
-	manager.LookupImage = func(_ context.Context, alias, arch string) (image.Entry, error) {
+	manager.lookupImageFn = func(_ context.Context, alias, arch string) (image.Entry, error) {
 		return image.Entry{}, retired
 	}
 	plan, err := manager.Plan(context.Background(), resolved)
@@ -241,7 +241,7 @@ func TestCatalogRotationStillChecksCommittedBootCompatibility(t *testing.T) {
 		t.Fatalf("existing BIOS plan=%#v, %v", plan, err)
 	}
 	resolved.Nodes = append(resolved.Nodes, spec.Node{Name: "node-2", Image: "u24", Address: "10.10.10.12", CPUs: 1, Memory: 2 * spec.GiB, RootDisk: 8 * spec.GiB})
-	manager.LookupImage = func(_ context.Context, alias, arch string) (image.Entry, error) {
+	manager.lookupImageFn = func(_ context.Context, alias, arch string) (image.Entry, error) {
 		if alias != "u24" {
 			t.Fatalf("looked up unexpected image %q", alias)
 		}

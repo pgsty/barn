@@ -13,18 +13,18 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-func controllerFixture(t *testing.T, disks DiskOps, lifecycle NodeLifecycle) Controller {
+func controllerFixture(t *testing.T, disks diskOps, lifecycle nodeLifecycle) vmController {
 	t.Helper()
 	root := t.TempDir()
-	deploymentValue := Deployment{Root: root}
+	deploymentValue := deploymentInfo{Root: root}
 	prepare := privatePrepareConfig(t, deploymentValue.Root, disks)
 	var err error
-	prepare.Plan, err = Build(prepare.Resolved, os.Getuid(), nil, nil)
+	prepare.Plan, err = buildPlan(prepare.Resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicKey, privateKey := testSSHKeyPair(t)
-	prepare.Seeds, err = RenderSeeds(prepare.Resolved, prepare.Plan, SeedInput{
+	prepare.Seeds, err = renderSeeds(prepare.Resolved, prepare.Plan, seedData{
 		PublicKey:  publicKey,
 		PrivateKey: privateKey,
 		SpecHashes: prepare.NodeHashes, Generation: map[string]uint64{"meta": 1, "node-1": 1},
@@ -32,7 +32,7 @@ func controllerFixture(t *testing.T, disks DiskOps, lifecycle NodeLifecycle) Con
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Controller{
+	return vmController{
 		Deployment: deploymentValue,
 		Prepare:    prepare, Lifecycle: lifecycle, Concurrency: 2, ReadyTimeout: time.Second,
 		SetupRuntime: func(string) error { return nil }, Version: "test-version",
@@ -87,7 +87,7 @@ func TestControllerCreateAndStartReturnsTypedPartialAndKeepsSuccess(t *testing.T
 	if _, err := (state.Store{Root: controller.Deployment.Root}).ReadNode("node-1"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed node gained stable state: %v", err)
 	}
-	dryRun, err := RollbackFailedPrepares(controller.Deployment, result, false)
+	dryRun, err := rollbackFailedPrepares(controller.Deployment, result, false)
 	if err != nil || len(dryRun) != 1 || dryRun[0].Node != "node-1" {
 		t.Fatalf("failed rollback dry run = %#v, %v", dryRun, err)
 	}

@@ -14,7 +14,7 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-type CommitResult struct {
+type commitResult struct {
 	Deployment state.DeploymentState `json:"deployment"`
 	Nodes      []state.NodeState     `json:"nodes"`
 	Failed     []string              `json:"failed,omitempty"`
@@ -90,7 +90,7 @@ func ensureDeploymentState(store state.Store, desired state.DeploymentState) err
 	return store.WriteDeployment(desired)
 }
 
-func stateForArtifacts(config PrepareConfig, deploymentValue Deployment, artifacts NodeArtifacts, journal PrepareJournal, version string, now time.Time) (state.NodeState, error) {
+func stateForArtifacts(config prepareOptions, deploymentValue deploymentInfo, artifacts nodeArtifacts, journal prepareJournal, version string, now time.Time) (state.NodeState, error) {
 	definition, ok := nodeSpec(config.Resolved, artifacts.Name)
 	if !ok {
 		return state.NodeState{}, fmt.Errorf("resolved spec has no node %s", artifacts.Name)
@@ -136,28 +136,28 @@ func stateForArtifacts(config PrepareConfig, deploymentValue Deployment, artifac
 	}, nil
 }
 
-// CommitPrepared makes the prepared transaction durable. It takes no context on
+// commitPrepared makes the prepared transaction durable. It takes no context on
 // purpose: a commit interrupted between two node writes would leave the
 // deployment half-recorded, so this phase always runs to completion and reports
 // per-node outcomes instead of accepting cancellation.
-func CommitPrepared(deploymentValue Deployment, config PrepareConfig, outcomes []PrepareOutcome, version string) (CommitResult, error) {
+func commitPrepared(deploymentValue deploymentInfo, config prepareOptions, outcomes []prepareOutcome, version string) (commitResult, error) {
 	if deploymentValue.Root != config.DeploymentRoot || version == "" {
-		return CommitResult{}, errors.New("commit config/version identity mismatch")
+		return commitResult{}, errors.New("commit config/version identity mismatch")
 	}
 	now := config.now()
 	deploymentState := desiredDeploymentState(config.Resolved, config.SpecHash, version, now)
 	store := state.Store{Root: deploymentValue.Root}
 	if err := ensureDeploymentState(store, deploymentState); err != nil {
-		return CommitResult{}, err
+		return commitResult{}, err
 	}
-	result := CommitResult{Deployment: deploymentState, Nodes: []state.NodeState{}}
+	result := commitResult{Deployment: deploymentState, Nodes: []state.NodeState{}}
 	for _, outcome := range outcomes {
 		if outcome.Error != "" || outcome.Artifacts == nil {
 			result.Failed = append(result.Failed, outcome.Node)
 			continue
 		}
 		artifacts := *outcome.Artifacts
-		journal, err := ReadPrepareJournal(artifacts.Journal)
+		journal, err := readPrepareJournal(artifacts.Journal)
 		if err != nil {
 			return result, err
 		}
@@ -187,13 +187,13 @@ func CommitPrepared(deploymentValue Deployment, config PrepareConfig, outcomes [
 	return result, nil
 }
 
-func FinalizePrepared(deploymentValue Deployment, node string) error {
+func finalizePrepared(deploymentValue deploymentInfo, node string) error {
 	nodeDir, err := deploymentValue.NodeDir(node)
 	if err != nil {
 		return err
 	}
 	journalPath := filepath.Join(nodeDir, "private-prepare.json")
-	journal, err := ReadPrepareJournal(journalPath)
+	journal, err := readPrepareJournal(journalPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// A committed journal may already have been finalized by a retry
@@ -225,10 +225,10 @@ func FinalizePrepared(deploymentValue Deployment, node string) error {
 	return fsutil.SyncDir(nodeDir)
 }
 
-func finalizePreparedNodes(deploymentValue Deployment, nodes []state.NodeState) error {
+func finalizePreparedNodes(deploymentValue deploymentInfo, nodes []state.NodeState) error {
 	var returnErr error
 	for _, node := range nodes {
-		returnErr = errors.Join(returnErr, FinalizePrepared(deploymentValue, node.Node))
+		returnErr = errors.Join(returnErr, finalizePrepared(deploymentValue, node.Node))
 	}
 	return returnErr
 }

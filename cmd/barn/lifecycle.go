@@ -759,17 +759,9 @@ func runPurgeCommand(parent context.Context, ask bool, parallelism *int, stderr 
 		return commandOutcome{}, newCommandError(exitIntegrity, fmt.Errorf("read deployment state for purge: %w", err))
 	}
 
-	root, rootErr := state.ResolveDataRoot()
-	if rootErr != nil {
-		return commandOutcome{}, newCommandError(exitIntegrity, rootErr)
-	}
-	rootExists, verifyErr := linuxvm.VerifyResidualPurgeRoot(root)
+	root, rootExists, verifyErr := linuxvm.InspectResidualPurge()
 	if verifyErr != nil {
-		code := exitIntegrity
-		if !rootExists {
-			code = exitRuntime
-		}
-		return commandOutcome{}, newCommandError(code, verifyErr)
+		return commandOutcome{}, newCommandError(exitRuntime, verifyErr)
 	}
 	if !rootExists {
 		status := linuxvm.Status{Message: "no deployment to purge; image cache and host network remain installed"}
@@ -788,30 +780,22 @@ func runPurgeCommand(parent context.Context, ask bool, parallelism *int, stderr 
 	progressItem := startLifecycleProgress(ctx, stderr, "purge")
 	defer func() { progressItem.Stop(returnErr) }()
 	manager := linuxvm.Manager{BarnVersion: version.Version, Progress: progressItem.Report}
-	progressItem.Report(activity.Event{Phase: "purge", Message: "Removing retained persistent disks"})
-	deleted, deleteErr := manager.DeletePersistent(ctx)
-	if deleteErr != nil {
-		return commandOutcome{}, newCommandError(exitIntegrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", deleteErr))
+	residual, purgeErr := manager.PurgeResidual(ctx)
+	if purgeErr != nil {
+		return commandOutcome{}, newCommandError(exitRuntime, purgeErr)
 	}
-	progressItem.Report(activity.Event{Phase: "purge", Message: "Removing deployment keys and state"})
-	if purgeErr := manager.PurgeDeployment(ctx); purgeErr != nil {
-		return commandOutcome{}, newCommandError(exitRuntime, fmt.Errorf("purge residual deployment data: %w", purgeErr))
-	}
-
-	progressItem.Report(activity.Event{Phase: "purge", Message: "Removing the SSH client configuration"})
-	sshResult, sshErr := manager.RemoveSSHConfig("barn", "")
-	status := linuxvm.Status{Message: fmt.Sprintf("purged residual deployment data and %d persistent data disk(s); image cache and host network remain installed", len(deleted))}
-	result := lifecycleResult{Status: status, SSHConfig: &sshResult}
-	if sshErr != nil {
-		result.Warnings = append(result.Warnings, sshIntegrationWarning("remove", sshErr))
+	status := linuxvm.Status{Message: fmt.Sprintf("purged residual deployment data and %d persistent data disk(s); image cache and host network remain installed", residual.DeletedDisks)}
+	result := lifecycleResult{Status: status, SSHConfig: &residual.SSHConfig}
+	if residual.SSHError != nil {
+		result.Warnings = append(result.Warnings, sshIntegrationWarning("remove", residual.SSHError))
 	}
 	return commandOutcome{payload: result, text: func(stdout, _ io.Writer) error {
 		printItemResult(stdout, "deployment", "purged", status.Message)
 		textResult := result
 		textResult.Message = ""
 		printLifecycleResult(stdout, "purge", textResult, false)
-		if sshResult.Changed {
-			textField(stdout, 6, "ssh", fmt.Sprintf("%s %s", sshResult.Action, sshResult.Fragment))
+		if residual.SSHConfig.Changed {
+			textField(stdout, 6, "ssh", fmt.Sprintf("%s %s", residual.SSHConfig.Action, residual.SSHConfig.Fragment))
 		}
 		return nil
 	}}, nil

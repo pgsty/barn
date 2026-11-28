@@ -67,7 +67,7 @@ func TestRuntimeIdentityAuditorQMPFirstAuthority(t *testing.T) {
 	node := auditNodeFixture()
 	node.Runtime = state.RuntimePaths{Directory: directory, QMP: filepath.Join(directory, "qmp.sock"), PIDFile: filepath.Join(directory, "qemu.pid")}
 	serveQMPIdentity(t, node.Runtime.QMP, node.Node, node.VMUUID)
-	observation, err := RuntimeIdentityAuditor(time.Second)(context.Background(), node)
+	observation, err := runtimeIdentityAuditor(time.Second)(context.Background(), node)
 	if err != nil || !observation.Live || observation.Authority != "qmp" {
 		t.Fatalf("QMP observation = %#v, %v", observation, err)
 	}
@@ -81,7 +81,7 @@ func TestRuntimeIdentityAuditorDeadAndUnverifiedPID(t *testing.T) {
 	if err := os.WriteFile(node.Runtime.PIDFile, []byte("999999\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	auditor := RuntimeIdentityAuditor(100 * time.Millisecond)
+	auditor := runtimeIdentityAuditor(100 * time.Millisecond)
 	observation, err := auditor(context.Background(), node)
 	if err != nil || observation.Live || observation.Authority != "dead" {
 		t.Fatalf("dead observation = %#v, %v", observation, err)
@@ -96,7 +96,7 @@ func TestRuntimeIdentityAuditorDeadAndUnverifiedPID(t *testing.T) {
 
 func TestRuntimeIdentityAuditorNodeWithoutRuntimeIsDead(t *testing.T) {
 	t.Parallel()
-	observation, err := RuntimeIdentityAuditor(time.Second)(context.Background(), auditNodeFixture())
+	observation, err := runtimeIdentityAuditor(time.Second)(context.Background(), auditNodeFixture())
 	if err != nil || observation.Live || observation.Authority != "dead" {
 		t.Fatalf("runtime-less observation = %#v, %v", observation, err)
 	}

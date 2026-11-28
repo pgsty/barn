@@ -13,7 +13,7 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-func openPrivateNodeShares(value Deployment, sharesByNode map[string][]spec.Share, node state.NodeState) (*hostshare.Bundle, error) {
+func openPrivateNodeShares(value deploymentInfo, sharesByNode map[string][]spec.Share, node state.NodeState) (*hostshare.Bundle, error) {
 	shares := append([]spec.Share(nil), sharesByNode[node.Node]...)
 	bundle, err := hostshare.Open(value.Root, shares)
 	if err != nil {
@@ -67,7 +67,7 @@ func validatePrivateInheritedLayout(node state.NodeState, prefixFiles, shareFile
 	return nil
 }
 
-func selectedShareSources(value Deployment, resolved spec.Resolved, names []string) error {
+func selectedShareSources(value deploymentInfo, resolved spec.Resolved, names []string) error {
 	selected := nodeNameSet(names)
 	for _, node := range resolved.Nodes {
 		if len(selected) != 0 {
@@ -84,7 +84,7 @@ func selectedShareSources(value Deployment, resolved spec.Resolved, names []stri
 
 // Destructive lifecycle actions must prove that the replacement can reopen
 // its sources before stopping or deleting the current VM.
-func selectedShareAccess(value Deployment, resolved spec.Resolved, names []string) error {
+func selectedShareAccess(value deploymentInfo, resolved spec.Resolved, names []string) error {
 	for _, node := range resolvedNodeSelection(resolved, names).Nodes {
 		bundle, err := hostshare.Open(value.Root, node.Shares)
 		if err != nil {
@@ -183,4 +183,23 @@ func privateCloudShares(shares []spec.Share) []cloudinit.Share {
 		result = append(result, cloudinit.Share{Tag: spec.ShareTag(share), Guest: share.Guest, Readonly: share.Readonly})
 	}
 	return result
+}
+
+// preflightShares verifies host-share sources, QEMU 9p device support, and
+// real directory access before any lifecycle stop or destroy mutation.
+func (m Manager) preflightShares(ctx context.Context, deploymentValue deploymentInfo, store state.Store, persisted, requested spec.Resolved, selected []string, extraBinary string) error {
+	if err := selectedShareSources(deploymentValue, requested, selected); err != nil {
+		return err
+	}
+	shareBinaries, err := selectedShareInvocationBinaries(store, persisted, selected)
+	if err != nil {
+		return err
+	}
+	if extraBinary != "" && selectedHasShares(requested, selected) {
+		shareBinaries = append(shareBinaries, extraBinary)
+	}
+	if err := validatePrivateShareDeviceHelp(ctx, m.runner(), shareBinaries); err != nil {
+		return err
+	}
+	return selectedShareAccess(deploymentValue, requested, selected)
 }

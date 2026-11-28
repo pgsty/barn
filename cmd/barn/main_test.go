@@ -285,10 +285,11 @@ func TestProvisionAcceptsLongTimeoutAndHighParallelism(t *testing.T) {
 }
 
 func TestProvisionConnectionExitClassifiesSSHArtifactIntegrity(t *testing.T) {
-	if code := provisionConnectionExit(&sshkeys.SSHArtifactError{Err: errors.New("unsafe fixture")}); code != exitIntegrity {
-		t.Fatalf("SSH artifact error exit = %d", code)
+	_, _, artifactErr := sshkeys.ValidateSSHArtifacts(t.TempDir())
+	if code := newCommandError(exitRuntime, artifactErr).exitCode(); code != exitIntegrity {
+		t.Fatalf("SSH artifact error exit = %d (err=%v)", code, artifactErr)
 	}
-	if code := provisionConnectionExit(errors.New("runtime identity mismatch")); code != exitRuntime {
+	if code := newCommandError(exitRuntime, errors.New("runtime identity mismatch")).exitCode(); code != exitRuntime {
 		t.Fatalf("runtime error exit = %d", code)
 	}
 }

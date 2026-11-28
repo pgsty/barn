@@ -42,7 +42,7 @@ func reconcileControlHashes(root string) error {
 		if node.SpecHash != oldHash {
 			continue
 		}
-		if err := FinalizePrepared(Deployment{Root: root}, node.Node); err != nil {
+		if err := finalizePrepared(deploymentInfo{Root: root}, node.Node); err != nil {
 			return err
 		}
 		if node.GuestSpecHash == "" {
