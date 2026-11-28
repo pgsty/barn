@@ -18,7 +18,7 @@ func TestReadableNetworkInstallationIncludesProtectedState(t *testing.T) {
 	for status, want := range map[string]bool{
 		"exact": true, "protected": true, "absent": false, "partial": false, "invalid": false,
 	} {
-		if got := readableNetworkInstallation(status); got != want {
+		if got := netpreflight.ReadableInstallation(status); got != want {
 			t.Errorf("status=%q got=%t want=%t", status, got, want)
 		}
 	}

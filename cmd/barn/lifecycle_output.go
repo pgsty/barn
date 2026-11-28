@@ -10,6 +10,7 @@ import (
 
 	"github.com/pgsty/barn/internal/config"
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/linuxvm"
 	"github.com/pgsty/barn/internal/state"
 )
@@ -325,7 +326,7 @@ func inventoryFlag(source string) string {
 			source = relative
 		}
 	}
-	return " -f " + shellQuote(source)
+	return " -f " + fsutil.ShellQuote(source)
 }
 
 func lifecycleNodeCommand(action, source string, nodes []string, options ...lifecycleRetryOptions) string {
@@ -341,7 +342,7 @@ func lifecycleNodeCommand(action, source string, nodes []string, options ...life
 			command += lifecycleOverrideFlags(option)
 		}
 		if readsConfig && action != "resize" && option.Repository != "" {
-			command += " --repo " + shellQuote(option.Repository)
+			command += " --repo " + fsutil.ShellQuote(option.Repository)
 		}
 		if lifecycleSupportsParallelism(action) && option.Parallelism != nil {
 			command += fmt.Sprintf(" --parallel %d", *option.Parallelism)
@@ -354,7 +355,7 @@ func lifecycleNodeCommand(action, source string, nodes []string, options ...life
 		}
 	}
 	for _, node := range nodes {
-		command += " " + shellQuote(node)
+		command += " " + fsutil.ShellQuote(node)
 	}
 	return command
 }

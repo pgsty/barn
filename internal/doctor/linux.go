@@ -61,8 +61,11 @@ func protectedLinuxStateDir() bool {
 	return ok && statistics.Uid == 0
 }
 
-func (p Probe) linuxPrivateChecks(ctx context.Context) []Check {
-	checks := make([]Check, 0, 5)
+// linuxHostNetworkChecks returns the Linux host prerequisites shared by
+// `barn doctor` and `barn network status` (distribution family, active network
+// manager, and qemu-bridge-helper).
+func (p Probe) linuxHostNetworkChecks(ctx context.Context) []Check {
+	checks := make([]Check, 0, 3)
 	osRelease, err := os.ReadFile("/etc/os-release")
 	if err != nil || len(osRelease) > 64<<10 {
 		checks = append(checks, Check{Name: "linux-family", Status: Error, Evidence: "cannot read /etc/os-release", Fix: "make /etc/os-release a readable file under 64 KiB"})
@@ -98,6 +101,14 @@ func (p Probe) linuxPrivateChecks(ctx context.Context) []Check {
 		checks = append(checks, Check{Name: "bridge-helper", Status: Error, Evidence: "qemu-bridge-helper was not found in /usr/lib/qemu or /usr/libexec", Fix: "run barn setup, or reinstall the distribution QEMU packages"})
 	} else {
 		checks = append(checks, helperCheck(helperPath, family))
+	}
+	return checks
+}
+
+func (p Probe) linuxPrivateChecks(ctx context.Context) []Check {
+	checks := p.linuxHostNetworkChecks(ctx)
+	if len(checks) == 1 && checks[0].Name == "linux-family" && checks[0].Status == Error {
+		return checks
 	}
 
 	ipBinary, ipErr := p.lookPath("ip")

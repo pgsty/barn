@@ -88,6 +88,27 @@ func NativePath() (string, error) {
 	}
 }
 
+// HasOwnedBlock reports whether target (or the native hosts file when empty)
+// currently contains a valid marker-delimited Barn block.
+func HasOwnedBlock(target string) (bool, error) {
+	if target == "" {
+		var err error
+		target, err = NativePath()
+		if err != nil {
+			return false, err
+		}
+	}
+	data, _, err := secureRead(target, maxHostsBytes)
+	if err != nil {
+		return false, err
+	}
+	blocks, err := parseBlocks(data)
+	if err != nil {
+		return false, err
+	}
+	return len(blocks) > 0, nil
+}
+
 func markers() (string, string) {
 	return "# barn:begin", "# barn:end"
 }

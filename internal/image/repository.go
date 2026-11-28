@@ -26,6 +26,17 @@ var (
 	MirrorRepositoryURL  = ChinaRepositoryURL
 )
 
+// EnvRepository returns the trimmed BARN_REPO environment override, if set.
+func EnvRepository() string {
+	return strings.TrimSpace(os.Getenv("BARN_REPO"))
+}
+
+// HasExplicitRepository reports whether --repo, --mirror, or BARN_REPO
+// overrides the built-in global default repository.
+func HasExplicitRepository(repository string, mirror bool) bool {
+	return strings.TrimSpace(repository) != "" || mirror || EnvRepository() != ""
+}
+
 // ResolveRepository applies --repo > --mirror > BARN_REPO > the global
 // default. The boolean result records whether the default was overridden,
 // which lets the catalog verifier retain the existing custom-repository policy.
@@ -37,7 +48,7 @@ func ResolveRepository(repository string, mirror bool) (string, bool, error) {
 		explicit = true
 	}
 	if repository == "" {
-		repository = strings.TrimSpace(os.Getenv("BARN_REPO"))
+		repository = EnvRepository()
 		explicit = repository != ""
 	}
 	if repository == "" {

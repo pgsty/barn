@@ -16,6 +16,7 @@ import (
 	"github.com/pgsty/barn/internal/config"
 	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/hostconfig"
 	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/linuxvm"
@@ -360,7 +361,7 @@ func runSSHConfig(parent context.Context, options sshConfigOptions, nodes []stri
 	// marker-owned fragment and Include. This keeps rollback available
 	// after resolved state or node artifacts are gone.
 	if options.Remove {
-		result, err := removeSSHConfigFragment(options.Name)
+		result, err := (linuxvm.Manager{BarnVersion: version.Version}).RemoveSSHConfig(options.Name, "")
 		if err != nil {
 			return commandOutcome{}, classifySSHConfigFailure(result, err)
 		}
@@ -385,14 +386,6 @@ func runSSHConfig(parent context.Context, options sshConfigOptions, nodes []stri
 		bestEffortf(stdout, "%s", text)
 		return nil
 	}}, nil
-}
-
-func removeSSHConfigFragment(name string) (sshconfig.Result, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return sshconfig.Result{}, err
-	}
-	return sshconfig.Remove(home, name)
 }
 
 type sshConfigFailurePayload struct {
@@ -447,12 +440,12 @@ func runHosts(parent context.Context, action string, apply bool, configPath stri
 	debugf(stderr, "hosts action=%s entries=%d apply=%t", action, len(entries), apply)
 	// Reading /etc/hosts needs no privilege: plan first, and on a terminal
 	// without --yes show the plan and ask once.
-	confirm := !apply && interactiveTextSession(stderr) && !structuredOutput(stderr)
+	confirm := !apply && interactiveTextSession(stderr)
 	next := ""
 	if !confirm {
 		next = "barn hosts " + action
 		if configPath != "" {
-			next += " -f " + shellQuote(configPath)
+			next += " -f " + fsutil.ShellQuote(configPath)
 		}
 		next += " --yes"
 	}

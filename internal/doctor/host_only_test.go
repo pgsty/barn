@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/pgsty/barn/internal/platform"
 )
 
 func TestHostSetupChecksDoNotInspectUnrelatedDeploymentState(t *testing.T) {
@@ -34,4 +36,19 @@ func TestHostSetupChecksDoNotInspectUnrelatedDeploymentState(t *testing.T) {
 		}
 	}
 	t.Fatal("full doctor lost deployment diagnostics")
+}
+
+func TestNetworkHostChecksNeverRunAcceleratorSmoke(t *testing.T) {
+	t.Parallel()
+	probe := Probe{
+		LookPath: func(name string) (string, error) { return "", &exec.Error{Name: name, Err: exec.ErrNotFound} },
+		AcceleratorSmoke: func(context.Context, string, platform.Profile) (string, error) {
+			t.Fatal("NetworkHostChecks invoked QEMU accelerator smoke test")
+			return "", nil
+		},
+	}
+	osName, arch, _ := probe.NetworkHostChecks(context.Background())
+	if osName == "" || arch == "" {
+		t.Fatalf("missing host identity: os=%q arch=%q", osName, arch)
+	}
 }

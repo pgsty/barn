@@ -209,13 +209,7 @@ func (p Probe) Run(ctx context.Context) Report {
 	}
 
 	if profile.OS == "linux" {
-		file, openErr := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
-		if openErr != nil {
-			add(Check{Name: "kvm", Status: Error, Evidence: openErr.Error(), Fix: "enable KVM and grant the invoking user read/write access to /dev/kvm"})
-		} else {
-			_ = file.Close()
-			add(Check{Name: "kvm", Status: OK, Evidence: "/dev/kvm is readable and writable"})
-		}
+		add(kvmCheck())
 	}
 
 	if sshPath, sshErr := p.lookPath("ssh"); sshErr != nil {
@@ -237,6 +231,34 @@ func (p Probe) Run(ctx context.Context) Report {
 		add(markClass(networkPreflightChecks(ctx, profile, netpreflight.Probe{Runner: p.runner()}), ClassNetwork)...)
 	}
 	return report
+}
+
+func kvmCheck() Check {
+	file, openErr := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+	if openErr != nil {
+		return Check{Name: "kvm", Status: Error, Evidence: openErr.Error(), Fix: "enable KVM and grant the invoking user read/write access to /dev/kvm"}
+	}
+	_ = file.Close()
+	return Check{Name: "kvm", Status: OK, Evidence: "/dev/kvm is readable and writable"}
+}
+
+// NetworkHostChecks runs only the host checks relevant to `barn network status`
+// (KVM access and Linux bridge prerequisites) without running QEMU capability
+// probes, the native accelerator boot smoke test, or duplicate preflight.
+func (p Probe) NetworkHostChecks(ctx context.Context) (string, string, []Check) {
+	if runtime.GOOS != "linux" {
+		return runtime.GOOS, runtime.GOARCH, nil
+	}
+	checks := make([]Check, 0, 4)
+	add := func(check Check) {
+		checks = append(checks, check)
+		p.reportCheck(check)
+	}
+	add(kvmCheck())
+	for _, check := range p.linuxHostNetworkChecks(ctx) {
+		add(check)
+	}
+	return runtime.GOOS, runtime.GOARCH, checks
 }
 
 func (p Probe) checking(name, message string) {

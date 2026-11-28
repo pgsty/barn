@@ -200,7 +200,7 @@ func runInit(options initOptions) (commandOutcome, error) {
 		textField(stdout, 10, "file", target)
 		next := "barn up"
 		if options.Output != "" {
-			next += " -f " + shellQuote(options.Output)
+			next += " -f " + fsutil.ShellQuote(options.Output)
 		}
 		textField(stdout, 10, "next", next)
 		return nil
@@ -300,7 +300,7 @@ func runValidate(options lifecycleOptions) (commandOutcome, error) {
 		rows[1][1] = "warning"
 	}
 	warnings = append(warnings, imageWarnings...)
-	result := validateResult{Resources: resourceInputSources(file.Resources, options.vmInputs, nil), Valid: true, Source: source, SpecHash: hash, Resolved: resolved, Warnings: warnings}
+	result := validateResult{Resources: resourceInputSources(file.Resources, options.Sources, nil), Valid: true, Source: source, SpecHash: hash, Resolved: resolved, Warnings: warnings}
 	elapsed := time.Since(started)
 	return commandOutcome{payload: result, text: func(stdout, stderr io.Writer) error {
 		printValidationResult(stdout, rows, elapsed, true)

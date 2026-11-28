@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
@@ -36,13 +37,15 @@ type PurgeReport struct {
 // node artifacts or disks must be destroyed before keys can be purged.
 type PurgeStateError struct{ Reason string }
 
-func (e *PurgeStateError) Error() string { return "refuse key purge: " + e.Reason }
+func (e *PurgeStateError) Error() string               { return "refuse key purge: " + e.Reason }
+func (e *PurgeStateError) FailureClass() failure.Class { return failure.Conflict }
 
 // PurgeIntegrityError reports a path, ownership, or mode invariant that makes
 // deletion unsafe.
 type PurgeIntegrityError struct{ Reason string }
 
-func (e *PurgeIntegrityError) Error() string { return "key purge integrity check failed: " + e.Reason }
+func (e *PurgeIntegrityError) Error() string               { return "key purge integrity check failed: " + e.Reason }
+func (e *PurgeIntegrityError) FailureClass() failure.Class { return failure.Integrity }
 
 func purgeIntegrity(reason string, args ...any) error {
 	return &PurgeIntegrityError{Reason: fmt.Sprintf(reason, args...)}

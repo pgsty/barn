@@ -9,6 +9,7 @@ import (
 
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/lock"
 	netpreflight "github.com/pgsty/barn/internal/network/preflight"
@@ -25,6 +26,9 @@ type hostPreflightFunc func(context.Context, platform.Profile, *spec.PrivateNetw
 type networkPreflightFunc func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report
 
 type NetworkPreflightError struct{ Report netpreflight.Report }
+
+func (e *NetworkPreflightError) FailureClass() failure.Class { return e.Report.FailureClass() }
+func (e *NetworkPreflightError) FailureReason() string       { return "network_preflight" }
 
 func (e *NetworkPreflightError) Error() string {
 	for _, finding := range e.Report.Findings {

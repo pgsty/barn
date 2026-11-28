@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/failure"
 	darwinnet "github.com/pgsty/barn/internal/network/darwin"
 	netpreflight "github.com/pgsty/barn/internal/network/preflight"
 	"github.com/pgsty/barn/internal/network/subnet"
@@ -20,8 +21,9 @@ type CapabilityError struct {
 	Cause  error
 }
 
-func (e *CapabilityError) Error() string { return e.Reason }
-func (e *CapabilityError) Unwrap() error { return e.Cause }
+func (e *CapabilityError) Error() string               { return e.Reason }
+func (e *CapabilityError) Unwrap() error               { return e.Cause }
+func (e *CapabilityError) FailureClass() failure.Class { return failure.Capability }
 
 func expectedPrivateLayout(expected *spec.PrivateNetwork) (subnet.Layout, error) {
 	if expected == nil {

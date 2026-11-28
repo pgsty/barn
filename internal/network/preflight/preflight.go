@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"sort"
 
+	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/network/subnet"
 )
 
@@ -103,10 +104,33 @@ type Report struct {
 	ExitCode     int          `json:"exit_code"`
 }
 
+// ReadableInstallation reports whether status describes an installed network
+// whose CIDR can be trusted for read-only inspection or reuse.
+func ReadableInstallation(status string) bool {
+	return status == "exact" || status == "protected"
+}
+
+// FailureClass maps the report's highest-priority failure onto Barn's closed
+// failure taxonomy.
+func (report Report) FailureClass() failure.Class {
+	switch report.ExitCode {
+	case 7:
+		return failure.Integrity
+	case 6:
+		return failure.Resource
+	case 4:
+		return failure.Conflict
+	case 3:
+		return failure.Capability
+	default:
+		return ""
+	}
+}
+
 // Repair is limited to an intact installation of this exact network. Conflicts
 // and uncertain ownership still require the caller to resolve the finding.
 func (report Report) CanRepair() bool {
-	if (report.Installation.Status != "exact" && report.Installation.Status != "protected") || report.Installation.CIDR != report.CIDR {
+	if !ReadableInstallation(report.Installation.Status) || report.Installation.CIDR != report.CIDR {
 		return false
 	}
 	repair := false

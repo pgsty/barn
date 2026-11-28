@@ -23,6 +23,28 @@ func TestClassifyWalksJoinedErrors(t *testing.T) {
 	}
 }
 
+type typedClassifiedErr struct {
+	class  Class
+	reason string
+}
+
+func (e typedClassifiedErr) Error() string         { return "typed error" }
+func (e typedClassifiedErr) FailureClass() Class   { return e.class }
+func (e typedClassifiedErr) FailureReason() string { return e.reason }
+
+func TestClassifyTypedErrorsAndOuterOverrides(t *testing.T) {
+	inner := typedClassifiedErr{class: Capability, reason: "network_preflight"}
+	class, reason, next := Classify(WithNext(fmt.Errorf("wrapped: %w", inner), "barn setup"))
+	if class != Capability || reason != "network_preflight" || next != "barn setup" {
+		t.Fatalf("Classify typed = %q %q %q", class, reason, next)
+	}
+	outer := New(Conflict, inner).Because("override")
+	class, reason, _ = Classify(outer)
+	if class != Conflict || reason != "override" {
+		t.Fatalf("outer override = %q %q", class, reason)
+	}
+}
+
 func TestUnclassifiedAndMessage(t *testing.T) {
 	if class, _, _ := Classify(errors.New("x")); class != "" {
 		t.Fatalf("unclassified error got %q", class)

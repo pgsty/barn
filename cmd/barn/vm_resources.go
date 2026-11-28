@@ -23,7 +23,7 @@ func compactSpec(cpu int, memory int64) string {
 	return strconv.Itoa(cpu) + "c" + strconv.FormatFloat(float64(memory/(1<<20))/1024, 'f', -1, 64) + "g"
 }
 
-func resourceInputSources(resources []config.ResourceResolution, input vmInputs, nodes []string) []config.ResourceResolution {
+func resourceInputSources(resources []config.ResourceResolution, inputSources map[string]string, nodes []string) []config.ResourceResolution {
 	var result []config.ResourceResolution
 	for _, resource := range resources {
 		if len(nodes) != 0 && !slices.Contains(nodes, resource.Node) {
@@ -33,7 +33,7 @@ func resourceInputSources(resources []config.ResourceResolution, input vmInputs,
 		if resource.Sources == nil {
 			resource.Sources = make(map[string]string)
 		}
-		for key, source := range input.Sources {
+		for key, source := range inputSources {
 			resource.Sources[key] = source
 		}
 		result = append(result, resource)
@@ -63,7 +63,7 @@ func applyStateResources(resolved spec.Resolved, nodes []string, input vmInputs)
 		node.CPUs, node.Memory, node.RootDisk = int(value.EffectiveCPU), value.EffectiveMemory, value.Disk
 		resources = append(resources, value)
 	}
-	return resolved, resourceInputSources(resources, input, nodes), nil
+	return resolved, resourceInputSources(resources, input.Sources, nodes), nil
 }
 
 func printSpecificationTable(out io.Writer, resolved spec.Resolved, nodes []string) {
@@ -88,40 +88,6 @@ func printResourceCalculations(out io.Writer, resources []config.ResourceResolut
 			compactSpec(int(resource.CPU), resource.Memory), resource.Scale, compactSpec(int(resource.EffectiveCPU), resource.EffectiveMemory),
 			resource.Sources["cpu"], resource.Sources["mem"], resource.Sources["scale"]))
 	}
-}
-
-func sameResourceBases(left, right []config.ResourceResolution) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	byName := make(map[string]config.ResourceResolution)
-	for _, value := range left {
-		byName[value.Node] = value
-	}
-	for _, value := range right {
-		other, ok := byName[value.Node]
-		if !ok || other.CPU != value.CPU || other.Memory != value.Memory || other.Scale != value.Scale || other.Disk != value.Disk {
-			return false
-		}
-	}
-	return true
-}
-
-func templateResourceOverrides(resources []config.ResourceResolution) config.ResourceOverrides {
-	if len(resources) == 0 {
-		return config.ResourceOverrides{}
-	}
-	first := resources[0]
-	return config.ResourceOverrides{CPU: &first.CPU, Memory: &first.Memory, Scale: &first.Scale, Disk: &first.Disk}
-}
-
-func templateVMInputs(resources []config.ResourceResolution, image, arch string) vmInputs {
-	input := vmInputs{Image: image, Arch: arch}
-	if len(resources) != 0 {
-		first := resources[0]
-		input.CPU, input.Mem, input.Scale, input.Disk = strconv.FormatInt(first.CPU, 10), strconv.FormatInt(first.Memory, 10)+"B", strconv.FormatInt(first.Scale, 10), strconv.FormatInt(first.Disk, 10)+"B"
-	}
-	return input
 }
 
 func printResourceOverrides(out io.Writer, input vmInputs) {

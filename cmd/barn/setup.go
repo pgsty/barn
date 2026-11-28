@@ -24,7 +24,6 @@ import (
 	darwinnet "github.com/pgsty/barn/internal/network/darwin"
 	linuxnet "github.com/pgsty/barn/internal/network/linux"
 	netpreflight "github.com/pgsty/barn/internal/network/preflight"
-	"github.com/pgsty/barn/internal/network/subnet"
 	setuphost "github.com/pgsty/barn/internal/setup"
 	"github.com/pgsty/barn/internal/spec"
 	"golang.org/x/term"
@@ -64,21 +63,6 @@ type setupResult struct {
 	Next              string                      `json:"next"`
 	NextArgv          []string                    `json:"next_argv"`
 	Resolution        string                      `json:"resolution,omitempty"`
-}
-
-type setupSelection struct {
-	Inputs          vmInputs
-	Profile         string
-	Image           string
-	Arch            string
-	Resolved        spec.Resolved
-	File            config.File
-	ConfigData      []byte
-	OriginalConfig  []byte
-	ConfigPath      string
-	Generated       bool
-	Publish         bool
-	ExplicitNetwork bool
 }
 
 type setupCLIOptions struct {
@@ -122,305 +106,6 @@ func (options setupCLIOptions) arguments(profileName string) []string {
 		arguments = append(arguments, "--yes")
 	}
 	return arguments
-}
-
-func loadSetupFile(path string) (config.File, spec.Resolved, error) {
-	absolute, err := fsutil.UserPath(path, "")
-	if err != nil {
-		return config.File{}, spec.Resolved{}, err
-	}
-	file, err := config.LoadPath(absolute)
-	if err != nil {
-		return config.File{}, spec.Resolved{}, err
-	}
-	resolved, err := file.Resolve()
-	return file, resolved, err
-}
-
-func generatedSetupProfile(name, cidr, target string, input vmInputs) (setupSelection, error) {
-	input, err := input.resolve(false, true)
-	if err != nil {
-		return setupSelection{}, failure.New(failure.Usage, err)
-	}
-	data, err := config.TemplateWithOptions(name, cidr, input.templateOptions())
-	if err != nil {
-		return setupSelection{}, err
-	}
-	file, err := config.ParseInventory(data)
-	if err != nil {
-		return setupSelection{}, err
-	}
-	resolved, err := file.Resolve()
-	if err != nil {
-		return setupSelection{}, err
-	}
-	return setupSelection{
-		Profile: name, Image: file.Nodes[0].Image, Arch: file.Arch, Inputs: input, Resolved: resolved, File: file,
-		ConfigData: data, ConfigPath: target, Generated: true, Publish: true,
-		ExplicitNetwork: cidr != "",
-	}, nil
-}
-
-func resolvedHash(value spec.Resolved) (string, error) { return spec.Hash(value) }
-
-func reconcileGeneratedTarget(selection setupSelection) (setupSelection, error) {
-	info, err := os.Stat(selection.ConfigPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return selection, nil
-	}
-	if err != nil {
-		return selection, err
-	}
-	if !info.Mode().IsRegular() {
-		return selection, fmt.Errorf("%s is not a regular file; setup will not write through it", selection.ConfigPath)
-	}
-	existingFile, existingResolved, err := loadSetupFile(selection.ConfigPath)
-	if err != nil {
-		return selection, fmt.Errorf("existing configuration is invalid and was preserved: %w", err)
-	}
-	wantedHash, err := resolvedHash(selection.Resolved)
-	if err != nil {
-		return selection, err
-	}
-	existingHash, err := resolvedHash(existingResolved)
-	if err != nil {
-		return selection, err
-	}
-	if wantedHash != existingHash || !sameResourceBases(existingFile.Resources, selection.File.Resources) {
-		return selection, failure.New(failure.Conflict, fmt.Errorf("existing %s differs from the %s template and was kept", selection.ConfigPath, selection.Profile)).Then(fmt.Sprintf("barn setup -f %s, or run setup in another directory", shellQuote(selection.ConfigPath)))
-	}
-	selection.File = existingFile
-	selection.Resolved = existingResolved
-	selection.Publish = false
-	// Once the file exists it is user-owned input. Setup may reuse it but must
-	// never auto-rebase it while solving a host-network conflict.
-	selection.Generated = false
-	return selection, nil
-}
-
-// discoverSetupConfig returns the first existing discovery-name path in cwd.
-func discoverSetupConfig(cwd string) (string, error) {
-	for _, name := range config.DiscoveryNames {
-		candidate := filepath.Join(cwd, name)
-		info, err := os.Stat(candidate)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		if !info.Mode().IsRegular() {
-			return "", fmt.Errorf("configuration is not a regular file: %s", candidate)
-		}
-		return candidate, nil
-	}
-	return "", nil
-}
-
-func resolveSetupSelectionInputs(profileName, filePath, cidr string, input vmInputs, cwd string) (setupSelection, error) {
-	target := filepath.Join(cwd, "barn.yml")
-	if filePath != "" && profileName != "" {
-		return setupSelection{}, failure.New(failure.Usage, errors.New("setup accepts either a lab template or -f, not both"))
-	}
-	if filePath != "" && input.any() {
-		return setupSelection{}, failure.New(failure.Usage, errors.New("--image/--arch and resource flags apply only to a generated lab template; edit the existing inventory instead"))
-	}
-	if filePath != "" && cidr != "" {
-		return setupSelection{}, failure.New(failure.Usage, errors.New("--cidr cannot change the network of an existing inventory; edit its addresses instead"))
-	}
-	if filePath != "" {
-		absolute, err := fsutil.UserPath(filePath, "")
-		if err != nil {
-			return setupSelection{}, err
-		}
-		file, resolved, err := loadSetupFile(absolute)
-		if err != nil {
-			return setupSelection{}, err
-		}
-		return setupSelection{Resolved: resolved, File: file, ConfigPath: absolute}, nil
-	}
-	discovered, err := discoverSetupConfig(cwd)
-	if err != nil {
-		return setupSelection{}, err
-	}
-	if discovered != "" && profileName == "" {
-		if input.any() {
-			return setupSelection{}, failure.New(failure.Usage, errors.New("--image/--arch and resource flags apply only to a generated lab template; pass a template name or edit the discovered inventory"))
-		}
-		if cidr != "" {
-			return setupSelection{}, errors.New("--cidr cannot silently rebase the discovered configuration; edit the file as one coordinated change")
-		}
-		file, resolved, err := loadSetupFile(discovered)
-		if err != nil {
-			return setupSelection{}, err
-		}
-		selection := setupSelection{Resolved: resolved, File: file, ConfigPath: discovered}
-		return recognizeDefaultSetupTemplate(selection), nil
-	}
-	if profileName == "" {
-		profileName = "meta"
-	}
-	if !config.ValidTemplate(profileName) {
-		return setupSelection{}, failure.New(failure.Usage, fmt.Errorf("unknown lab template %q; available: %s", profileName, strings.Join(config.TemplateNames(), ", ")))
-	}
-	if discovered != "" {
-		// Repeating `barn setup <template>` over the file it generated is
-		// idempotent; a different existing configuration is preserved.
-		target = discovered
-	}
-	input, err = input.resolve(true, true)
-	if err != nil {
-		return setupSelection{}, failure.New(failure.Usage, err)
-	}
-	selection, err := generatedSetupProfile(profileName, cidr, target, input)
-	if err != nil {
-		return setupSelection{}, err
-	}
-	return reconcileGeneratedTarget(selection)
-}
-
-func (selection *setupSelection) rebaseGenerated(cidr string) error {
-	if !selection.Generated || selection.ExplicitNetwork {
-		return errors.New("setup selection cannot be automatically rebased")
-	}
-	rebased, err := generatedSetupProfile(selection.Profile, cidr, selection.ConfigPath, selection.Inputs)
-	if err != nil {
-		return err
-	}
-	rebased.ExplicitNetwork = false
-	if len(selection.OriginalConfig) > 0 {
-		rebased.OriginalConfig = selection.OriginalConfig
-		*selection = rebased
-		return nil
-	}
-	resolved, err := reconcileGeneratedTarget(rebased)
-	if err != nil {
-		return err
-	}
-	*selection = resolved
-	return nil
-}
-
-func setupAddresses(selection setupSelection) []string {
-	addresses := make([]string, 0, len(selection.Resolved.Nodes))
-	for _, node := range selection.Resolved.Nodes {
-		if node.Address != "" {
-			addresses = append(addresses, node.Address)
-		}
-	}
-	return linuxvm.FilterRecordedAddresses(addresses)
-}
-
-func inspectSetupNetwork(ctx context.Context, selection setupSelection, runner execx.Runner) (netpreflight.Report, error) {
-	if selection.Resolved.Private == nil {
-		return netpreflight.Report{}, errors.New("the inventory has no Barn network")
-	}
-	layout, err := subnet.Parse(selection.Resolved.Private.CIDR)
-	if err != nil {
-		return netpreflight.Report{}, err
-	}
-	return netpreflight.Run(ctx, netpreflight.Request{
-		OS: runtime.GOOS, Arch: runtime.GOARCH, Purpose: netpreflight.Install,
-		Layout: layout, Addresses: setupAddresses(selection),
-	}, netpreflight.Probe{Runner: runner}), nil
-}
-
-func reusableInstalledNetwork(report netpreflight.Report) string {
-	status := report.Installation.Status
-	if (status == "exact" || status == "protected") && report.Installation.CIDR != "" && report.Installation.Healthy {
-		return report.Installation.CIDR
-	}
-	return ""
-}
-
-var setupNetworkCandidates = []string{
-	"172.31.251.0/24",
-	"172.31.252.0/24",
-	"192.168.250.0/24",
-	"192.168.251.0/24",
-}
-
-func selectSetupNetwork(ctx context.Context, selection *setupSelection, runner execx.Runner) (netpreflight.Report, error) {
-	report, err := inspectSetupNetwork(ctx, *selection, runner)
-	if err != nil {
-		return report, err
-	}
-	if report.Ready {
-		return report, nil
-	}
-	if !selection.Generated || selection.ExplicitNetwork {
-		return report, nil
-	}
-	if installed := reusableInstalledNetwork(report); installed != "" {
-		if err := selection.rebaseGenerated(installed); err != nil {
-			return report, err
-		}
-		return inspectSetupNetwork(ctx, *selection, runner)
-	}
-	if report.Installation.Status != "" && report.Installation.Status != "absent" {
-		return report, nil
-	}
-	for _, candidate := range setupNetworkCandidates {
-		if candidate == report.CIDR {
-			continue
-		}
-		original := *selection
-		if err := selection.rebaseGenerated(candidate); err != nil {
-			*selection = original
-			continue
-		}
-		candidateReport, candidateErr := inspectSetupNetwork(ctx, *selection, runner)
-		if candidateErr == nil && candidateReport.Ready {
-			return candidateReport, nil
-		}
-		*selection = original
-	}
-	return report, nil
-}
-
-func constrainSetupNetworkMode(report netpreflight.Report, requested string, explicit bool) (netpreflight.Report, string) {
-	if report.OS != "darwin" {
-		return report, "bridge"
-	}
-	effective := requested
-	installed := report.Installation.Status == "exact" || report.Installation.Status == "protected"
-	if !installed || report.Installation.Mode == "" {
-		return report, effective
-	}
-	if !explicit {
-		return report, report.Installation.Mode
-	}
-	if report.Installation.Mode == requested {
-		return report, requested
-	}
-	report.Findings = append(report.Findings, netpreflight.Finding{
-		Code: "installation.mode_mismatch", Severity: netpreflight.Error, Class: netpreflight.State,
-		Evidence: fmt.Sprintf("installed=%s requested=%s", report.Installation.Mode, requested),
-		Fix:      fmt.Sprintf("rerun setup without --mode to reuse %s, or stop the deployment, uninstall the owned network, then rerun with --mode %s", report.Installation.Mode, requested),
-	})
-	report.Ready = false
-	if report.ExitCode < exitConflict {
-		report.ExitCode = exitConflict
-	}
-	return report, effective
-}
-
-func setupFindingError(report netpreflight.Report) error {
-	lines := make([]string, 0, len(report.Findings)+1)
-	for _, finding := range report.Findings {
-		if finding.Severity != netpreflight.Error {
-			continue
-		}
-		line := finding.Evidence
-		if finding.Fix != "" {
-			line += "; fix: " + finding.Fix
-		}
-		lines = append(lines, line)
-	}
-	if len(lines) == 0 {
-		lines = append(lines, "the Barn network is not ready")
-	}
-	return errors.New(strings.Join(lines, "\n"))
 }
 
 // errSetupNeedsYes is automation forgetting the flag, not a person declining:
@@ -485,21 +170,8 @@ func runSetupCommands(ctx context.Context, commands []setuphost.Command, base ex
 	return changed, false, nil
 }
 
-func setupNeedsNetworkInstall(report netpreflight.Report) bool {
-	return report.Installation.Status == "" || report.Installation.Status == "absent" || report.CanRepair()
-}
-
-func networkRepairNeedsRestart(report netpreflight.Report) bool {
-	for _, finding := range report.Findings {
-		if finding.Severity == netpreflight.Error && finding.Code != "installation.log_directory" {
-			return true
-		}
-	}
-	return false
-}
-
 func applySetupNetwork(ctx context.Context, mode, repo string, report netpreflight.Report, base execx.Runner, sudo *setuphost.SudoSession, stderr io.Writer) (setupStep, bool, error) {
-	if !setupNeedsNetworkInstall(report) {
+	if !setuphost.NeedsNetworkInstall(report) {
 		tickf(stderr, "Network %s is already installed", report.CIDR)
 		return setupStep{Name: "network", Status: "ready", Detail: report.CIDR}, false, nil
 	}
@@ -520,7 +192,7 @@ func applySetupNetwork(ctx context.Context, mode, repo string, report netpreflig
 			progressItem := startProgress(ctx, stderr, "Restoring the Barn network")
 			defer progressItem.Stop(nil)
 			executor := darwinnet.Executor{User: base, Root: setuphost.RootRunner(base)}
-			if err := executor.Repair(ctx, mode, report.CIDR, networkRepairNeedsRestart(report)); err != nil {
+			if err := executor.Repair(ctx, mode, report.CIDR, setuphost.NetworkRepairNeedsRestart(report)); err != nil {
 				return setupStep{}, !errors.Is(err, darwinnet.ErrNoHostChanges), err
 			}
 			return setupStep{Name: "network", Status: "repaired", Detail: report.CIDR, Changed: true}, false, nil
@@ -686,11 +358,11 @@ func verifySetup(ctx context.Context, private bool) ([]doctor.Check, error) {
 	return report.Checks, nil
 }
 
-func setupMutating(plan setuphost.DependencyPlan, selection setupSelection, report *netpreflight.Report) bool {
+func setupMutating(plan setuphost.DependencyPlan, selection setuphost.Selection, report *netpreflight.Report) bool {
 	if len(plan.Commands) > 0 || selection.Publish {
 		return true
 	}
-	return report != nil && setupNeedsNetworkInstall(*report)
+	return report != nil && setuphost.NeedsNetworkInstall(*report)
 }
 
 // setupNodesSummary renders "1 node: meta @ 10.10.10.10" or
@@ -710,49 +382,17 @@ func setupNodesSummary(resolved spec.Resolved) string {
 	}
 }
 
-// setupNetworkAction is what setup will do with the network: install, repair,
-// reuse installed, or blocked. Without a report (dependencies first) it installs.
-func setupNetworkAction(report *netpreflight.Report) string {
-	switch {
-	case report == nil:
-		return "install"
-	case report.CanRepair():
-		return "repair"
-	case !report.Ready:
-		return "blocked"
-	case setupNeedsNetworkInstall(*report):
-		return "install"
-	default:
-		return "reuse installed"
-	}
-}
-
-// darwinSocketVMNetSource names where a fresh macOS network install gets
-// socket_vmnet, in the order installSetupDarwinNetwork tries them.
-func darwinSocketVMNetSource() string {
-	switch {
-	case os.Getenv("BARN_VMNET_ARCHIVE") != "":
-		return "BARN_VMNET_ARCHIVE"
-	case setuphost.SocketVMNetCached(runtime.GOARCH):
-		return "cache"
-	}
-	if _, ok := (darwinnet.HomebrewProbe{}).Brew(); ok {
-		return "homebrew"
-	}
-	return "download"
-}
-
 // printSetupPlan tells the user exactly what will happen, which parts need
 // root and why, and where any download would come from — before the single
 // confirmation prompt.
-func printSetupPlan(stderr io.Writer, plan setuphost.DependencyPlan, selection setupSelection, report *netpreflight.Report, dryRun bool) {
+func printSetupPlan(stderr io.Writer, plan setuphost.DependencyPlan, selection setuphost.Selection, report *netpreflight.Report, dryRun bool) {
 	printSpecificationTable(stderr, selection.Resolved, nil)
-	printResourceCalculations(stderr, resourceInputSources(selection.File.Resources, selection.Inputs, nil))
-	networkAction := setupNetworkAction(report)
+	printResourceCalculations(stderr, resourceInputSources(selection.File.Resources, selection.TemplateOptions.Resources.Sources, nil))
+	networkAction := setuphost.NetworkAction(report)
 	networkInstall := networkAction == "install" || networkAction == "repair"
 	source := ""
 	if networkAction == "install" && runtime.GOOS == "darwin" {
-		source = darwinSocketVMNetSource()
+		source = setuphost.DarwinSocketVMNetSource(runtime.GOARCH)
 	}
 	sudoFor := make([]string, 0, 2)
 	for _, command := range plan.Commands {
@@ -917,9 +557,7 @@ func failSetupRendered(result *setupResult, code int, failure error) (commandOut
 	return commandOutcome{}, err
 }
 
-func shellQuote(argument string) string { return fsutil.ShellQuote(argument) }
-
-func setupNextCommand(selection setupSelection, cwd string) (string, []string) {
+func setupNextCommand(selection setuphost.Selection, cwd string) (string, []string) {
 	arguments := []string{"barn", "up"}
 	discoverable := false
 	for _, name := range config.DiscoveryNames {
@@ -957,14 +595,14 @@ func setupApplyCommand(arguments []string, format outputFormat, verbose bool) (s
 func formatSetupCommand(arguments []string) (string, []string) {
 	quoted := make([]string, len(arguments))
 	for index, argument := range arguments {
-		quoted[index] = shellQuote(argument)
+		quoted[index] = fsutil.ShellQuote(argument)
 	}
 	return strings.Join(quoted, " "), arguments
 }
 
 type setupSession struct {
 	result       *setupResult
-	selection    *setupSelection
+	selection    *setuphost.Selection
 	options      setupCLIOptions
 	base         execx.Runner
 	sudo         *setuphost.SudoSession
@@ -995,11 +633,11 @@ func (s *setupSession) recordStep(steps ...setupStep) {
 // chooseNetwork selects the network the inventory will use (a fresh default
 // template may move off a taken /24) and records it in result.
 func (s *setupSession) chooseNetwork(ctx context.Context) (netpreflight.Report, error) {
-	report, err := selectSetupNetwork(ctx, s.selection, s.base)
+	report, err := setuphost.SelectNetwork(ctx, s.selection, s.base, linuxvm.FilterRecordedAddresses)
 	if err != nil {
 		return report, err
 	}
-	report, s.networkMode = constrainSetupNetworkMode(report, s.options.Mode, s.options.ModeExplicit)
+	report, s.networkMode = setuphost.ConstrainNetworkMode(report, s.options.Mode, s.options.ModeExplicit)
 	s.result.Network, s.result.NetworkMode = &report, s.networkMode
 	if s.selection.Resolved.Private != nil {
 		s.result.NetworkCIDR = s.selection.Resolved.Private.CIDR
@@ -1009,7 +647,7 @@ func (s *setupSession) chooseNetwork(ctx context.Context) (netpreflight.Report, 
 
 // blockedNetwork records a network that setup cannot install or repair.
 func (s *setupSession) blockedNetwork(report netpreflight.Report) (int, error) {
-	err := setupFindingError(report)
+	err := setuphost.FindingError(report)
 	s.result.Blocked = true
 	s.result.Resolution = err.Error()
 	s.result.Next = "fix the network conflict, then rerun barn setup"
@@ -1107,11 +745,11 @@ func (s *setupSession) applyNetworkPhase(ctx context.Context, repository, planne
 	s.recordStep(step)
 	s.result.Changed = s.result.Changed || step.Changed
 	s.working("verify", "verifying installed network")
-	finalReport, finalErr := inspectSetupNetwork(ctx, *s.selection, s.base)
-	finalReport, _ = constrainSetupNetworkMode(finalReport, s.networkMode, true)
+	finalReport, finalErr := setuphost.InspectNetwork(ctx, *s.selection, s.base, linuxvm.FilterRecordedAddresses)
+	finalReport, _ = setuphost.ConstrainNetworkMode(finalReport, s.networkMode, true)
 	if finalErr != nil || !finalReport.Ready || !finalReport.Installation.Healthy {
 		if finalErr == nil {
-			finalErr = setupFindingError(finalReport)
+			finalErr = setuphost.FindingError(finalReport)
 		}
 		_, failErr := failSetup(s.result, exitRuntime, fmt.Errorf("verify the Barn network: %w", finalErr))
 		return failErr
@@ -1128,7 +766,7 @@ func (s *setupSession) publishConfig() error {
 			_, failErr := failSetup(s.result, exitRuntime, errors.New("generated setup configuration is empty"))
 			return failErr
 		}
-		if err := publishSetupConfig(*s.selection); err != nil {
+		if err := setuphost.PublishConfig(*s.selection); err != nil {
 			code := exitRuntime
 			if errors.Is(err, os.ErrExist) {
 				code = exitConflict
@@ -1162,7 +800,7 @@ func runSetupCommand(parent context.Context, profileName string, options setupCL
 	}
 	useEnvironment := options.Applied == nil && options.FilePath == ""
 	if useEnvironment && profileName == "" {
-		discovered, discoverErr := discoverSetupConfig(cwd)
+		discovered, discoverErr := setuphost.DiscoverConfig(cwd)
 		if discoverErr != nil {
 			return failSetup(&result, exitUsage, discoverErr)
 		}
@@ -1217,13 +855,13 @@ func runSetupCommand(parent context.Context, profileName string, options setupCL
 	if err != nil {
 		return failSetup(&result, exitUsage, err)
 	}
-	var selection setupSelection
+	var selection setuphost.Selection
 	if options.Applied != nil {
 		if options.vmInputs.any() {
 			return failSetup(&result, exitUsage, errors.New("--image/--arch cannot be used while preparing an already-applied deployment"))
 		}
-		selection = setupSelection{Resolved: *options.Applied, ExplicitNetwork: true}
-	} else if selection, err = resolveSetupSelectionInputs(profileName, options.FilePath, options.CIDR, options.vmInputs, cwd); err != nil {
+		selection = setuphost.Selection{Resolved: *options.Applied, ExplicitNetwork: true}
+	} else if selection, err = setuphost.ResolveSelection(profileName, options.FilePath, options.CIDR, options.vmInputs.templateOptions(), options.vmInputs.any(), cwd); err != nil {
 		code := exitConflict
 		if class, _, _ := failure.Classify(err); class != "" {
 			code = classExit(class)
@@ -1231,7 +869,7 @@ func runSetupCommand(parent context.Context, profileName string, options setupCL
 		return failSetup(&result, code, err)
 	}
 	session.selection = &selection
-	result.Resources = resourceInputSources(selection.File.Resources, selection.Inputs, nil)
+	result.Resources = resourceInputSources(selection.File.Resources, selection.TemplateOptions.Resources.Sources, nil)
 	result.Profile = selection.Profile
 	result.Config = selection.ConfigPath
 	result.Image = selection.Image

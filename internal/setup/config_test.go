@@ -1,4 +1,4 @@
-package main
+package setup
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pgsty/barn/internal/config"
+	"github.com/pgsty/barn/internal/failure"
 )
 
 func TestFreshUntouchedInitCanUseAnAvailableNetwork(t *testing.T) {
@@ -18,17 +19,17 @@ func TestFreshUntouchedInitCanUseAnAvailableNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, original, 0600); err != nil {
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	selection, err := resolveSetupSelectionInputs("", "", "", vmInputs{}, cwd)
+	selection, err := ResolveSelection("", "", "", config.TemplateOptions{}, false, cwd)
 	if err != nil || !selection.Generated || selection.Publish {
 		t.Fatalf("selection=%+v err=%v", selection, err)
 	}
-	if err := selection.rebaseGenerated("172.31.251.0/24"); err != nil {
+	if err := selection.Rebase("172.31.251.0/24"); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishSetupConfig(selection); err != nil {
+	if err := PublishConfig(selection); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -41,19 +42,19 @@ func TestFreshUntouchedInitCanUseAnAvailableNetwork(t *testing.T) {
 	}
 	// Restoring the untouched default and rebasing again reuses the identical
 	// backup instead of failing; a different backup is still never replaced.
-	if err := os.WriteFile(path, original, 0600); err != nil {
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishSetupConfig(selection); err != nil {
+	if err := PublishConfig(selection); err != nil {
 		t.Fatalf("repeated rebase: %v", err)
 	}
-	if err := os.WriteFile(path+".before-network-change", []byte("user notes\n"), 0600); err != nil {
+	if err := os.WriteFile(path+".before-network-change", []byte("user notes\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, original, 0600); err != nil {
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishSetupConfig(selection); err == nil {
+	if err := PublishConfig(selection); err == nil {
 		t.Fatal("a different existing backup was overwritten")
 	}
 }
@@ -66,17 +67,17 @@ func TestFreshGeneratedImageTemplateCanRebaseWithoutDroppingImage(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, original, 0600); err != nil {
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	selection, err := resolveSetupSelectionInputs("", "", "", vmInputs{}, cwd)
+	selection, err := ResolveSelection("", "", "", config.TemplateOptions{}, false, cwd)
 	if err != nil || !selection.Generated || selection.Image != "el9" {
 		t.Fatalf("image template should be recognized: %+v, %v", selection, err)
 	}
-	if err := selection.rebaseGenerated("172.31.251.0/24"); err != nil {
+	if err := selection.Rebase("172.31.251.0/24"); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishSetupConfig(selection); err != nil {
+	if err := PublishConfig(selection); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -91,14 +92,14 @@ func TestGeneratedArchitectureSurvivesDiscoveryAndNetworkRebase(t *testing.T) {
 			t.Run(guest+"/"+selectedImage, func(t *testing.T) {
 				cwd := t.TempDir()
 				t.Setenv("BARN_HOME", t.TempDir())
-				selection, err := resolveSetupSelectionInputs("dual", "", "", vmInputs{Image: selectedImage, Arch: guest}, cwd)
+				selection, err := ResolveSelection("dual", "", "", config.TemplateOptions{Image: selectedImage, Arch: guest}, true, cwd)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := publishSetupConfig(selection); err != nil {
+				if err := PublishConfig(selection); err != nil {
 					t.Fatal(err)
 				}
-				selection, err = resolveSetupSelectionInputs("", "", "", vmInputs{}, cwd)
+				selection, err = ResolveSelection("", "", "", config.TemplateOptions{}, false, cwd)
 				wantImage := selectedImage
 				if wantImage == "" {
 					wantImage = "u24"
@@ -106,10 +107,10 @@ func TestGeneratedArchitectureSurvivesDiscoveryAndNetworkRebase(t *testing.T) {
 				if err != nil || !selection.Generated || selection.Arch != guest || selection.Image != wantImage {
 					t.Fatalf("generated architecture not recognized: %+v %v", selection, err)
 				}
-				if err := selection.rebaseGenerated("172.31.251.0/24"); err != nil {
+				if err := selection.Rebase("172.31.251.0/24"); err != nil {
 					t.Fatal(err)
 				}
-				if err := publishSetupConfig(selection); err != nil {
+				if err := PublishConfig(selection); err != nil {
 					t.Fatal(err)
 				}
 				data, err := os.ReadFile(selection.ConfigPath)
@@ -120,7 +121,7 @@ func TestGeneratedArchitectureSurvivesDiscoveryAndNetworkRebase(t *testing.T) {
 					t.Fatalf("rebase lost image: %s", data)
 				}
 				for _, filePath := range []string{"", selection.ConfigPath} {
-					if _, err := resolveSetupSelectionInputs("", filePath, "", vmInputs{Arch: "amd64"}, cwd); err == nil {
+					if _, err := ResolveSelection("", filePath, "", config.TemplateOptions{Arch: "amd64"}, true, cwd); err == nil {
 						t.Fatal("setup accepted a template override on an existing inventory")
 					}
 				}
@@ -140,18 +141,18 @@ func TestSetupPublishesThroughDirectoryAliasAndReusesLinkedInventory(t *testing.
 	if err := os.Symlink(directory, link); err != nil {
 		t.Fatal(err)
 	}
-	selection, err := resolveSetupSelectionInputs("meta", "", "", vmInputs{}, link)
+	selection, err := ResolveSelection("meta", "", "", config.TemplateOptions{}, false, link)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := publishSetupConfig(selection); err != nil {
+	if err := PublishConfig(selection); err != nil {
 		t.Fatalf("publish in linked directory: %v", err)
 	}
 	linkedInventory := filepath.Join(root, "barn.yml")
 	if err := os.Symlink(filepath.Join(directory, "barn.yml"), linkedInventory); err != nil {
 		t.Fatal(err)
 	}
-	selection, err = resolveSetupSelectionInputs("", "", "", vmInputs{}, root)
+	selection, err = ResolveSelection("", "", "", config.TemplateOptions{}, false, root)
 	if err != nil || selection.Generated || selection.Publish || selection.ConfigPath != linkedInventory {
 		t.Fatalf("linked inventory should be reused: %+v, %v", selection, err)
 	}
@@ -165,40 +166,59 @@ func TestSetupPreservesExplicitCustomAndConcurrentlyEditedInventory(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, original, 0600); err != nil {
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	explicit, err := resolveSetupSelectionInputs("", path, "", vmInputs{}, cwd)
+	explicit, err := ResolveSelection("", path, "", config.TemplateOptions{}, false, cwd)
 	if err != nil || explicit.Generated {
 		t.Fatalf("explicit file changed: %+v %v", explicit, err)
 	}
-	selection, err := resolveSetupSelectionInputs("", "", "", vmInputs{}, cwd)
+	selection, err := ResolveSelection("", "", "", config.TemplateOptions{}, false, cwd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := selection.rebaseGenerated("172.31.251.0/24"); err != nil {
+	if err := selection.Rebase("172.31.251.0/24"); err != nil {
 		t.Fatal(err)
 	}
 	edited := append(original, []byte("# user edits\n")...)
-	if err := os.WriteFile(path, edited, 0600); err != nil {
+	if err := os.WriteFile(path, edited, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishSetupConfig(selection); err == nil {
+	if err := PublishConfig(selection); err == nil {
 		t.Fatal("concurrent edit overwritten")
 	}
 	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, edited) {
 		t.Fatalf("concurrent data lost: %s %v", data, err)
 	}
-	custom, err := resolveSetupSelectionInputs("", "", "", vmInputs{}, cwd)
+	custom, err := ResolveSelection("", "", "", config.TemplateOptions{}, false, cwd)
 	if err != nil || custom.Generated {
 		t.Fatalf("custom file eligible for rebase: %+v %v", custom, err)
+	}
+}
+
+func TestDiscoveredConfigRejectsCIDRAsUsageError(t *testing.T) {
+	cwd := t.TempDir()
+	t.Setenv("BARN_HOME", t.TempDir())
+	original, err := config.TemplateWithOptions("meta", "", config.TemplateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "barn.yml"), original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ResolveSelection("", "", "172.31.251.0/24", config.TemplateOptions{}, false, cwd)
+	if err == nil {
+		t.Fatal("discovered config accepted --cidr")
+	}
+	if class, _, _ := failure.Classify(err); class != failure.Usage {
+		t.Fatalf("class=%q err=%v, want usage", class, err)
 	}
 }
 
 func TestConfigSizeErrorShowsFileLineValueAndExample(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bad.yml")
 	data := []byte("all:\n  hosts:\n    10.10.10.10: { nodename: meta, vm_mem: 4GBB }\n")
-	if err := os.WriteFile(path, data, 0600); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := config.LoadPath(path)
@@ -212,7 +232,7 @@ func TestConfigSizeErrorShowsFileLineValueAndExample(t *testing.T) {
 	}
 }
 
-func TestLoadSetupFileExpandsHome(t *testing.T) {
+func TestLoadFileExpandsHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	path := filepath.Join(home, "lab.yml")
@@ -223,7 +243,7 @@ func TestLoadSetupFileExpandsHome(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := loadSetupFile("~/lab.yml"); err != nil {
-		t.Fatalf("loadSetupFile did not expand home: %v", err)
+	if _, _, err := LoadFile("~/lab.yml"); err != nil {
+		t.Fatalf("LoadFile did not expand home: %v", err)
 	}
 }

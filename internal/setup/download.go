@@ -84,9 +84,24 @@ type Sources struct {
 // retained for direct internal callers.
 func SourcesFromEnvironment(repo string) Sources {
 	if repo == "" {
-		repo = os.Getenv("BARN_REPO")
+		repo = image.EnvRepository()
 	}
 	return Sources{Archive: os.Getenv("BARN_VMNET_ARCHIVE"), Repo: repo}
+}
+
+// DarwinSocketVMNetSource names where a fresh macOS network install obtains
+// socket_vmnet, in the exact order setup tries them.
+func DarwinSocketVMNetSource(arch string) string {
+	switch {
+	case os.Getenv("BARN_VMNET_ARCHIVE") != "":
+		return "BARN_VMNET_ARCHIVE"
+	case SocketVMNetCached(arch):
+		return "cache"
+	}
+	if _, ok := (darwinnet.HomebrewProbe{}).Brew(); ok {
+		return "homebrew"
+	}
+	return "download"
 }
 
 // SocketVMNetCached reports whether the pinned archive is already present and

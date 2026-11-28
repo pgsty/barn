@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/hostconfig"
 )
 
@@ -35,7 +36,7 @@ func TestHostsInventoryPreviewNeedsNoDeployment(t *testing.T) {
 	if code := run([]string{"hosts", "install", "-f", path}, &out, &stderr); code != 0 {
 		t.Fatalf("text preview code=%d out=%s stderr=%s", code, &out, &stderr)
 	}
-	if !strings.Contains(out.String(), "barn hosts install -f "+shellQuote(path)+" --yes") {
+	if !strings.Contains(out.String(), "barn hosts install -f "+fsutil.ShellQuote(path)+" --yes") {
 		t.Fatalf("retry lost inventory: %s", &out)
 	}
 	out.Reset()

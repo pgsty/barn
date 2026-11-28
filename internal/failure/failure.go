@@ -50,23 +50,37 @@ func WithNext(err error, next string) error {
 // Classify walks the error tree outermost first. The first classified node
 // decides the class and reason; the first non-empty next action wins.
 func Classify(err error) (class Class, reason, next string) {
-	walk(err, func(node *Error) {
-		if class == "" && node.Class != "" {
-			class, reason = node.Class, node.Reason
+	walk(err, func(nodeClass Class, nodeReason, nodeNext string) {
+		if class == "" && nodeClass != "" {
+			class, reason = nodeClass, nodeReason
 		}
 		if next == "" {
-			next = node.Next
+			next = nodeNext
 		}
 	})
 	return class, reason, next
 }
 
-func walk(err error, visit func(*Error)) {
+type classifiedError interface {
+	FailureClass() Class
+}
+
+type reasonedError interface {
+	FailureReason() string
+}
+
+func walk(err error, visit func(Class, string, string)) {
 	if err == nil {
 		return
 	}
 	if node, ok := err.(*Error); ok {
-		visit(node)
+		visit(node.Class, node.Reason, node.Next)
+	} else if classified, ok := err.(classifiedError); ok {
+		reason := ""
+		if reasoned, ok := err.(reasonedError); ok {
+			reason = reasoned.FailureReason()
+		}
+		visit(classified.FailureClass(), reason, "")
 	}
 	switch wrapped := err.(type) {
 	case interface{ Unwrap() []error }:

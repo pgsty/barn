@@ -13,6 +13,7 @@ import (
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/config"
 	"github.com/pgsty/barn/internal/linuxvm"
+	setuphost "github.com/pgsty/barn/internal/setup"
 	"github.com/pgsty/barn/internal/spec"
 )
 
@@ -145,11 +146,11 @@ func TestVMEnvironmentOnlyAppliesToSupportedCommandMode(t *testing.T) {
 	for _, variable := range []string{"BARN_IMAGE", "BARN_ARCH", "BARN_MEM", "BARN_SCALE", "BARN_DISK"} {
 		t.Setenv(variable, "bad")
 	}
-	selection, err := resolveSetupSelectionInputs("", path, "", vmInputs{}, t.TempDir())
+	selection, err := resolveTestSetupSelection("", path, "", vmInputs{}, t.TempDir())
 	if err != nil || selection.Resolved.Nodes[0].CPUs != 1 {
 		t.Fatalf("existing setup read env: %v", err)
 	}
-	if _, err := resolveSetupSelectionInputs("", path, "", vmInputs{CPU: "2"}, t.TempDir()); err == nil {
+	if _, err := resolveTestSetupSelection("", path, "", vmInputs{CPU: "2"}, t.TempDir()); err == nil {
 		t.Fatal("setup accepted override for existing file")
 	}
 	input, err := (vmInputs{Image: "u24", Arch: "native", CPU: "2", Mem: "4G", Scale: "1", Disk: "128G"}).resolve(true, true)
@@ -189,21 +190,21 @@ func TestVMInputSnapshotAndStateFallback(t *testing.T) {
 func TestSetupPreservesResourceBasesAcrossReuseAndRebase(t *testing.T) {
 	isolatedVMInputs(t)
 	cwd := t.TempDir()
-	selection, err := resolveSetupSelectionInputs("dual", "", "", vmInputs{CPU: "2", Mem: "4G", Scale: "2", Disk: "128"}, cwd)
+	selection, err := resolveTestSetupSelection("dual", "", "", vmInputs{CPU: "2", Mem: "4G", Scale: "2", Disk: "128"}, cwd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := publishSetupConfig(selection); err != nil {
+	if err := setuphost.PublishConfig(selection); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolveSetupSelectionInputs("dual", "", "", vmInputs{CPU: "4", Mem: "8G", Scale: "1", Disk: "128"}, cwd); err == nil {
+	if _, err := resolveTestSetupSelection("dual", "", "", vmInputs{CPU: "4", Mem: "8G", Scale: "1", Disk: "128"}, cwd); err == nil {
 		t.Fatal("same final spec concealed different bases")
 	}
-	selection, err = resolveSetupSelectionInputs("", "", "", vmInputs{}, cwd)
+	selection, err = resolveTestSetupSelection("", "", "", vmInputs{}, cwd)
 	if err != nil || !selection.Generated {
 		t.Fatalf("recognize: %v", err)
 	}
-	if err := selection.rebaseGenerated("172.31.251.0/24"); err != nil {
+	if err := selection.Rebase("172.31.251.0/24"); err != nil {
 		t.Fatal(err)
 	}
 	resource := selection.File.Resources[0]

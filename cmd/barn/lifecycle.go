@@ -23,6 +23,7 @@ import (
 	netpreflight "github.com/pgsty/barn/internal/network/preflight"
 	"github.com/pgsty/barn/internal/network/subnet"
 	"github.com/pgsty/barn/internal/platform"
+	setuphost "github.com/pgsty/barn/internal/setup"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/sshconfig"
 	"github.com/pgsty/barn/internal/state"
@@ -212,7 +213,7 @@ func loadLifecycleConfig(command, configPath string, nodes []string, input vmInp
 	if err := file.CheckArchOverride(nodes, input.Image, input.Arch, input.Sources["arch"]); err != nil {
 		return spec.Resolved{}, "", nil, err
 	}
-	return resolved, path, resourceInputSources(file.Resources, input, nodes), nil
+	return resolved, path, resourceInputSources(file.Resources, input.Sources, nodes), nil
 }
 
 func currentDeploymentResolved() (spec.Resolved, error) {
@@ -343,7 +344,7 @@ func classifyPrivateLifecycleError(err error, operationID string) error {
 
 func buildRetryOptions(command, repository string, options lifecycleOptions) lifecycleRetryOptions {
 	retryOptions := lifecycleRetryOptions{Repository: repository, NoWait: options.NoWait, Rollback: options.Rollback, Parallelism: options.Parallelism, vmInputs: options.vmInputs}
-	if repository == image.DefaultRepositoryURL && strings.TrimSpace(options.Repository) == "" && !options.Mirror && strings.TrimSpace(os.Getenv("BARN_REPO")) == "" {
+	if repository == image.DefaultRepositoryURL && !image.HasExplicitRepository(options.Repository, options.Mirror) {
 		retryOptions.Repository = "" // a retry finds the default by itself
 	}
 	if command == "start" || command == "restart" {
@@ -931,7 +932,7 @@ func maybeRetryAfterHostSetup(ctx context.Context, command string, resolvedFile 
 	canPrepareHost := needsHostSetup(command, err)
 	var networkFailure *linuxvm.NetworkPreflightError
 	if !canPrepareHost && command == "up" && errors.As(err, &networkFailure) && errors.Is(persistedErr, os.ErrNotExist) && options.ConfigPath == "" {
-		candidate := recognizeDefaultSetupTemplate(setupSelection{ConfigPath: source})
+		candidate := setuphost.RecognizeDefaultTemplate(setuphost.Selection{ConfigPath: source})
 		canPrepareHost = candidate.Generated
 	}
 	if !canPrepareHost || !interactiveTextSession(stderr) {
@@ -941,7 +942,7 @@ func maybeRetryAfterHostSetup(ctx context.Context, command string, resolvedFile 
 	// retry the original operation with the same inventory and selectors.
 	infof(stderr, "preparing the host before starting nodes")
 	setupOptions := implicitSetupOptions(options, repository)
-	if source == "applied deployment state" || options.vmInputs.any() || !recognizeDefaultSetupTemplate(setupSelection{ConfigPath: source}).Generated {
+	if source == "applied deployment state" || options.vmInputs.any() || !setuphost.RecognizeDefaultTemplate(setuphost.Selection{ConfigPath: source}).Generated {
 		setupOptions.Applied = &resolvedFile
 	}
 	if _, setupErr := runSetupCommand(ctx, "", setupOptions, outputFormatFor(stderr), verboseOutput(stderr), stderr); setupErr != nil {
@@ -997,7 +998,7 @@ func needsHostSetup(command string, err error) bool {
 }
 
 func interactiveTextSession(stderr io.Writer) bool {
-	return term.IsTerminal(int(os.Stdin.Fd()))
+	return term.IsTerminal(int(os.Stdin.Fd())) && !structuredOutput(stderr)
 }
 
 // validateNodeSelectors checks selectors against resolved; where names it
@@ -1059,11 +1060,8 @@ func suggestHostsPublication(resolved spec.Resolved, stderr io.Writer) {
 	if err != nil {
 		return
 	}
-	data, err := os.ReadFile(target)
-	if err != nil || len(data) > 1<<20 {
-		return
-	}
-	if strings.Contains(string(data), "# barn:begin") {
+	published, err := hostconfig.HasOwnedBlock(target)
+	if err != nil || published {
 		return
 	}
 	warningf(stderr, "declared host aliases are not published; run `barn hosts install --yes` to add them to %s", target)

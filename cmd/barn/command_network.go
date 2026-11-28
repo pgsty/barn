@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -27,6 +26,23 @@ type darwinNetworkInstaller interface {
 
 func installDarwinNetwork(ctx context.Context, installer darwinNetworkInstaller, archive, interfaceID, arch, mode, cidr string, apply bool) (darwinnet.InstallReport, error) {
 	return installer.InstallModeNetwork(ctx, archive, interfaceID, arch, mode, cidr, apply)
+}
+
+func validateNetworkInstallOptions(options networkInstallOptions, macFlagsSet bool) error {
+	mode := options.Mode
+	if mode == "" {
+		mode = "host"
+	}
+	if err := validateChoice("--mode", mode, "host", "shared"); err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" && mode != "host" {
+		return errors.New("--mode is a macOS socket_vmnet option; Linux uses barn0")
+	}
+	if runtime.GOOS != "darwin" && macFlagsSet {
+		return errors.New("--archive and --interface-id are macOS-only")
+	}
+	return nil
 }
 
 type networkInstallOptions struct {
@@ -90,16 +106,7 @@ which also fetches socket_vmnet.`,
   barn network install --mode shared --yes  # macOS shared vmnet mode`,
 		Args: cobra.NoArgs,
 		PreRunE: func(command *cobra.Command, _ []string) error {
-			if err := validateChoice("--mode", installOptions.Mode, "host", "shared"); err != nil {
-				return err
-			}
-			if runtime.GOOS == "linux" && installOptions.Mode != "host" {
-				return fmt.Errorf("--mode is a macOS socket_vmnet option; Linux uses barn0")
-			}
-			if runtime.GOOS != "darwin" && (command.Flags().Changed("archive") || command.Flags().Changed("interface-id")) {
-				return fmt.Errorf("--archive and --interface-id are macOS-only")
-			}
-			return nil
+			return validateNetworkInstallOptions(installOptions, command.Flags().Changed("archive") || command.Flags().Changed("interface-id"))
 		},
 		RunE: func(command *cobra.Command, _ []string) error {
 			outcome, err := runNetworkInstall(command.Context(), installOptions, stderr)
@@ -151,14 +158,8 @@ func runNetworkInstall(parent context.Context, options networkInstallOptions, st
 	if vmnetMode == "" {
 		vmnetMode = "host"
 	}
-	if vmnetMode != "host" && vmnetMode != "shared" {
-		return commandOutcome{}, newUsageError(fmt.Errorf("--mode must be host or shared, got %q", vmnetMode))
-	}
-	if runtime.GOOS == "linux" && vmnetMode != "host" {
-		return commandOutcome{}, newUsageError(errors.New("--mode is a macOS socket_vmnet option; Linux uses barn0"))
-	}
-	if runtime.GOOS != "darwin" && (options.Archive != "" || options.InterfaceID != "") {
-		return commandOutcome{}, newUsageError(errors.New("--archive and --interface-id are macOS-only"))
+	if err := validateNetworkInstallOptions(options, options.Archive != "" || options.InterfaceID != ""); err != nil {
+		return commandOutcome{}, newUsageError(err)
 	}
 	cidr := options.CIDR
 	if cidr == "" {
@@ -179,7 +180,7 @@ func runNetworkInstall(parent context.Context, options networkInstallOptions, st
 		return commandOutcome{}, ErrCancelled
 	}
 	if !preflightReport.Ready {
-		return commandOutcome{}, newCommandError(preflightReport.ExitCode, setupFindingError(preflightReport)).withPayload(preflightReport)
+		return commandOutcome{}, newCommandError(preflightReport.ExitCode, setuphost.FindingError(preflightReport)).withPayload(preflightReport)
 	}
 	// A fresh macOS install needs a socket_vmnet source and a new interface
 	// UUID, which only setup supplies. Say so before sudo.
@@ -268,7 +269,7 @@ func runNetworkMutation(
 ) (commandOutcome, error) {
 	// A terminal without --yes reviews the plan and confirms once; a pipe
 	// without --yes only prints the plan.
-	confirm := !apply && interactiveTextSession(stderr) && !structuredOutput(stderr)
+	confirm := !apply && interactiveTextSession(stderr)
 	next := ""
 	if !confirm {
 		next = "barn network " + command + " --yes" + nextSuffix
@@ -319,30 +320,15 @@ func runNetworkStatus(parent context.Context, requestedCIDR string, stderr io.Wr
 	baseRunner := execx.OSRunner{Timeout: 5 * time.Second, OutputLimit: 1 << 20}
 	progressItem := startOperationProgress(ctx, stderr, "Inspecting the host network", "network status")
 	progressItem.Report(activity.Event{Phase: "network", Item: "network", State: "checking", Message: "checking installation, routes and interfaces"})
-	preflightReport := netpreflight.Run(ctx, netpreflight.Request{OS: runtime.GOOS, Arch: runtime.GOARCH, Purpose: netpreflight.Inspect, Layout: layout}, netpreflight.Probe{Runner: baseRunner})
-	installedReadable := preflightReport.Installation.Status == "exact" || preflightReport.Installation.Status == "protected"
-	if requestedCIDR == "" && installedReadable && preflightReport.Installation.CIDR != "" && preflightReport.Installation.CIDR != layout.CIDR() {
-		if installedLayout, installedErr := subnet.Parse(preflightReport.Installation.CIDR); installedErr == nil {
-			preflightReport = netpreflight.Run(ctx, netpreflight.Request{OS: runtime.GOOS, Arch: runtime.GOARCH, Purpose: netpreflight.Inspect, Layout: installedLayout}, netpreflight.Probe{Runner: baseRunner})
-		}
-	}
+	preflightReport := netpreflight.InspectEffective(ctx, runtime.GOOS, runtime.GOARCH, layout, requestedCIDR != "", netpreflight.Probe{Runner: baseRunner})
 	for _, row := range networkStatusRows(preflightReport, nil) {
 		progressItem.Report(activity.Event{Phase: "network", Item: row[0], State: row[1], Message: row[2], Done: true})
 	}
-	doctorReport := (doctor.Probe{Progress: func(event activity.Event) {
-		switch event.Item {
-		case "kvm", "linux-family", "linux-network-owner", "bridge-helper":
-			progressItem.Report(event)
-		}
-	}}).Run(ctx)
-	checks := make([]doctor.Check, 0, 4)
+	hostOS, hostArch, checks := (doctor.Probe{Progress: progressItem.Report}).NetworkHostChecks(ctx)
 	hasError := !preflightReport.Ready
-	for _, check := range doctorReport.Checks {
-		if check.Name == "kvm" || check.Name == "linux-family" || check.Name == "linux-network-owner" || check.Name == "bridge-helper" {
-			checks = append(checks, check)
-			if check.Status == doctor.Error {
-				hasError = true
-			}
+	for _, check := range checks {
+		if check.Status == doctor.Error {
+			hasError = true
 		}
 	}
 	var statusErr error
@@ -356,7 +342,7 @@ func runNetworkStatus(parent context.Context, requestedCIDR string, stderr io.Wr
 	if errors.Is(parent.Err(), context.Canceled) {
 		return commandOutcome{}, ErrCancelled
 	}
-	outcome := networkStatusOutcome(doctorReport.OS, doctorReport.Arch, preflightReport, checks)
+	outcome := networkStatusOutcome(hostOS, hostArch, preflightReport, checks)
 	if hasError || statusErr != nil {
 		code := exitCapability
 		if preflightReport.ExitCode != 0 {

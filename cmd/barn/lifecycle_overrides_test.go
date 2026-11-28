@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/config"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/linuxvm"
 	"github.com/pgsty/barn/internal/qemu"
@@ -139,7 +140,7 @@ func TestScopedPlanFollowUpPreservesSelectorsAndOverrides(t *testing.T) {
 	if code := run([]string{"plan", "-f", path, "-I", "u24", "-A", "x86_64", "node1"}, &out, &errOut); code != exitOK {
 		t.Fatalf("plan failed: %d %s %s", code, &out, &errOut)
 	}
-	want := "barn up -f " + shellQuote(path) + " --image u24 --arch amd64 node1"
+	want := "barn up -f " + fsutil.ShellQuote(path) + " --image u24 --arch amd64 node1"
 	if !strings.Contains(out.String(), "apply: "+want+")") {
 		t.Fatalf("scoped plan expanded its follow-up scope; want %q in:\n%s", want, &out)
 	}
@@ -156,7 +157,7 @@ func TestPlanFollowUpPreservesExplicitDefaultRepository(t *testing.T) {
 	if code := run([]string{"plan", "-f", path, "-I", "u24", "--repo", image.DefaultRepositoryURL, "meta"}, &out, &errOut); code != exitOK {
 		t.Fatalf("plan failed: %d %s %s", code, &out, &errOut)
 	}
-	want := "barn up -f " + shellQuote(path) + " --image u24 --repo " + image.DefaultRepositoryURL + " meta"
+	want := "barn up -f " + fsutil.ShellQuote(path) + " --image u24 --repo " + image.DefaultRepositoryURL + " meta"
 	if !strings.Contains(out.String(), "apply: "+want+")") {
 		t.Fatalf("explicit repository was lost; want %q in:\n%s", want, &out)
 	}

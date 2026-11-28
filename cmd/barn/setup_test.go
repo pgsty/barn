@@ -31,10 +31,24 @@ func (runner *setupSequenceRunner) Run(context.Context, string, ...string) (exec
 	return execx.Result{}, nil
 }
 
+func resolveTestSetupSelection(profileName, filePath, cidr string, input vmInputs, cwd string) (setuphost.Selection, error) {
+	useEnv := filePath == ""
+	if useEnv && profileName == "" {
+		if discovered, err := setuphost.DiscoverConfig(cwd); err == nil && discovered != "" {
+			useEnv = false
+		}
+	}
+	resolvedInput, err := input.resolve(useEnv, true)
+	if err != nil {
+		return setuphost.Selection{}, err
+	}
+	return setuphost.ResolveSelection(profileName, filePath, cidr, resolvedInput.templateOptions(), resolvedInput.any(), cwd)
+}
+
 func TestResolveSetupSelectionDefaultsToMeta(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	selection, err := resolveSetupSelectionInputs("", "", "", vmInputs{}, directory)
+	selection, err := resolveTestSetupSelection("", "", "", vmInputs{}, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +66,7 @@ func TestResolveSetupSelectionDefaultsToMeta(t *testing.T) {
 func TestResolveSetupSelectionGeneratesPrivateProfileOnce(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	selection, err := resolveSetupSelectionInputs("meta", "", "", vmInputs{}, directory)
+	selection, err := resolveTestSetupSelection("meta", "", "", vmInputs{}, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +79,7 @@ func TestResolveSetupSelectionGeneratesPrivateProfileOnce(t *testing.T) {
 	if err := os.WriteFile(selection.ConfigPath, selection.ConfigData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	repeated, err := resolveSetupSelectionInputs("meta", "", "", vmInputs{}, directory)
+	repeated, err := resolveTestSetupSelection("meta", "", "", vmInputs{}, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +91,7 @@ func TestResolveSetupSelectionGeneratesPrivateProfileOnce(t *testing.T) {
 func TestResolveSetupSelectionAppliesImageToGeneratedProfile(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	selection, err := resolveSetupSelectionInputs("full", "", "", vmInputs{Image: "el9"}, directory)
+	selection, err := resolveTestSetupSelection("full", "", "", vmInputs{Image: "el9"}, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +103,7 @@ func TestResolveSetupSelectionAppliesImageToGeneratedProfile(t *testing.T) {
 			t.Fatalf("generated node %s image=%q, want el9", node.Name, node.Image)
 		}
 	}
-	if err := selection.rebaseGenerated("172.31.251.0/24"); err != nil {
+	if err := selection.Rebase("172.31.251.0/24"); err != nil {
 		t.Fatal(err)
 	}
 	if selection.Image != "el9" || !bytes.Contains(selection.ConfigData, []byte("vm_image: el9")) {
@@ -108,7 +122,7 @@ func TestResolveSetupSelectionRejectsImageForExistingInventory(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolveSetupSelectionInputs("", path, "", vmInputs{Image: "el9"}, directory); err == nil || !strings.Contains(err.Error(), "apply only to a generated lab template") {
+	if _, err := resolveTestSetupSelection("", path, "", vmInputs{Image: "el9"}, directory); err == nil || !strings.Contains(err.Error(), "apply only to a generated lab template") {
 		t.Fatalf("existing inventory accepted image override: %v", err)
 	}
 }
@@ -116,14 +130,14 @@ func TestResolveSetupSelectionRejectsImageForExistingInventory(t *testing.T) {
 func TestResolveSetupSelectionPreservesDifferentExistingConfig(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	meta, err := resolveSetupSelectionInputs("meta", "", "", vmInputs{}, directory)
+	meta, err := resolveTestSetupSelection("meta", "", "", vmInputs{}, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(meta.ConfigPath, meta.ConfigData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolveSetupSelectionInputs("full", "", "", vmInputs{}, directory); err == nil {
+	if _, err := resolveTestSetupSelection("full", "", "", vmInputs{}, directory); err == nil {
 		t.Fatal("setup accepted a template over a different existing configuration")
 	}
 	data, err := os.ReadFile(meta.ConfigPath)
@@ -137,11 +151,11 @@ func TestResolveSetupSelectionPreservesDifferentExistingConfig(t *testing.T) {
 
 func TestGeneratedSetupProfileCanRebaseBeforePublish(t *testing.T) {
 	t.Parallel()
-	selection, err := resolveSetupSelectionInputs("full", "", "", vmInputs{}, t.TempDir())
+	selection, err := resolveTestSetupSelection("full", "", "", vmInputs{}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := selection.rebaseGenerated("172.31.251.0/24"); err != nil {
+	if err := selection.Rebase("172.31.251.0/24"); err != nil {
 		t.Fatal(err)
 	}
 	if selection.Resolved.Private == nil || selection.Resolved.Private.CIDR != "172.31.251.0/24" || !selection.Publish {
@@ -151,7 +165,7 @@ func TestGeneratedSetupProfileCanRebaseBeforePublish(t *testing.T) {
 
 func TestSetupFileCannotBeSilentlyRebased(t *testing.T) {
 	t.Parallel()
-	if _, err := resolveSetupSelectionInputs("", "/tmp/barn.yaml", "172.31.251.0/24", vmInputs{}, t.TempDir()); err == nil {
+	if _, err := resolveTestSetupSelection("", "/tmp/barn.yaml", "172.31.251.0/24", vmInputs{}, t.TempDir()); err == nil {
 		t.Fatal("-f accepted --cidr")
 	}
 }
@@ -162,11 +176,11 @@ func TestConstrainSetupNetworkModeReusesDefaultButRejectsExplicitMismatch(t *tes
 		OS: "darwin", Ready: true,
 		Installation: netpreflight.Installation{Status: "exact", Mode: "shared", Healthy: true},
 	}
-	defaulted, effective := constrainSetupNetworkMode(report, "host", false)
+	defaulted, effective := setuphost.ConstrainNetworkMode(report, "host", false)
 	if !defaulted.Ready || effective != "shared" {
 		t.Fatalf("default mode = ready:%v effective:%q", defaulted.Ready, effective)
 	}
-	explicit, effective := constrainSetupNetworkMode(report, "host", true)
+	explicit, effective := setuphost.ConstrainNetworkMode(report, "host", true)
 	if explicit.Ready || explicit.ExitCode != exitConflict || effective != "host" || len(explicit.Findings) != 1 {
 		t.Fatalf("explicit mode = %#v effective=%q", explicit, effective)
 	}
@@ -185,7 +199,7 @@ func TestSetupNextCommandUsesShellQuoteAndTypedArgv(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	path := filepath.Join(directory, "lab $(touch nope).yaml")
-	selection := setupSelection{ConfigPath: path}
+	selection := setuphost.Selection{ConfigPath: path}
 	next, argv := setupNextCommand(selection, directory)
 	if len(argv) != 4 || argv[3] != path || !strings.Contains(next, "'"+path+"'") {
 		t.Fatalf("next=%q argv=%#v", next, argv)
@@ -445,7 +459,7 @@ func TestSetupPlanShowsProxyNamesWithoutValues(t *testing.T) {
 	}
 	// Distinctive fragments: a random temp-dir name must not match them.
 	t.Setenv("HTTPS_PROXY", "http://proxyuser:proxysecret@198.51.100.7:39443")
-	selection, err := resolveSetupSelectionInputs("meta", "", "", vmInputs{}, t.TempDir())
+	selection, err := resolveTestSetupSelection("meta", "", "", vmInputs{}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +488,7 @@ func TestSetupPlanShowsProxyNamesWithoutValues(t *testing.T) {
 }
 
 func TestSetupPlanNamesLinuxBridgeWithoutVmnet(t *testing.T) {
-	selection, err := resolveSetupSelectionInputs("meta", "", "", vmInputs{}, t.TempDir())
+	selection, err := resolveTestSetupSelection("meta", "", "", vmInputs{}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

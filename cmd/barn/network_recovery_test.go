@@ -10,6 +10,7 @@ import (
 	"github.com/pgsty/barn/internal/linuxvm"
 	netpreflight "github.com/pgsty/barn/internal/network/preflight"
 	"github.com/pgsty/barn/internal/platform"
+	setuphost "github.com/pgsty/barn/internal/setup"
 )
 
 func TestUpPreparesHostForRepairableLogDirectory(t *testing.T) {
@@ -23,7 +24,7 @@ func TestUpPreparesHostForRepairableLogDirectory(t *testing.T) {
 		}},
 	}
 	failure := &linuxvm.NetworkPreflightError{Report: report}
-	if !needsHostSetup("up", failure) || !setupNeedsNetworkInstall(report) || networkRepairNeedsRestart(report) {
+	if !needsHostSetup("up", failure) || !setuphost.NeedsNetworkInstall(report) || setuphost.NetworkRepairNeedsRestart(report) {
 		t.Fatal("up/setup did not enter recovery for the owned log directory")
 	}
 	if message := failure.Error(); !strings.Contains(message, "0744") || !strings.Contains(message, "sudo chmod 0755") {
@@ -69,7 +70,7 @@ func TestLogRepairDoesNotSkipRepairOfMissingRoute(t *testing.T) {
 		{Code: "installation.log_directory", Severity: netpreflight.Error},
 		{Code: "installation.route_missing", Severity: netpreflight.Error},
 	}}
-	if !networkRepairNeedsRestart(report) {
+	if !setuphost.NetworkRepairNeedsRestart(report) {
 		t.Fatal("permission repair suppressed recovery of the missing network route")
 	}
 }

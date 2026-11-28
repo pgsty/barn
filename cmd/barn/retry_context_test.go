@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/linuxvm"
 )
 
@@ -15,7 +16,7 @@ func TestScopedRetryPreservesInventoryRepositoryAndFlags(t *testing.T) {
 	options := lifecycleRetryOptions{Repository: "https://images.example.test/private/channel", NoWait: true, Rollback: true, Parallelism: &parallelism, vmInputs: vmInputs{Image: "el9:stable", Arch: "amd64"}}
 	var out bytes.Buffer
 	printNodeFailures(&out, "/labs/team's lab.yml", []linuxvm.NodeFailure{{Node: "meta", Stage: "prepare", Error: "temporary failure"}}, options)
-	for _, want := range []string{"-f " + shellQuote("/labs/team's lab.yml"), "--repo " + options.Repository, "--parallel 32", "--no-wait", "--rollback", "--image el9:stable", "--arch amd64", " meta"} {
+	for _, want := range []string{"-f " + fsutil.ShellQuote("/labs/team's lab.yml"), "--repo " + options.Repository, "--parallel 32", "--no-wait", "--rollback", "--image el9:stable", "--arch amd64", " meta"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("retry lost %q: %s", want, &out)
 		}

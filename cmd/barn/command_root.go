@@ -109,17 +109,11 @@ func classifyError(err error, fallback int) (code int, reason, next string) {
 	if class != "" {
 		return classExit(class), reason, next
 	}
-	var preflight *linuxvm.NetworkPreflightError
-	var capability *linuxvm.CapabilityError
 	switch {
 	case errors.Is(err, ErrCancelled) || errors.Is(err, context.Canceled):
 		return exitCancelled, "", next
-	case errors.As(err, &preflight):
-		return preflight.Report.ExitCode, "network_preflight", next
 	case linuxvm.IsolatedPartial(err) != nil:
 		return exitPartial, "", next
-	case errors.As(err, &capability):
-		return exitCapability, "", next
 	case errors.Is(err, syscall.ENOSPC):
 		return exitResource, "disk_full", next
 	}

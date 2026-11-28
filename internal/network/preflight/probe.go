@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/network/subnet"
 )
 
 type DialFunc func(network, address string, timeout time.Duration) (net.Conn, error)
@@ -90,6 +91,18 @@ func (p Probe) Collect(ctx context.Context, request Request) Snapshot {
 
 func Run(ctx context.Context, request Request, probe Probe) Report {
 	return Evaluate(request, probe.Collect(ctx, request))
+}
+
+// InspectEffective inspects layout, then re-inspects the installed network CIDR
+// when no explicit CIDR was requested and an installed network uses another /24.
+func InspectEffective(ctx context.Context, osName, arch string, layout subnet.Layout, explicitCIDR bool, probe Probe) Report {
+	report := Run(ctx, Request{OS: osName, Arch: arch, Purpose: Inspect, Layout: layout}, probe)
+	if !explicitCIDR && ReadableInstallation(report.Installation.Status) && report.Installation.CIDR != "" && report.Installation.CIDR != layout.CIDR() {
+		if installed, err := subnet.Parse(report.Installation.CIDR); err == nil {
+			report = Run(ctx, Request{OS: osName, Arch: arch, Purpose: Inspect, Layout: installed}, probe)
+		}
+	}
+	return report
 }
 
 func rootMetadata(info os.FileInfo, mode os.FileMode, kind string, group uint32, sticky bool) error {

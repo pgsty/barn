@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/linuxvm"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/spf13/cobra"
@@ -69,7 +70,7 @@ func printLifecycleOverrides(stderr io.Writer, options lifecycleOptions) {
 func lifecycleOverrideFlags(options lifecycleRetryOptions) string {
 	flags := ""
 	for _, argument := range options.vmInputs.arguments(true) {
-		flags += " " + shellQuote(argument)
+		flags += " " + fsutil.ShellQuote(argument)
 	}
 	return flags
 }
