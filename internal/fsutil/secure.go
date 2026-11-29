@@ -47,23 +47,41 @@ func NoSymlinks(path string) error {
 	return nil
 }
 
-// ReadBoundedRegular reads a regular non-symlink file capped at maxBytes (when > 0).
-func ReadBoundedRegular(path string, maxBytes int64) ([]byte, os.FileInfo, error) {
-	info, err := os.Lstat(path)
+// openRegularReadOnly opens path without following a final-component symlink
+// and without blocking on a FIFO, then validates via fstat that the opened
+// descriptor refers to a regular file.
+func openRegularReadOnly(path string) (*os.File, os.FileInfo, error) {
+	handle, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, nil, fmt.Errorf("path must be a regular non-symlink file: %s: %w", path, err)
+		}
+		return nil, nil, err
+	}
+	info, err := handle.Stat()
+	if err != nil {
+		_ = handle.Close()
 		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
+		_ = handle.Close()
 		return nil, nil, fmt.Errorf("path must be a regular non-symlink file: %s", path)
 	}
-	if maxBytes > 0 && info.Size() > maxBytes {
-		return nil, nil, fmt.Errorf("file size %d exceeds limit %d: %s", info.Size(), maxBytes, path)
-	}
-	handle, err := os.Open(path)
+	return handle, info, nil
+}
+
+// ReadBoundedRegular reads a regular non-symlink file capped at maxBytes (when > 0).
+// Metadata is obtained via fstat on the opened descriptor so permission checks
+// and read bytes always refer to the same inode.
+func ReadBoundedRegular(path string, maxBytes int64) ([]byte, os.FileInfo, error) {
+	handle, info, err := openRegularReadOnly(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = handle.Close() }()
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return nil, nil, fmt.Errorf("file size %d exceeds limit %d: %s", info.Size(), maxBytes, path)
+	}
 	reader := io.Reader(handle)
 	if maxBytes > 0 {
 		reader = io.LimitReader(handle, maxBytes+1)
@@ -86,21 +104,14 @@ func SHA256Bytes(data []byte) string {
 
 // SHA256File hashes a regular non-symlink file up to maxBytes (when > 0).
 func SHA256File(path string, maxBytes int64) (string, int64, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", 0, err
-	}
-	if !info.Mode().IsRegular() {
-		return "", 0, fmt.Errorf("path must be a regular non-symlink file: %s", path)
-	}
-	if maxBytes > 0 && info.Size() > maxBytes {
-		return "", 0, fmt.Errorf("file size %d exceeds limit %d: %s", info.Size(), maxBytes, path)
-	}
-	handle, err := os.Open(path)
+	handle, info, err := openRegularReadOnly(path)
 	if err != nil {
 		return "", 0, err
 	}
 	defer func() { _ = handle.Close() }()
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return "", 0, fmt.Errorf("file size %d exceeds limit %d: %s", info.Size(), maxBytes, path)
+	}
 	limit := info.Size() + 1
 	if maxBytes > 0 && maxBytes+1 < limit {
 		limit = maxBytes + 1

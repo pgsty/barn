@@ -112,6 +112,9 @@ func TestRedirectPolicies(t *testing.T) {
 	if err := noDowngrade(httpReq, []*http.Request{httpsReq}); err == nil {
 		t.Fatal("HTTPS->HTTP downgrade accepted")
 	}
+	if err := noDowngrade(httpReq, []*http.Request{httpReq, httpsReq}); err == nil {
+		t.Fatal("HTTP->HTTPS->HTTP downgrade accepted")
+	}
 	if err := noDowngrade(ftpReq, []*http.Request{httpReq}); err == nil {
 		t.Fatal("FTP redirect accepted")
 	}

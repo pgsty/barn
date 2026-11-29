@@ -33,6 +33,17 @@ func TestCachePermissionRecoveryVerifiesBytes(t *testing.T) {
 	if err := os.WriteFile(path, artifact.data, 0644); err != nil {
 		t.Fatal(err)
 	}
+	beforeInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold an open write descriptor to verify repair replaces the inode rather
+	// than relying on chmod(0444) to revoke an existing open writer.
+	openWriter, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = openWriter.Close() }()
 	got, _, err := store.Pull(context.Background(), entry)
 	if err != nil || got != path {
 		t.Fatalf("valid writable cache was not repaired offline: %s %v", got, err)
@@ -40,6 +51,15 @@ func TestCachePermissionRecoveryVerifiesBytes(t *testing.T) {
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0444 {
 		t.Fatalf("cache mode=%v err=%v", info, err)
+	}
+	if os.SameFile(beforeInfo, info) {
+		t.Fatal("permission repair reused the previously writable inode instead of publishing a fresh read-only inode")
+	}
+	if _, err := openWriter.WriteAt([]byte("CORRUPT"), 0); err != nil {
+		t.Fatalf("write to stale descriptor: %v", err)
+	}
+	if _, _, err := store.ValidateCached(context.Background(), entry); err != nil {
+		t.Fatalf("stale open writer mutated repaired cache file: %v", err)
 	}
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
@@ -49,6 +69,79 @@ func TestCachePermissionRecoveryVerifiesBytes(t *testing.T) {
 	}
 	if err := store.repairCachePermissions(context.Background(), entry); !errors.Is(err, ErrIntegrity) {
 		t.Fatalf("damaged bytes accepted: %v", err)
+	}
+}
+
+func TestCachePermissionRecoveryRefusesReferencedWritableBase(t *testing.T) {
+	t.Parallel()
+	store := testImageStore(t)
+	artifact := testHTTPArtifact(t)
+	store.Repository = "https://unreachable.invalid"
+	entry := artifact.entry("https://unreachable.invalid/image.qcow2")
+	path, err := store.Path(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, artifact.data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.CheckCacheInUse = func(context.Context, Entry, string, func(context.Context, string) (disk.Info, error)) error {
+		return errors.New("cached image is still referenced by node meta")
+	}
+	if _, _, err := store.Pull(context.Background(), entry); err == nil || !strings.Contains(err.Error(), "still referenced") {
+		t.Fatalf("referenced writable base was repaired: %v", err)
+	}
+	afterInfo, err := os.Stat(path)
+	if err != nil || !os.SameFile(beforeInfo, afterInfo) || afterInfo.Mode().Perm() != 0o644 {
+		t.Fatalf("referenced writable base was mutated: %v %v", afterInfo, err)
+	}
+}
+
+func TestCorruptWritableCacheQuarantinedReadOnlyAndPrunable(t *testing.T) {
+	t.Parallel()
+	store := testImageStore(t)
+	artifact := testHTTPArtifact(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "image.qcow2", time.Time{}, strings.NewReader(string(artifact.data)))
+	}))
+	defer server.Close()
+	store.Repository = server.URL
+	store.HTTPClient = server.Client()
+	entry := artifact.entry(server.URL + "/image.qcow2")
+	path, err := store.Path(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("corrupt-writable"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Pull(context.Background(), entry); err != nil {
+		t.Fatalf("Pull failed to recover corrupt writable cache: %v", err)
+	}
+	backups, err := filepath.Glob(path + ".corrupt-*")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("quarantine backups = %v, %v", backups, err)
+	}
+	info, err := os.Lstat(backups[0])
+	if err != nil || info.Mode().Perm()&0o222 != 0 {
+		t.Fatalf("quarantined file remained writable: %v %v", info, err)
+	}
+	report, err := store.Prune(context.Background(), true, func() ([]Entry, error) { return []Entry{entry}, nil })
+	if err != nil || len(report.Items) != 1 || report.Items[0].Kind != "quarantine" || !report.Items[0].Applied {
+		t.Fatalf("prune after writable quarantine = %#v, %v", report, err)
+	}
+	if _, err := os.Lstat(backups[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("quarantined file remained after prune: %v", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package state
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"testing"
 )
@@ -73,5 +74,33 @@ func TestDataRootAcceptsUserPathSpellings(t *testing.T) {
 		if _, err := ResolveDataRoot(); err == nil {
 			t.Fatalf("home directory accepted as data root: %q", value)
 		}
+	}
+}
+
+func TestDataRootRejectsAccountHomeWhenHOMEUnset(t *testing.T) {
+	current, err := user.Current()
+	if err != nil || current.HomeDir == "" {
+		t.Skip("OS user database home unavailable")
+	}
+	t.Setenv("HOME", "")
+	if err := os.Unsetenv("HOME"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BARN_HOME", current.HomeDir)
+	if _, err := ResolveDataRoot(); err == nil {
+		t.Fatalf("account home %s accepted when HOME is unset", current.HomeDir)
+	}
+	alias := filepath.Join(t.TempDir(), "home-link")
+	if err := os.Symlink(current.HomeDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BARN_HOME", alias)
+	if _, err := ResolveDataRoot(); err == nil {
+		t.Fatalf("symlink to account home %s accepted when HOME is unset", alias)
+	}
+	valid := filepath.Join(t.TempDir(), "barn-state")
+	t.Setenv("BARN_HOME", valid)
+	if got, err := ResolveDataRoot(); err != nil || got != valid {
+		t.Fatalf("valid explicit BARN_HOME with unset HOME = %q, %v", got, err)
 	}
 }

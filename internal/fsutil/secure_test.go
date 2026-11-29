@@ -3,6 +3,7 @@ package fsutil
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -84,5 +85,48 @@ func TestSecureHelpers(t *testing.T) {
 	}
 	if got := ShellQuote(""); got != "''" {
 		t.Fatalf("ShellQuote empty = %q", got)
+	}
+}
+
+func TestDescriptorBasedRegularHelpersRejectFIFOAndSymlink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	if _, _, err := ReadBoundedRegular(fifo, 1024); err == nil {
+		t.Fatal("ReadBoundedRegular accepted FIFO")
+	}
+	if _, _, err := SHA256File(fifo, 1024); err == nil {
+		t.Fatal("SHA256File accepted FIFO")
+	}
+	if _, _, err := CopyToTemp(fifo, dir, ".copy-*", 0o600, 1024); err == nil {
+		t.Fatal("CopyToTemp accepted FIFO")
+	}
+	if _, _, _, err := CopyAndHashToTemp(fifo, dir, ".copy-*", 0o600, 1024); err == nil {
+		t.Fatal("CopyAndHashToTemp accepted FIFO")
+	}
+
+	target := filepath.Join(dir, "real.bin")
+	content := []byte("descriptor-verified")
+	if err := os.WriteFile(target, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tempPath, digest, written, err := CopyAndHashToTemp(target, dir, ".copy-*", 0o600, 1024)
+	if err != nil || written != int64(len(content)) || digest != SHA256Bytes(content) {
+		t.Fatalf("CopyAndHashToTemp = %q, %q, %d, %v", tempPath, digest, written, err)
+	}
+	_ = os.Remove(tempPath)
+
+	link := filepath.Join(dir, "link.bin")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadBoundedRegular(link, 1024); err == nil {
+		t.Fatal("ReadBoundedRegular followed symlink")
+	}
+	if _, _, _, err := CopyAndHashToTemp(link, dir, ".copy-*", 0o600, 1024); err == nil {
+		t.Fatal("CopyAndHashToTemp followed symlink")
 	}
 }

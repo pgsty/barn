@@ -50,14 +50,32 @@ func (s Store) quarantineCache(ctx context.Context, entry Entry) (returnErr erro
 	if err := s.CheckCacheInUse(ctx, entry, path, s.manager().Inspect); err != nil {
 		return err
 	}
-	info, err := os.Lstat(path)
+	handle, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return errors.New("cache recovery requires an owned, unshared regular file")
+		}
 		return err
+	}
+	info, statErr := handle.Stat()
+	if statErr != nil {
+		_ = handle.Close()
+		return statErr
 	}
 	metadata, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.Mode().IsRegular() || metadata.Uid != uint32(os.Getuid()) || metadata.Nlink != 1 {
+		_ = handle.Close()
 		return errors.New("cache recovery requires an owned, unshared regular file")
 	}
+	if info.Mode().Perm()&0o222 != 0 {
+		// Normalize writable damaged files to read-only so subsequent prune
+		// runs accept and clean up the quarantined artifact.
+		if chmodErr := handle.Chmod(0o444); chmodErr != nil {
+			_ = handle.Close()
+			return chmodErr
+		}
+	}
+	_ = handle.Close()
 	quarantined := fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixNano())
 	if err := os.Rename(path, quarantined); err != nil {
 		return err
@@ -134,11 +152,11 @@ func (s Store) stageWithRetry(ctx context.Context, source, directory string, ent
 	}
 }
 
-// Only fix permissions after proving the bytes and the owned file descriptor.
-// Corrupt or shared backing files must never be made usable by skipping checks.
-// Callers must still run ValidateCached after chmod(0444) so bytes verified
-// while writable cannot race with a concurrent open writer.
-func (s Store) repairCachePermissions(ctx context.Context, entry Entry) error {
+// repairCachePermissions replaces an unreferenced writable cache file with a
+// fresh, verified, read-only inode so no previously opened writable file
+// descriptor can mutate the cached backing image after verification.
+// Referenced writable bases are refused rather than silently repaired.
+func (s Store) repairCachePermissions(ctx context.Context, entry Entry) (returnErr error) {
 	path, err := s.Path(entry)
 	if err != nil {
 		return err
@@ -153,7 +171,26 @@ func (s Store) repairCachePermissions(ctx context.Context, entry Entry) error {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
 		return nil
 	}
-	handle, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if s.ReferenceLockPath == "" {
+		return errors.New("cache permission repair requires a reference lock path")
+	}
+	if s.CheckCacheInUse == nil {
+		return errors.New("cache permission repair requires an active reference check")
+	}
+	if err := ensurePrivateDir(filepath.Dir(s.ReferenceLockPath)); err != nil {
+		return err
+	}
+	lockContext, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	held, err := lock.Acquire(lockContext, s.ReferenceLockPath, false)
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = lock.JoinRelease(returnErr, held, "cache permission repair allocator lock") }()
+	if err := s.CheckCacheInUse(ctx, entry, path, s.manager().Inspect); err != nil {
+		return err
+	}
+	handle, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -163,14 +200,30 @@ func (s Store) repairCachePermissions(ctx context.Context, entry Entry) error {
 		return err
 	}
 	metadata, ok := opened.Sys().(*syscall.Stat_t)
-	if !ok || metadata.Uid != uint32(os.Getuid()) || metadata.Nlink != 1 || !os.SameFile(info, opened) {
+	if !ok || !opened.Mode().IsRegular() || metadata.Uid != uint32(os.Getuid()) || metadata.Nlink != 1 || !os.SameFile(info, opened) {
 		return errors.New("cache permission repair requires an owned, unshared regular file")
 	}
-	hash := sha256.New()
 	if opened.Size() > MaxArtifactSize {
 		return errors.New("cached image size exceeds supported byte counter range")
 	}
-	size, err := activity.CopyWithProgress(hash, handle, opened.Size()+1, s.Progress, activity.Event{Phase: "image-verify", Message: "Checking cache permissions and image bytes", TotalBytes: opened.Size()})
+	directory := filepath.Dir(path)
+	temp, err := os.CreateTemp(directory, ".repair-*.partial")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	keep := false
+	defer func() {
+		_ = temp.Close()
+		if !keep {
+			_ = os.Remove(tempPath)
+		}
+	}()
+	if err := temp.Chmod(0o600); err != nil {
+		return err
+	}
+	hash := sha256.New()
+	size, err := activity.CopyWithProgress(io.MultiWriter(temp, hash), handle, opened.Size()+1, s.Progress, activity.Event{Phase: "image-verify", Message: "Checking cache permissions and image bytes", TotalBytes: opened.Size()})
 	if err != nil {
 		return err
 	}
@@ -178,15 +231,28 @@ func (s Store) repairCachePermissions(ctx context.Context, entry Entry) error {
 		return ctx.Err()
 	}
 	actual := hex.EncodeToString(hash.Sum(nil))
-	if actual != entry.SHA256 || entry.ArtifactSize > 0 && size != entry.ArtifactSize {
+	if actual != entry.SHA256 || (entry.ArtifactSize > 0 && size != entry.ArtifactSize) {
 		return fmt.Errorf("%w: cached image bytes differ from the catalog", ErrIntegrity)
 	}
-	if _, err := s.inspectAndValidateBase(ctx, path, entry, "cached"); err != nil {
+	if err := temp.Sync(); err != nil {
+		return err
+	}
+	if err := temp.Chmod(0o444); err != nil {
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if _, err := s.inspectAndValidateBase(ctx, tempPath, entry, "cached"); err != nil {
 		return err
 	}
 	current, err := os.Lstat(path)
 	if err != nil || !os.SameFile(opened, current) {
 		return errors.New("cached image changed during permission repair")
 	}
-	return handle.Chmod(0o444)
+	if err := os.Rename(tempPath, path); err != nil {
+		return err
+	}
+	keep = true
+	return fsutil.SyncDir(directory)
 }

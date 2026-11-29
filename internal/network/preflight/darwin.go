@@ -174,6 +174,8 @@ func (p Probe) collectDarwin(ctx context.Context, request Request) Snapshot {
 
 	if interfacesResult, err := p.Runner.Run(ctx, "/sbin/ifconfig"); err != nil {
 		snapshot.Problems = append(snapshot.Problems, "ifconfig: "+err.Error())
+	} else if interfacesResult.StdoutTruncated {
+		snapshot.Problems = append(snapshot.Problems, "ifconfig output was truncated")
 	} else {
 		snapshot.Interfaces = parseDarwinInterfaces(string(interfacesResult.Stdout))
 	}
@@ -189,6 +191,8 @@ func (p Probe) collectDarwin(ctx context.Context, request Request) Snapshot {
 	}
 	if routes, err := p.Runner.Run(ctx, "/usr/sbin/netstat", "-rn", "-f", "inet"); err != nil {
 		snapshot.Problems = append(snapshot.Problems, "netstat IPv4 route table: "+err.Error())
+	} else if routes.StdoutTruncated {
+		snapshot.Problems = append(snapshot.Problems, "netstat IPv4 route table output was truncated")
 	} else {
 		snapshot.Routes = parseDarwinRoutes(string(routes.Stdout))
 	}

@@ -24,10 +24,12 @@ const defaultOutputLimit = 1 << 20
 
 // Result is the bounded output and process metadata from one invocation.
 type Result struct {
-	Stdout   []byte
-	Stderr   []byte
-	ExitCode int
-	Duration time.Duration
+	Stdout          []byte
+	Stderr          []byte
+	StdoutTruncated bool
+	StderrTruncated bool
+	ExitCode        int
+	Duration        time.Duration
 }
 
 // Runner is implemented by OSRunner and by deterministic test fakes.
@@ -250,10 +252,12 @@ func (r OSRunner) runIO(ctx context.Context, binary string, files []*os.File, st
 	started := time.Now()
 	err := cmd.Run()
 	result := Result{
-		Stdout:   bytes.Clone(stdout.Bytes()),
-		Stderr:   bytes.Clone(stderr.Bytes()),
-		ExitCode: 0,
-		Duration: time.Since(started),
+		Stdout:          bytes.Clone(stdout.Bytes()),
+		Stderr:          bytes.Clone(stderr.Bytes()),
+		StdoutTruncated: stdout.Truncated(),
+		StderrTruncated: stderr.Truncated(),
+		ExitCode:        0,
+		Duration:        time.Since(started),
 	}
 	if err == nil {
 		return result, nil

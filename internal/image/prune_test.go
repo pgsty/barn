@@ -271,4 +271,14 @@ func TestPruneApplyFailsClosedWithoutReferenceLockPath(t *testing.T) {
 	if _, err := os.Stat(removePath); err != nil {
 		t.Fatalf("fail-closed prune removed file: %v", err)
 	}
+	service := Service{
+		DataRoot:          dataRoot,
+		Repository:        t.TempDir(),
+		QEMUImg:           "/fake/qemu-img",
+		Runner:            pruneRunner{virtualSize: 1 << 30},
+		ReferenceLockPath: filepath.Join(dataRoot, "locks", "allocator.lock"),
+	}
+	if _, err := service.PruneAll(context.Background(), true, nil); err == nil || !strings.Contains(err.Error(), "node reference resolver") {
+		t.Fatalf("Service.PruneAll(apply=true, nil) unexpectedly succeeded: %v", err)
+	}
 }

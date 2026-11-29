@@ -228,6 +228,10 @@ func (m Manager) DeletePersistent(ctx context.Context) (_ []persistent.Record, r
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "persistent disk deletion lock")
 	}()
+	return m.deletePersistentLocked(ctx, deploymentValue)
+}
+
+func (m Manager) deletePersistentLocked(ctx context.Context, deploymentValue deploymentInfo) ([]persistent.Record, error) {
 	nodesDir := filepath.Join(deploymentValue.Root, "nodes")
 	entries, err := os.ReadDir(nodesDir)
 	if err == nil {

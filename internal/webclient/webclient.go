@@ -85,14 +85,16 @@ func CloneWithRedirectPolicy(base *http.Client, policy func(*http.Request, []*ht
 }
 
 // NoDowngradeRedirectPolicy bounds redirect count to maxRedirects, permits only
-// HTTP(S) targets, and rejects HTTPS-to-HTTP downgrades.
+// HTTP(S) targets, and rejects HTTPS-to-HTTP downgrades at any hop.
 func NoDowngradeRedirectPolicy(maxRedirects int, label string) func(*http.Request, []*http.Request) error {
 	return func(request *http.Request, via []*http.Request) error {
 		if len(via) > maxRedirects || (request.URL.Scheme != "http" && request.URL.Scheme != "https") {
 			return fmt.Errorf("%s redirect scheme is invalid or exceeds %d hops", label, maxRedirects)
 		}
-		if len(via) > 0 && via[0].URL.Scheme == "https" && request.URL.Scheme != "https" {
-			return fmt.Errorf("%s redirect attempts an HTTPS downgrade", label)
+		for _, prior := range via {
+			if prior.URL.Scheme == "https" && request.URL.Scheme != "https" {
+				return fmt.Errorf("%s redirect attempts an HTTPS downgrade", label)
+			}
 		}
 		return nil
 	}

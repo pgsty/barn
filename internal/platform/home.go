@@ -1,23 +1,41 @@
 package platform
 
 import (
+	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 
 	"github.com/pgsty/barn/internal/fsutil"
 )
+
+func accountHomeDir() (string, error) {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home, nil
+	}
+	current, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	if current.HomeDir == "" {
+		return "", errors.New("current user has no home directory")
+	}
+	return current.HomeDir, nil
+}
 
 // BarnHome resolves BARN_HOME (or ~/.barn when unset) through tilde expansion
 // and canonical path resolution. It is the single authoritative reader of
 // BARN_HOME across state and runtime-path packages.
 func BarnHome() (root, canonical, home string, err error) {
 	raw := os.Getenv("BARN_HOME")
-	home, homeErr := os.UserHomeDir()
 	if raw == "" {
-		if homeErr != nil {
-			return "", "", "", homeErr
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", "", "", err
 		}
 		raw = filepath.Join(home, ".barn")
+	} else {
+		home, _ = accountHomeDir()
 	}
 	root, err = fsutil.UserPath(raw, "")
 	if err != nil {

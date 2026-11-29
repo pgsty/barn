@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/pgsty/barn/internal/failure"
@@ -79,6 +80,13 @@ func TestImportRejectsNonRegularSourceBeforeOpening(t *testing.T) {
 	dirSource := t.TempDir()
 	if _, _, err := store.Import(context.Background(), dirSource, ""); err == nil || !strings.Contains(err.Error(), "must be a regular file") {
 		t.Fatalf("directory import error = %v, want regular file error", err)
+	}
+	fifo := filepath.Join(t.TempDir(), "source.fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	if _, _, err := store.Import(context.Background(), fifo, ""); err == nil || !strings.Contains(err.Error(), "must be a regular file") {
+		t.Fatalf("FIFO import error = %v, want regular file error", err)
 	}
 	shortFile := filepath.Join(t.TempDir(), "tiny.bin")
 	if err := os.WriteFile(shortFile, []byte("no"), 0o600); err != nil {

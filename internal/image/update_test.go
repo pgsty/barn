@@ -456,7 +456,11 @@ func TestImageUpdatePruneProtectsConcurrentRefresh(t *testing.T) {
 			}
 		}
 	}
-	report, err := service.UpdateImages(t.Context(), ImageUpdateOptions{Selectors: options.Selectors, Prune: true})
+	report, err := service.UpdateImages(t.Context(), ImageUpdateOptions{
+		Selectors: options.Selectors,
+		Prune:     true,
+		NodeRefs:  func(context.Context) ([]Entry, error) { return nil, nil },
+	})
 	if err != nil || len(report.Images) != 1 || report.Prune == nil || len(report.Prune.Items) != 0 {
 		t.Fatalf("first update pruned a referenced image: %+v, %v", report, err)
 	}

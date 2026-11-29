@@ -2,6 +2,7 @@ package image
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"sort"
 	"time"
@@ -237,6 +238,9 @@ func (s Service) PruneAll(ctx context.Context, apply bool, nodeRefs func(context
 }
 
 func (s Service) pruneAllWithCatalog(ctx context.Context, apply bool, catalogOverride *Catalog, nodeRefs func(context.Context) ([]Entry, error)) (PruneReport, error) {
+	if apply && nodeRefs == nil {
+		return PruneReport{}, errors.New("image prune apply requires a node reference resolver")
+	}
 	store, err := s.store("")
 	if err != nil {
 		return PruneReport{}, err

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pgsty/barn/internal/activity"
@@ -171,15 +172,11 @@ func (s Store) ensureImageDirectory(entry Entry) (string, error) {
 }
 
 func digestFileWithProgress(pathname string, reporter activity.Reporter, event activity.Event) (string, int64, error) {
-	info, err := os.Lstat(pathname)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", 0, fmt.Errorf("image must be a regular non-symlink file: %s", pathname)
-	}
-	if info.Size() > MaxArtifactSize {
-		return "", 0, fmt.Errorf("image size %d exceeds limit %d", info.Size(), MaxArtifactSize)
-	}
-	handle, err := os.Open(pathname)
+	handle, err := os.OpenFile(pathname, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return "", 0, fmt.Errorf("image must be a regular non-symlink file: %s: %w", pathname, err)
+		}
 		return "", 0, err
 	}
 	defer func() {
@@ -187,6 +184,16 @@ func digestFileWithProgress(pathname string, reporter activity.Reporter, event a
 		// before this descriptor is released.
 		_ = handle.Close()
 	}()
+	info, err := handle.Stat()
+	if err != nil {
+		return "", 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", 0, fmt.Errorf("image must be a regular non-symlink file: %s", pathname)
+	}
+	if info.Size() > MaxArtifactSize {
+		return "", 0, fmt.Errorf("image size %d exceeds limit %d", info.Size(), MaxArtifactSize)
+	}
 	hash := sha256.New()
 	event.TotalBytes = info.Size()
 	written, err := activity.CopyWithProgress(hash, handle, info.Size()+1, reporter, event)
@@ -260,53 +267,6 @@ func (s Store) inspectAndValidateBase(ctx context.Context, pathname string, entr
 		return disk.Info{}, fmt.Errorf("%w: %s virtual size mismatch: got %d want %d", ErrIntegrity, label, imageInfo.VirtualSize, entry.VirtualSize)
 	}
 	return imageInfo, nil
-}
-
-func copyAndHashToTemp(source, directory, pattern string, mode os.FileMode, limit int64) (string, string, int64, error) {
-	info, err := os.Lstat(source)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", "", 0, fmt.Errorf("source must be a regular non-symlink file: %s", source)
-	}
-	if info.Size() > limit {
-		return "", "", 0, fmt.Errorf("source %s exceeds size limit %d", source, limit)
-	}
-	in, err := os.Open(source)
-	if err != nil {
-		return "", "", 0, err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.CreateTemp(directory, pattern)
-	if err != nil {
-		return "", "", 0, err
-	}
-	tempPath := out.Name()
-	cleanup := func() {
-		_ = out.Close()
-		_ = os.Remove(tempPath)
-	}
-	if err := out.Chmod(mode); err != nil {
-		cleanup()
-		return "", "", 0, err
-	}
-	hash := sha256.New()
-	written, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, limit+1))
-	if err != nil {
-		cleanup()
-		return "", "", written, err
-	}
-	if written > limit {
-		cleanup()
-		return "", "", written, fmt.Errorf("source %s grew past limit %d", source, limit)
-	}
-	if err := out.Sync(); err != nil {
-		cleanup()
-		return "", "", written, err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tempPath)
-		return "", "", written, err
-	}
-	return tempPath, hex.EncodeToString(hash.Sum(nil)), written, nil
 }
 
 func validateEntryIdentity(entry Entry) error {
@@ -444,7 +404,7 @@ func (s Store) Import(ctx context.Context, source, expectedDigest string) (_ str
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", Metadata{}, err
 	}
-	tempPath, copiedDigest, copied, err := copyAndHashToTemp(absSource, directory, ".import-*.partial", 0o600, sourceSize)
+	tempPath, copiedDigest, copied, err := fsutil.CopyAndHashToTemp(absSource, directory, ".import-*.partial", 0o600, sourceSize)
 	if err != nil {
 		return "", Metadata{}, err
 	}
@@ -465,20 +425,24 @@ func (s Store) Import(ctx context.Context, source, expectedDigest string) (_ str
 }
 
 // qcow2File reports whether pathname is a readable regular file starting with
-// the qcow2 magic, so wrong files are rejected before hashing or copying.
+// the qcow2 magic, validating file type on the opened descriptor so a
+// concurrent replacement or FIFO cannot bypass the check or block open.
 func qcow2File(pathname string) (bool, error) {
-	info, err := os.Lstat(pathname)
+	handle, err := os.OpenFile(pathname, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return false, fmt.Errorf("image source must be a regular file: %s: %w", pathname, err)
+		}
+		return false, err
+	}
+	defer func() { _ = handle.Close() }()
+	info, err := handle.Stat()
 	if err != nil {
 		return false, err
 	}
 	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("image source must be a regular file: %s", pathname)
 	}
-	handle, err := os.Open(pathname)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = handle.Close() }()
 	magic := make([]byte, 4)
 	_, err = io.ReadFull(handle, magic)
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {

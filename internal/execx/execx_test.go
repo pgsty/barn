@@ -29,8 +29,8 @@ func TestOSRunnerBoundsOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run printf: %v", err)
 	}
-	if len(result.Stdout) != 32 {
-		t.Fatalf("stdout length = %d, want 32", len(result.Stdout))
+	if len(result.Stdout) != 32 || !result.StdoutTruncated || result.StderrTruncated {
+		t.Fatalf("stdout length=%d truncated=%t stderrTruncated=%t, want 32/true/false", len(result.Stdout), result.StdoutTruncated, result.StderrTruncated)
 	}
 }
 

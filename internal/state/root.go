@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 
 	"github.com/pgsty/barn/internal/platform"
@@ -23,9 +24,13 @@ func canonicalIfExisting(path string) string {
 	return abs
 }
 
-func unsafeRoot(root, home string) bool {
+func unsafeRoot(root string, forbidden ...string) bool {
 	clean := filepath.Clean(root)
-	for _, unsafe := range []string{"/", filepath.Clean(home)} {
+	for _, candidate := range append([]string{"/"}, forbidden...) {
+		if candidate == "" {
+			continue
+		}
+		unsafe := filepath.Clean(candidate)
 		if unsafe != "." && unsafe != "" && clean == unsafe {
 			return true
 		}
@@ -42,8 +47,17 @@ func ResolveDataRoot() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	home = canonicalIfExisting(home)
-	if unsafeRoot(comparisonRoot, home) {
+	forbidden := make([]string, 0, 2)
+	if home != "" {
+		forbidden = append(forbidden, canonicalIfExisting(home))
+	}
+	if current, userErr := user.Current(); userErr == nil && current.HomeDir != "" {
+		forbidden = append(forbidden, canonicalIfExisting(current.HomeDir))
+	}
+	if len(forbidden) == 0 {
+		return "", errors.New("cannot resolve user home directory to validate Barn data root")
+	}
+	if unsafeRoot(comparisonRoot, forbidden...) {
 		return "", fmt.Errorf("unsafe broad Barn data root: %s", root)
 	}
 	finalSymlink := false

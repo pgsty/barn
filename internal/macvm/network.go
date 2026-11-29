@@ -193,9 +193,12 @@ func parseRouteDestination(value string) (netip.Prefix, error) {
 
 // hostRoutes reads the live IPv4 routing table.
 func hostRoutes(ctx context.Context) ([]DarwinRoute, error) {
-	res, err := (execx.OSRunner{Timeout: 10 * time.Second, OutputLimit: 1 << 20}).Run(ctx, "/usr/sbin/netstat", "-rn", "-f", "inet")
+	res, err := (execx.OSRunner{Timeout: 10 * time.Second, OutputLimit: 16 << 20}).Run(ctx, "/usr/sbin/netstat", "-rn", "-f", "inet")
 	if err != nil {
 		return nil, fmt.Errorf("read host IPv4 routes: %w", err)
+	}
+	if res.StdoutTruncated {
+		return nil, errors.New("read host IPv4 routes: netstat output exceeded limit and was truncated")
 	}
 	return ParseDarwinRouteTable(string(res.Stdout))
 }

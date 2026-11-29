@@ -153,14 +153,26 @@ func acquireLock(ctx context.Context, deployment deploymentInfo, shared bool) (*
 // PurgeDeployment removes what destroy deliberately preserves: keys and the
 // deployment state documents. Images stay cached; persistent disks must have
 // been deleted already.
-func (m Manager) PurgeDeployment(ctx context.Context) error {
-	if _, err := m.purgeKeys(ctx, true); err != nil {
-		return err
-	}
-	root, err := state.ResolveDataRoot()
+func (m Manager) PurgeDeployment(ctx context.Context) (returnErr error) {
+	deploymentValue, err := m.openDeployment(false)
 	if err != nil {
 		return err
 	}
+	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment purge lock")
+	}()
+	return m.purgeDeploymentLocked(ctx, deploymentValue)
+}
+
+func (m Manager) purgeDeploymentLocked(ctx context.Context, deploymentValue deploymentInfo) error {
+	if _, err := m.purgeKeysLocked(ctx, deploymentValue, true); err != nil {
+		return err
+	}
+	root := deploymentValue.Root
 	for _, name := range []string{"state.json", "events.jsonl", "time-sync.json", "time-last.json"} {
 		if err := os.Remove(filepath.Join(root, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -211,43 +223,83 @@ func InspectResidualPurge() (root string, exists bool, err error) {
 
 // PurgeResidual deletes strictly inventoried persistent disks, allowlisted
 // keys, residual deployment files, and the Barn SSH config fragment when
-// deployment state.json is already absent.
+// deployment state.json is already absent. A single exclusive deployment lock
+// spans the residual precondition recheck, disk deletion, key purge, and state
+// file cleanup so a concurrent `barn up` cannot have its new state unlinked.
 func (m Manager) PurgeResidual(ctx context.Context) (ResidualPurgeResult, error) {
-	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing retained persistent disks"})
-	deleted, err := m.DeletePersistent(ctx)
+	deletedCount, err := m.purgeResidualLocked(ctx)
 	if err != nil {
-		return ResidualPurgeResult{}, failure.Fallback(failure.Integrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", err))
-	}
-	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing deployment keys and state"})
-	if err := m.PurgeDeployment(ctx); err != nil {
-		return ResidualPurgeResult{}, fmt.Errorf("purge residual deployment data: %w", err)
+		return ResidualPurgeResult{}, err
 	}
 	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing the SSH client configuration"})
 	sshResult, sshErr := m.RemoveSSHConfig("barn", "")
 	return ResidualPurgeResult{
-		DeletedDisks: len(deleted),
+		DeletedDisks: deletedCount,
 		SSHConfig:    sshResult,
 		SSHError:     sshErr,
 	}, nil
 }
 
+func (m Manager) purgeResidualLocked(ctx context.Context) (_ int, returnErr error) {
+	deploymentValue, err := m.openDeployment(false)
+	if err != nil {
+		return 0, failure.Fallback(failure.Integrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", err))
+	}
+	if _, err := verifyResidualPurgeRoot(deploymentValue.Root); err != nil {
+		return 0, err
+	}
+	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
+	if err != nil {
+		return 0, failure.Fallback(failure.Integrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", err))
+	}
+	defer func() {
+		returnErr = lock.JoinRelease(returnErr, deploymentLock, "residual purge lock")
+	}()
+	if _, err := verifyResidualPurgeRoot(deploymentValue.Root); err != nil {
+		return 0, err
+	}
+	statePath := filepath.Join(deploymentValue.Root, "state.json")
+	if _, statErr := os.Lstat(statePath); statErr == nil {
+		return 0, failure.New(failure.Conflict, errors.New("deployment state appeared before residual purge; run barn destroy --purge instead")).Then("run barn destroy --purge")
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return 0, failure.Fallback(failure.Integrity, fmt.Errorf("inspect deployment state before residual purge: %w", statErr))
+	}
+	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing retained persistent disks"})
+	deleted, err := m.deletePersistentLocked(ctx, deploymentValue)
+	if err != nil {
+		return 0, failure.Fallback(failure.Integrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", err))
+	}
+	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing deployment keys and state"})
+	if err := m.purgeDeploymentLocked(ctx, deploymentValue); err != nil {
+		return 0, fmt.Errorf("purge residual deployment data: %w", err)
+	}
+	return len(deleted), nil
+}
+
 // DeploymentInUse refuses privileged network teardown while any recorded node
-// of the single deployment is provably (or ambiguously) live.
+// of the single deployment is provably live, ambiguously live, or unreadable,
+// or while the Barn data root cannot be resolved.
 func DeploymentInUse(ctx context.Context) error {
 	root, err := state.ResolveDataRoot()
 	if err != nil {
-		return nil
+		return fmt.Errorf("cannot verify whether a Barn deployment is active: %w", err)
 	}
 	store := state.Store{Root: root}
 	names, err := store.ListNodes()
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot inspect Barn deployment nodes: %w", err)
 	}
+	nodesDir := filepath.Join(root, "nodes")
 	audit := runtimeIdentityAuditor(time.Second)
 	for _, name := range names {
+		if name == ".DS_Store" {
+			if dsErr := ownedRegularWithin(nodesDir, filepath.Join(nodesDir, name)); dsErr == nil {
+				continue
+			}
+		}
 		node, readErr := store.ReadNode(name)
 		if readErr != nil {
-			continue
+			return fmt.Errorf("cannot read node %s state (%v); stop or repair the deployment before removing the network", name, readErr)
 		}
 		observation, auditErr := audit(ctx, node)
 		if auditErr != nil {

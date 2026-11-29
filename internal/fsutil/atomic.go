@@ -3,6 +3,8 @@
 package fsutil
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -109,25 +111,32 @@ func AtomicCreate(path string, data []byte, mode os.FileMode) error {
 // CopyToTemp copies source into a new target-directory temporary file. The
 // caller owns publishing or removing the returned path.
 func CopyToTemp(source, targetDir, pattern string, mode os.FileMode, maxBytes int64) (string, int64, error) {
-	inputInfo, err := os.Lstat(source)
-	if err != nil || !inputInfo.Mode().IsRegular() {
-		return "", 0, fmt.Errorf("copy source must be a regular non-symlink file: %s", source)
-	}
-	if maxBytes > 0 && inputInfo.Size() > maxBytes {
-		return "", 0, fmt.Errorf("copy source size %d exceeds limit %d", inputInfo.Size(), maxBytes)
-	}
-	input, err := os.Open(source)
+	tempPath, _, written, err := copyToTemp(source, targetDir, pattern, mode, maxBytes, false)
+	return tempPath, written, err
+}
+
+// CopyAndHashToTemp copies source into a new target-directory temporary file
+// while computing its SHA-256 digest in a single descriptor-validated pass.
+func CopyAndHashToTemp(source, targetDir, pattern string, mode os.FileMode, maxBytes int64) (string, string, int64, error) {
+	return copyToTemp(source, targetDir, pattern, mode, maxBytes, true)
+}
+
+func copyToTemp(source, targetDir, pattern string, mode os.FileMode, maxBytes int64, computeHash bool) (string, string, int64, error) {
+	input, inputInfo, err := openRegularReadOnly(source)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
 	defer func() {
 		// The source is read-only. Target Write, Sync, and Close errors remain
 		// mandatory below because they determine whether bytes can be published.
 		_ = input.Close()
 	}()
+	if maxBytes > 0 && inputInfo.Size() > maxBytes {
+		return "", "", 0, fmt.Errorf("copy source size %d exceeds limit %d", inputInfo.Size(), maxBytes)
+	}
 	output, err := os.CreateTemp(targetDir, pattern)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
 	tempPath := output.Name()
 	ok := false
@@ -138,27 +147,36 @@ func CopyToTemp(source, targetDir, pattern string, mode os.FileMode, maxBytes in
 		}
 	}()
 	if err := output.Chmod(mode); err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
 	reader := io.Reader(input)
 	if maxBytes > 0 {
 		reader = io.LimitReader(input, maxBytes+1)
 	}
-	written, err := io.Copy(output, reader)
+	writer := io.Writer(output)
+	var digestHex string
+	hasher := sha256.New()
+	if computeHash {
+		writer = io.MultiWriter(output, hasher)
+	}
+	written, err := io.Copy(writer, reader)
 	if err != nil {
-		return "", written, err
+		return "", "", written, err
 	}
 	if maxBytes > 0 && written > maxBytes {
-		return "", written, fmt.Errorf("copied bytes %d exceed limit %d", written, maxBytes)
+		return "", "", written, fmt.Errorf("copied bytes %d exceed limit %d", written, maxBytes)
 	}
 	if err := output.Sync(); err != nil {
-		return "", written, err
+		return "", "", written, err
 	}
 	if err := output.Close(); err != nil {
-		return "", written, err
+		return "", "", written, err
 	}
 	ok = true
-	return tempPath, written, nil
+	if computeHash {
+		digestHex = hex.EncodeToString(hasher.Sum(nil))
+	}
+	return tempPath, digestHex, written, nil
 }
 
 func SyncDir(path string) error {

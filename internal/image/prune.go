@@ -39,7 +39,7 @@ func stagingImageName(name string) bool {
 	if !strings.HasSuffix(name, ".partial") {
 		return false
 	}
-	return strings.HasPrefix(name, ".download-") || strings.HasPrefix(name, ".import-") || strings.HasPrefix(name, ".repository-")
+	return strings.HasPrefix(name, ".download-") || strings.HasPrefix(name, ".import-") || strings.HasPrefix(name, ".repository-") || strings.HasPrefix(name, ".repair-")
 }
 
 func quarantinedImageName(name string) bool {

@@ -117,6 +117,7 @@ type linuxPublicTarget struct {
 func linuxRequiredTargets(networkManager bool, stateDir string) []linuxPublicTarget {
 	if networkManager {
 		return []linuxPublicTarget{
+			{linuxnet.PublicStateDir, 0o755, "directory", false},
 			{linuxnet.PublicStatePath, 0o644, "file", false},
 			{linuxnet.BridgeConfPath, 0o644, "file", false},
 			{stateDir, 0o700, "directory", false},
@@ -178,11 +179,15 @@ func (p Probe) collectLinux(ctx context.Context, _ Request) Snapshot {
 	}
 	if addresses, err := p.Runner.Run(ctx, "/usr/sbin/ip", "-4", "-o", "address", "show"); err != nil {
 		snapshot.Problems = append(snapshot.Problems, "ip address show: "+err.Error())
+	} else if addresses.StdoutTruncated {
+		snapshot.Problems = append(snapshot.Problems, "ip address show output was truncated")
 	} else {
 		snapshot.Interfaces = parseLinuxInterfaces(string(addresses.Stdout))
 	}
 	if routes, err := p.Runner.Run(ctx, "/usr/sbin/ip", "-4", "route", "show", "table", "all"); err != nil {
 		snapshot.Problems = append(snapshot.Problems, "ip route show: "+err.Error())
+	} else if routes.StdoutTruncated {
+		snapshot.Problems = append(snapshot.Problems, "ip route show output was truncated")
 	} else {
 		snapshot.Routes = parseLinuxRoutes(string(routes.Stdout))
 	}
@@ -339,4 +344,20 @@ func (p Probe) verifyLinuxNMInstallation(ctx context.Context, snapshot *Snapshot
 		return
 	}
 	p.finalizeLinuxInstallationHealth(ctx, snapshot, layout, linuxnet.BackendNetworkManager, "NetworkManager.service", "NetworkManager")
+	connections, nmErr := p.Runner.Run(ctx, linuxnet.NMCLIPath, "-t", "-f", "NAME", "connection", "show")
+	hasProfile := false
+	if nmErr == nil && !connections.StdoutTruncated {
+		for _, name := range strings.Split(strings.TrimSpace(string(connections.Stdout)), "\n") {
+			if name == linuxnet.BridgeName {
+				hasProfile = true
+				break
+			}
+		}
+	}
+	if !hasProfile {
+		snapshot.Installation.Healthy = false
+		if snapshot.Installation.Problem == "" {
+			snapshot.Installation.Problem = "NetworkManager has no persistent barn0 connection"
+		}
+	}
 }

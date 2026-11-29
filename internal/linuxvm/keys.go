@@ -73,6 +73,10 @@ func (m Manager) purgeKeys(ctx context.Context, apply bool) (_ sshkeys.PurgeRepo
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment key purge lock")
 	}()
+	return m.purgeKeysLocked(ctx, deploymentValue, apply)
+}
+
+func (m Manager) purgeKeysLocked(ctx context.Context, deploymentValue deploymentInfo, apply bool) (sshkeys.PurgeReport, error) {
 	if err := ensureNoRetainedNodes(ctx, deploymentValue); err != nil {
 		return sshkeys.PurgeReport{}, err
 	}
