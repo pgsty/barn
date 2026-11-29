@@ -165,10 +165,57 @@ func TestLayer0PackagesHaveNoInternalImports(t *testing.T) {
 	}
 }
 
+func buildInternalImportGraph(sources []parsedSource) map[string][]string {
+	sets := make(map[string]map[string]struct{})
+	for _, src := range sources {
+		if _, ok := sets[src.pkgDir]; !ok {
+			sets[src.pkgDir] = make(map[string]struct{})
+		}
+		for _, imp := range fileInternalImports(src.file) {
+			sets[src.pkgDir][imp] = struct{}{}
+		}
+	}
+	graph := make(map[string][]string, len(sets))
+	for pkg, deps := range sets {
+		list := make([]string, 0, len(deps))
+		for dep := range deps {
+			list = append(list, dep)
+		}
+		sort.Strings(list)
+		graph[pkg] = list
+	}
+	return graph
+}
+
+func shortestDepPath(graph map[string][]string, start, target string) []string {
+	type node struct {
+		pkg  string
+		path []string
+	}
+	queue := []node{{pkg: start, path: []string{start}}}
+	visited := map[string]bool{start: true}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, next := range graph[current.pkg] {
+			chain := append(append([]string(nil), current.path...), next)
+			if next == target {
+				return chain
+			}
+			if !visited[next] {
+				visited[next] = true
+				queue = append(queue, node{pkg: next, path: chain})
+			}
+		}
+	}
+	return nil
+}
+
 func TestForbiddenPackageDependencies(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	sources := loadProductionSources(t, root)
+	graph := buildInternalImportGraph(sources)
 	forbidden := map[string]map[string]bool{
 		"internal/network/linux": {
 			"internal/qemu": true, "internal/qmp": true, "internal/process": true,
@@ -210,9 +257,21 @@ func TestForbiddenPackageDependencies(t *testing.T) {
 			"internal/macvm": true,
 		},
 		"internal/setup": {
-			"internal/linuxvm": true, "internal/vm": true, "internal/qemu": true,
+			"internal/linuxvm": true, "internal/vm": true,
 			"internal/qmp": true, "internal/process": true, "internal/macvm": true,
 		},
+		"cmd/barn-hosts-helper": {
+			"internal/vm": true, "internal/qemu": true, "internal/qmp": true,
+			"internal/process": true, "internal/linuxvm": true, "internal/macvm": true,
+			"internal/image": true, "internal/state": true, "internal/setup": true,
+			"internal/network/linux": true, "internal/network/darwin": true,
+		},
+	}
+	forbiddenDirect := map[string]map[string]bool{
+		// internal/setup reads deployment state (which embeds qemu.Invocation),
+		// so it may transitively reach internal/qemu via internal/state, but
+		// must never import internal/qemu directly.
+		"internal/setup": {"internal/qemu": true},
 	}
 	for _, src := range sources {
 		if src.pkgDir == "cmd/barn-hosts-helper" {
@@ -222,13 +281,22 @@ func TestForbiddenPackageDependencies(t *testing.T) {
 				}
 			}
 		}
-		disallowed := forbidden[src.pkgDir]
-		if len(disallowed) == 0 {
+		if direct := forbiddenDirect[src.pkgDir]; len(direct) > 0 {
+			for _, imp := range fileInternalImports(src.file) {
+				if direct[imp] {
+					t.Errorf("%s (%s) must not directly import %s", src.pkgDir, src.relPath, imp)
+				}
+			}
+		}
+	}
+	for pkg, disallowed := range forbidden {
+		if _, exists := graph[pkg]; !exists {
+			t.Errorf("forbidden dependency rule references unknown package %s", pkg)
 			continue
 		}
-		for _, imp := range fileInternalImports(src.file) {
-			if disallowed[imp] {
-				t.Errorf("%s (%s) must not depend on %s", src.pkgDir, src.relPath, imp)
+		for target := range disallowed {
+			if chain := shortestDepPath(graph, pkg, target); len(chain) > 0 {
+				t.Errorf("%s must not depend on %s (path: %s)", pkg, target, strings.Join(chain, " -> "))
 			}
 		}
 	}
@@ -397,10 +465,114 @@ func TestDirectExecCommandIsRestrictedToAllowlist(t *testing.T) {
 	}
 }
 
+func fileInternalImportAliases(file *ast.File) map[string]string {
+	aliases := make(map[string]string)
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || !strings.HasPrefix(path, modulePrefix) {
+			continue
+		}
+		pkg := strings.TrimPrefix(path, modulePrefix)
+		name := ""
+		if spec.Name != nil {
+			if spec.Name.Name == "_" || spec.Name.Name == "." {
+				continue
+			}
+			name = spec.Name.Name
+		} else {
+			parts := strings.Split(path, "/")
+			name = parts[len(parts)-1]
+		}
+		aliases[name] = pkg
+	}
+	return aliases
+}
+
+func collectPackageStringConstants(sources []parsedSource) map[string]map[string]string {
+	consts := make(map[string]map[string]string)
+	for pass := 0; pass < 8; pass++ {
+		changed := false
+		for _, src := range sources {
+			if _, ok := consts[src.pkgDir]; !ok {
+				consts[src.pkgDir] = make(map[string]string)
+			}
+			aliases := fileInternalImportAliases(src.file)
+			ast.Inspect(src.file, func(node ast.Node) bool {
+				decl, ok := node.(*ast.GenDecl)
+				if !ok || decl.Tok != token.CONST {
+					return true
+				}
+				for _, spec := range decl.Specs {
+					valueSpec, ok := spec.(*ast.ValueSpec)
+					if !ok || len(valueSpec.Values) == 0 {
+						continue
+					}
+					for index, ident := range valueSpec.Names {
+						if ident.Name == "_" || index >= len(valueSpec.Values) {
+							continue
+						}
+						if val, ok := resolveStringExpr(valueSpec.Values[index], src.pkgDir, aliases, consts); ok {
+							if prev, exists := consts[src.pkgDir][ident.Name]; !exists || prev != val {
+								consts[src.pkgDir][ident.Name] = val
+								changed = true
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+		if !changed {
+			break
+		}
+	}
+	return consts
+}
+
+func resolveStringExpr(expr ast.Expr, pkgDir string, aliases map[string]string, pkgConsts map[string]map[string]string) (string, bool) {
+	switch typed := expr.(type) {
+	case *ast.BasicLit:
+		if typed.Kind != token.STRING {
+			return "", false
+		}
+		value, err := strconv.Unquote(typed.Value)
+		return value, err == nil
+	case *ast.ParenExpr:
+		return resolveStringExpr(typed.X, pkgDir, aliases, pkgConsts)
+	case *ast.BinaryExpr:
+		if typed.Op != token.ADD {
+			return "", false
+		}
+		left, okL := resolveStringExpr(typed.X, pkgDir, aliases, pkgConsts)
+		right, okR := resolveStringExpr(typed.Y, pkgDir, aliases, pkgConsts)
+		if okL && okR {
+			return left + right, true
+		}
+		return "", false
+	case *ast.Ident:
+		value, ok := pkgConsts[pkgDir][typed.Name]
+		return value, ok
+	case *ast.SelectorExpr:
+		x, ok := typed.X.(*ast.Ident)
+		if !ok {
+			return "", false
+		}
+		targetPkg, ok := aliases[x.Name]
+		if !ok {
+			return "", false
+		}
+		value, ok := pkgConsts[targetPkg][typed.Sel.Name]
+		return value, ok
+	default:
+		return "", false
+	}
+}
+
 func TestSingleSourceEnvironmentOwnership(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	sources := loadProductionSources(t, root)
+	pkgConsts := collectPackageStringConstants(sources)
 	owners := map[string]string{
 		"BARN_HOME":          "internal/platform/home.go",
 		"BARN_REPO":          "internal/image/repository.go",
@@ -412,6 +584,7 @@ func TestSingleSourceEnvironmentOwnership(t *testing.T) {
 		if !ok {
 			continue
 		}
+		aliases := fileInternalImportAliases(src.file)
 		ast.Inspect(src.file, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok || len(call.Args) != 1 {
@@ -425,12 +598,8 @@ func TestSingleSourceEnvironmentOwnership(t *testing.T) {
 			if !ok || x.Name != osIdent || (sel.Sel.Name != "Getenv" && sel.Sel.Name != "LookupEnv") {
 				return true
 			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			name, err := strconv.Unquote(lit.Value)
-			if err != nil {
+			name, ok := resolveStringExpr(call.Args[0], src.pkgDir, aliases, pkgConsts)
+			if !ok {
 				return true
 			}
 			owner, owned := owners[name]
