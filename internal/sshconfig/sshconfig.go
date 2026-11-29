@@ -26,8 +26,17 @@ var aliasPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,252}$`)
 // basename of a Barn-owned SSH configuration fragment.
 func ValidName(value string) bool { return namePattern.MatchString(value) }
 
-func safeOpenSSHPath(value string) bool {
+// safeOpenSSHIncludePath guards paths that become part of an OpenSSH Include
+// directive, where glob metacharacters (*, ?, [...]) are expanded.
+func safeOpenSSHIncludePath(value string) bool {
 	return filepath.IsAbs(value) && !strings.ContainsAny(value, "\r\n\x00$%*?[]")
+}
+
+// safeOpenSSHDirectivePath guards quoted IdentityFile and UserKnownHostsFile
+// paths: OpenSSH expands % tokens and $ENV in those directives, but treats
+// literal bracket characters such as [1] verbatim when quoted.
+func safeOpenSSHDirectivePath(value string) bool {
+	return filepath.IsAbs(value) && !strings.ContainsAny(value, "\r\n\x00$%")
 }
 
 type Entry struct {
@@ -55,7 +64,7 @@ func validateEntry(entry Entry, requireName bool) error {
 	if !aliasPattern.MatchString(entry.HostKeyAlias) {
 		return errors.New("SSH host key alias is invalid")
 	}
-	if (requireName && !namePattern.MatchString(entry.Name)) || !naming.ValidNodeName(entry.Node) || !naming.ValidUsername(entry.User) || strings.ContainsAny(entry.Host, "\r\n\x00$%") || entry.Host == "" || entry.Port == 0 || !safeOpenSSHPath(entry.Identity) || !safeOpenSSHPath(entry.KnownHosts) {
+	if (requireName && !namePattern.MatchString(entry.Name)) || !naming.ValidNodeName(entry.Node) || !naming.ValidUsername(entry.User) || strings.ContainsAny(entry.Host, "\r\n\x00$%") || entry.Host == "" || entry.Port == 0 || !safeOpenSSHDirectivePath(entry.Identity) || !safeOpenSSHDirectivePath(entry.KnownHosts) {
 		return errors.New("SSH config entry name, connection, or paths are invalid")
 	}
 	for _, alias := range entry.Aliases {
@@ -159,7 +168,7 @@ func installGlobalBlock(config, block string) string {
 }
 
 func ensureSSHDir(home string) (string, error) {
-	if home == "" || !safeOpenSSHPath(home) {
+	if home == "" || !safeOpenSSHIncludePath(home) {
 		return "", errors.New("SSH integration home must be absolute")
 	}
 	home, err := filepath.EvalSymlinks(home)

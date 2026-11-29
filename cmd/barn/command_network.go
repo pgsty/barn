@@ -29,14 +29,10 @@ func installDarwinNetwork(ctx context.Context, installer darwinNetworkInstaller,
 }
 
 func validateNetworkInstallOptions(options networkInstallOptions, macFlagsSet bool) error {
-	mode := options.Mode
-	if mode == "" {
-		mode = "host"
-	}
-	if err := validateChoice("--mode", mode, "host", "shared"); err != nil {
+	if err := validateChoice("--mode", options.Mode, "host", "shared"); err != nil {
 		return err
 	}
-	if runtime.GOOS == "linux" && mode != "host" {
+	if runtime.GOOS == "linux" && options.Mode != "host" {
 		return errors.New("--mode is a macOS socket_vmnet option; Linux uses barn0")
 	}
 	if runtime.GOOS != "darwin" && macFlagsSet {

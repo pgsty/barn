@@ -458,7 +458,7 @@ func diskSizeBytes(host, path string, size any) (int64, error) {
 	case int64:
 		raw = typed
 	case string:
-		value, err := ParseResourceSize(typed, spec.GiB)
+		value, err := ParseSize(typed)
 		if err != nil {
 			return 0, fmt.Errorf("host %s disk %s: %w", host, path, err)
 		}

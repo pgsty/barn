@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/linuxvm"
 	netpreflight "github.com/pgsty/barn/internal/network/preflight"
@@ -61,6 +64,7 @@ func TestErrorContract(t *testing.T) {
 		{arguments: []string{"image", "info", "bogus"}, code: exitUsage, class: "usage", reason: "unknown_image", message: `unknown image "bogus"`},
 		{arguments: []string{"destroy", "--delete-persistent", "--force"}, code: exitConflict, class: "conflict", message: "no deployment state found", next: "barn purge"},
 		{arguments: []string{"image", "sync", "catalog.json"}, code: exitIntegrity, class: "integrity", reason: "catalog_signature", message: "decode minisign signature"},
+		{arguments: []string{"network", "install", "--mode="}, code: exitUsage, class: "usage", message: `--mode must be one of host, shared, got ""`},
 	} {
 		t.Run(strings.Join(test.arguments, " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -182,5 +186,11 @@ func TestClassifyErrorCancellationAndNetworkPreflightFallback(t *testing.T) {
 	preflightResource := &linuxvm.NetworkPreflightError{Report: netpreflight.Report{ExitCode: exitResource}}
 	if code, reason, _ := classifyError(preflightResource, exitRuntime); code != exitResource || reason != "network_preflight" {
 		t.Fatalf("resource preflight = (%d, %q), want (%d, \"network_preflight\")", code, reason, exitResource)
+	}
+	for _, class := range []failure.Class{failure.Conflict, failure.Integrity} {
+		diskFull := failure.Fallback(class, fmt.Errorf("create lock: %w", syscall.ENOSPC))
+		if code, reason, _ := classifyError(diskFull, exitRuntime); code != exitResource || reason != "disk_full" {
+			t.Fatalf("Fallback(%s, ENOSPC) = (%d, %q), want (%d, \"disk_full\")", class, code, reason, exitResource)
+		}
 	}
 }

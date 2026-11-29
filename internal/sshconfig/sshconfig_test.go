@@ -294,3 +294,38 @@ func TestInstallAndRenderPlainAcceptMaxNodeNameAndUnderscoreUser(t *testing.T) {
 		t.Fatalf("RenderPlain leaked fragment markers or prefix:\n%s", plain)
 	}
 }
+
+func TestRenderPlainAndInstallAcceptBracketDirectivePaths(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "work[1]")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entry := Entry{
+		Name: "barn", Node: "meta", Aliases: []string{"meta", "10.10.10.10"},
+		User: "dba", Host: "127.0.0.1", Port: 2222,
+		Identity: filepath.Join(root, "id_ed25519"), KnownHosts: filepath.Join(root, "known_hosts"),
+		HostKeyAlias: "barn-fixture-bracket",
+	}
+	plain, err := RenderPlain([]Entry{entry})
+	if err != nil {
+		t.Fatalf("RenderPlain rejected bracket directive path: %v", err)
+	}
+	if !strings.Contains(plain, `IdentityFile "`+entry.Identity+`"`) {
+		t.Fatalf("RenderPlain missing quoted bracket identity:\n%s", plain)
+	}
+	if ssh, err := exec.LookPath("ssh"); err == nil {
+		cfg := filepath.Join(t.TempDir(), "ssh_config")
+		if err := os.WriteFile(cfg, []byte(plain), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(ssh, "-G", "-F", cfg, "meta").CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "identityfile "+entry.Identity) {
+			t.Fatalf("ssh -G rejected bracket directive path: %v\n%s", err, out)
+		}
+	}
+	// Include home paths must still reject glob metacharacters.
+	if _, err := Install(root, entry); err == nil {
+		t.Fatal("Install accepted bracket glob character in Include home path")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"syscall"
 	"testing"
 )
 
@@ -54,6 +55,9 @@ func TestFallbackPreservesInnerClassAndCancellation(t *testing.T) {
 	}
 	if class, _, _ := Classify(Fallback(Conflict, fmt.Errorf("canceled: %w", context.Canceled))); class != "" {
 		t.Fatalf("Fallback classified context.Canceled as %q", class)
+	}
+	if class, _, _ := Classify(Fallback(Integrity, fmt.Errorf("disk full: %w", syscall.ENOSPC))); class != "" {
+		t.Fatalf("Fallback classified ENOSPC as %q", class)
 	}
 	if class, _, _ := Classify(Fallback(Integrity, errors.New("plain"))); class != Integrity {
 		t.Fatalf("Fallback did not classify plain error: %q", class)

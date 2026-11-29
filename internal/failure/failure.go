@@ -7,6 +7,7 @@ package failure
 import (
 	"context"
 	"errors"
+	"syscall"
 )
 
 // Class is the closed set of failure categories shown to users and scripts.
@@ -39,9 +40,9 @@ func (e *Error) Unwrap() error { return e.Err }
 func New(class Class, err error) *Error { return &Error{Class: class, Err: err} }
 
 // Fallback classifies err with class only when err is not already classified
-// and is not a context cancellation.
+// and is neither a context cancellation nor a disk-full (ENOSPC) error.
 func Fallback(class Class, err error) error {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, syscall.ENOSPC) {
 		return err
 	}
 	if existing, _, _ := Classify(err); existing != "" {

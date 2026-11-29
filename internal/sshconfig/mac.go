@@ -36,7 +36,7 @@ const macRootPrefix = "# barn-mac:root "
 var ErrMacForeign = errors.New("the Mac SSH fragment belongs to another Barn home")
 
 func renderMac(root string, entries []MacEntry) (string, error) {
-	if !safeOpenSSHPath(root) {
+	if !safeOpenSSHDirectivePath(root) {
 		return "", errors.New("mac data root is not a safe absolute path")
 	}
 	var output strings.Builder
@@ -44,7 +44,7 @@ func renderMac(root string, entries []MacEntry) (string, error) {
 	seen := map[string]bool{}
 	for index, entry := range entries {
 		if !namePattern.MatchString(entry.Name) || !namePattern.MatchString(entry.User) || !aliasPattern.MatchString(entry.HostKeyAlias) ||
-			!aliasPattern.MatchString(entry.Host) || !safeOpenSSHPath(entry.Identity) || !safeOpenSSHPath(entry.KnownHosts) {
+			!aliasPattern.MatchString(entry.Host) || !safeOpenSSHDirectivePath(entry.Identity) || !safeOpenSSHDirectivePath(entry.KnownHosts) {
 			return "", fmt.Errorf("mac SSH config entry %q is invalid", entry.Name)
 		}
 		if seen[entry.Name] || seen[entry.Host] {

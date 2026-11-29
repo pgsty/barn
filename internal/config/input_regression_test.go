@@ -28,3 +28,19 @@ func TestInventoryRejectsTrailingDocuments(t *testing.T) {
 		t.Fatal("format detection ignored trailing document")
 	}
 }
+
+func TestInventoryDiskSizeStringRequiresUnit(t *testing.T) {
+	unitless := "all:\n  hosts:\n    10.10.10.10: { nodename: meta, vm_disks: [{ path: /data, size: \"64\" }] }\n"
+	if _, err := ParseInventory([]byte(unitless)); err == nil {
+		t.Fatal("unitless vm_disks[].size string \"64\" was accepted")
+	}
+	for _, valid := range []string{
+		"all:\n  hosts:\n    10.10.10.10: { nodename: meta, vm_disks: [{ path: /data, size: 64 }] }\n",
+		"all:\n  hosts:\n    10.10.10.10: { nodename: meta, vm_disks: [{ path: /data, size: \"64GiB\" }] }\n",
+	} {
+		parsed, err := ParseInventory([]byte(valid))
+		if err != nil || len(parsed.Nodes) != 1 || len(parsed.Nodes[0].Disks) != 1 || parsed.Nodes[0].Disks[0].Size != 64<<30 {
+			t.Fatalf("valid disk size failed: %+v, %v", parsed, err)
+		}
+	}
+}
