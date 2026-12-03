@@ -30,10 +30,10 @@ func TestCatalogResolvesDefaultChannelExactVersionAndAlias(t *testing.T) {
 	t.Parallel()
 	catalog := EmbeddedCatalog()
 	defaultEntry, err := catalog.Entry("", "arm64")
-	if err != nil || defaultEntry.Alias != "d13" || defaultEntry.Channel != "stable" || defaultEntry.Release != "20261123.2671.1" {
+	if err != nil || defaultEntry.Alias != "d13" || defaultEntry.Channel != "stable" || defaultEntry.Release != "20261130.2678.1" {
 		t.Fatalf("default entry = %#v, %v", defaultEntry, err)
 	}
-	exact, err := catalog.Entry("debian13@20261123.2671.1", "arm64")
+	exact, err := catalog.Entry("debian13@20261130.2678.1", "arm64")
 	if err != nil || exact.Alias != "d13" || exact.Channel != "" || exact.SHA256 != defaultEntry.SHA256 {
 		t.Fatalf("exact entry = %#v, %v", exact, err)
 	}

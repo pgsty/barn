@@ -77,20 +77,20 @@ func TestEmbeddedFormalGuestMatrixExact(t *testing.T) {
 			sha256: "995e2e8cc0991dc35e7584f86d39cf9b15e083133aa59a468c3eb144f8e9e7f8", artifactSize: 690552832, virtualSize: 10737418240, sourceUser: "dba",
 		},
 		"d12/amd64": {
-			release: "20261117.2665.1", url: "",
-			sha256: "30d8067534fcefc45091824c8fb3da97ac3d7803f88fe12e79319ffaa96241e7", artifactSize: 759627776, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261130.2678.1", url: "",
+			sha256: "e7f6298a3f241aa9f986b316b467c2d68a8c405c5516347dc7790a5e781c06e4", artifactSize: 763494400, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"d12/arm64": {
-			release: "20261117.2665.1", url: "",
-			sha256: "dceb3d3da442ccaf941fd5f4425fa31dcb6181919da70f9f0b15003f11f3a751", artifactSize: 711000064, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261130.2678.1", url: "",
+			sha256: "7a864eb40369dfa85f51474365a548e7d88a5cf90dfeff05460956f9fdbe1656", artifactSize: 739639296, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"d13/amd64": {
-			release: "20261123.2671.1", url: "",
-			sha256: "27f92ad31cb6119fb75c31a794697d06b784055179860043432b4884e6b420e4", artifactSize: 543883264, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261130.2678.1", url: "",
+			sha256: "d6ec89880401a1d38f24be592c16a0e8f6e54256565d648f2e587d45a5411e31", artifactSize: 540934144, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"d13/arm64": {
-			release: "20261123.2671.1", url: "",
-			sha256: "fcc690489358b0a59472365488458c9df78a322c46b41d6a65afec85fe999d0c", artifactSize: 587923456, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261130.2678.1", url: "",
+			sha256: "41b1ffc987e204ef7238f5dba673972f6db3b4ec96dda1cc744adedc1b675a80", artifactSize: 551419904, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"u22/amd64": {
 			release: "20261109.0.1", url: "",

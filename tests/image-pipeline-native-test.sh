@@ -5,7 +5,7 @@ set -euo pipefail
 # pipeline-owned copy under a system temporary directory. Required variables:
 #   BARN_IMAGE_PIPELINE_NATIVE_SOURCE      absolute canonical qcow2 path
 #   BARN_IMAGE_PIPELINE_NATIVE_SHA256      independently obtained digest
-#   BARN_IMAGE_PIPELINE_NATIVE_NAME        e.g. u24
+#   BARN_IMAGE_PIPELINE_NATIVE_NAME        e.g. d13
 #   BARN_IMAGE_PIPELINE_NATIVE_RELEASE     immutable release
 #   BARN_IMAGE_PIPELINE_NATIVE_ARCH        amd64 or arm64
 #   BARN_IMAGE_PIPELINE_NATIVE_SOURCE_USER upstream bootstrap user

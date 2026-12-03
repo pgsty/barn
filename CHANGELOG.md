@@ -2,20 +2,28 @@
 
 Notable user-visible changes.
 
-## Unreleased
+## 1.5.0 — 2026-12-03
 
 - Verify official catalogs with a detached ML-DSA-87 signature. The same schema 3
   catalog and SHA-256 image digests work with the Minisign sidecar for 1.4 clients.
   Official release manifests also have a detached signature over the existing
   SHA-256 checksum format.
+  If you mirror the official catalog, copy both `catalog.json.sig` and
+  `catalog.json.minisig`. After upgrading Barn, run `barn update --repo <mirror>`.
 - Build a private image repository directly from `images/<name>-<version>-<arch>.qcow2`.
   `repo.yaml` remains available for explicit metadata. Local and custom HTTPS
   repositories can be unsigned. A local directory can be used immediately after
   a build, and `barn update --repo` refreshes just the selected repository.
 - Default new Linux labs, generated inventories and the built-in image catalog
   to Debian 13 (`d13:stable`) on the host architecture. Existing labs keep
-  their recorded default when an inventory omits `vm_image`. Set
-  `vm_image: u24` or pass `-I u24` to select Ubuntu 24.04.
+  their recorded default when an inventory omits `vm_image`.
+- Update the embedded catalog to revision `2026120302`. Debian 12 and 13
+  both use `20261130.2678.1` on amd64 and arm64, with XFS tools,
+  `en_US.UTF-8` and the default `C.UTF-8` locale.
+- Limit `barn network status` on Linux to KVM access, bridge prerequisites
+  and network preflight. The full QEMU capability check remains in `barn doctor`.
+- Fix the native Mac runner's lookup of the paired CLI in Homebrew layouts
+  when a user stops a guest from its desktop window.
 
 ## 1.4.0 — 2026-11-27
 

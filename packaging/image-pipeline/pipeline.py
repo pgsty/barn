@@ -893,7 +893,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--expected-sha256", required=True, help="independently obtained lowercase source digest")
     result.add_argument("--output", required=True, help="new absolute output directory")
     result.add_argument("--mode", choices=("validate", "offline"), default="validate")
-    result.add_argument("--name", required=True, help="canonical manifest image name, for example u24")
+    result.add_argument("--name", required=True, help="canonical manifest image name, for example d13")
     result.add_argument("--release", required=True, help="immutable release identifier")
     result.add_argument("--arch", choices=("amd64", "arm64"), required=True)
     result.add_argument("--source-user", required=True, help="upstream bootstrap account")

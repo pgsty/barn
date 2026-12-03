@@ -1,6 +1,6 @@
 
 <h1 align="center">
-  <a href="https://barn.pgsty.com/">
+  <a href="https://barn.pgsty.com/v1.5/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset=".github/barn-logo-dark.svg">
       <img src=".github/barn-logo.svg" alt="Barn" width="360">
@@ -14,18 +14,18 @@
 </p>
 
 <p align="center">
-  <a href="https://barn.pgsty.com/">Website</a> ·
-  <a href="https://barn.pgsty.com/docs/start/tutorial/">Quick Start</a> ·
-  <a href="https://barn.pgsty.com/docs/">Documentation</a> ·
-  <a href="https://barn.pgsty.com/blog/">Blog</a> ·
+  <a href="https://barn.pgsty.com/v1.5/">Website</a> ·
+  <a href="https://barn.pgsty.com/v1.5/docs/start/tutorial/">Quick Start</a> ·
+  <a href="https://barn.pgsty.com/v1.5/docs/">Documentation</a> ·
+  <a href="https://barn.pgsty.com/v1.5/blog/">Blog</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="SECURITY.md">Security</a> ·
-  <a href="https://barn.pgsty.com/zh/">中文</a>
+  <a href="https://barn.pgsty.com/v1.5/zh/">中文</a>
 </p>
 
 <p align="center">
-  <a href="https://barn.pgsty.com/"><img alt="Website" src="https://img.shields.io/badge/Website-barn.pgsty.com-A9573B"></a>
+  <a href="https://barn.pgsty.com/v1.5/"><img alt="Website" src="https://img.shields.io/badge/Website-barn.pgsty.com-A9573B"></a>
   <a href="https://github.com/pgsty/barn/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pgsty/barn/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/pgsty/barn/releases/latest"><img alt="Latest Barn release" src="https://img.shields.io/github/v/release/pgsty/barn?label=release&amp;color=AF8250"></a>
   <a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/pgsty/barn?logo=go"></a>
@@ -50,11 +50,10 @@ software emulation for a different guest architecture. Mac guests use Apple's
 Virtualization framework. Barn runs on your hardware and works independently
 of Pigsty.
 
-Barn **1.4.0** adds `barn image update` and ships Debian 13.8 for amd64
-and arm64 in signed catalog **2026112601**. Upgrade the CLI before refreshing
-the official catalog so it can verify the new signing key. Running Linux VMs
-power off immediately during purge. Use `barn stop` first for a graceful
-shutdown. [1.4.0 upgrade notes](.github/releases/1.4.0.md)
+**Barn 1.5.0** defaults new Linux labs to Debian 13,
+verifies official catalogs with ML-DSA-87 and builds lab repositories from
+qcow2 filenames.
+[1.5.0 upgrade notes](.github/releases/1.5.0.md)
 
 ## Install
 
@@ -80,15 +79,15 @@ barn version
 ```
 
 Add the PATH line to your shell configuration when using the download installer.
-Set `BARN_VERSION=1.4.0` to pin a version.
+Set `BARN_VERSION=1.5.0` to pin a version.
 DEB/RPM packages and manual archives are also available; see
-[installation](https://barn.pgsty.com/docs/start/installation/) for requirements
+[installation](https://barn.pgsty.com/v1.5/docs/start/installation/) for requirements
 and upgrades.
 
 ## Start a Linux lab
 
 ```bash
-barn up
+barn up -I d13
 barn ssh
 ```
 
@@ -99,10 +98,10 @@ host changes and asks once before applying them; sudo may still ask for your
 password. Without a terminal, run `barn setup --yes` first. Run `exit` to return
 from the guest to your host.
 
-On `main`, new labs default to `d13:stable` on the host architecture.
-The 1.4.0 release defaults to `u24`. An existing lab keeps its recorded image
-default for hosts that omit `vm_image`. To plan a switch for one node, run
-`barn plan -I d13 NODE`.
+New labs in 1.5.0 default to Debian 13 (`d13:stable`) on the host architecture.
+The explicit `-I d13` above also selects Debian 13 on Barn 1.4.0. To save the
+choice in a new inventory before booting, run `barn init -I d13`. Existing
+labs reuse their recorded default for hosts that omit `vm_image`.
 
 The default VM has 1 vCPU and 2 GiB of memory, a 64 GiB root disk, and a
 128 GiB test disk at `/data`. Disk files grow as data is written. When upgrading
@@ -116,16 +115,16 @@ version selectors are accepted, and the image is downloaded later by the
 normal catalog-backed lifecycle flow:
 
 ```bash
-barn init full --image el9 -o lab.yml
+barn init full --image d13 -o lab.yml
 ```
 
 `--image` also has the short form `-I`. To override an existing inventory for
-one invocation, use `barn up -I u24`. The override replaces `vm_image` and
+one invocation, use `barn up -I d13`. The override replaces `vm_image` and
 `vm_version` for the selected nodes. The inventory is not rewritten; set
 `vm_image` there and remove any superseded `vm_version` to keep the choice.
 Shorthand aliases also select the latest family (`e`/`el`/`rocky` → `el10`,
 `u`/`ubuntu` → `u26`, `d`/`debian` → `d13`) and optional architecture suffix
-(`a` for `arm64`, `x`/`i` for `amd64`, such as `-I el10a` or `-I u24x`).
+(`a` for `arm64`, `x`/`i` for `amd64`, such as `-I el10a` or `-I d13x`).
 
 Use `--arch/-A` to override the deployment's `vm_arch`. Accepted values are
 `amd64` (`x86_64`, `x64`), `arm64` (`aarch64`, `a64`), and `native`; an
@@ -134,8 +133,8 @@ an architecture-suffixed image alias returns an error.
 For example, Apple Silicon can run an amd64 Linux guest through QEMU TCG:
 
 ```bash
-barn plan -I u24 -A amd64
-barn up -I u24x
+barn plan -I d13 -A amd64
+barn up -I d13x
 ```
 
 Cross-architecture guests are slower than native guests; use them for
@@ -154,8 +153,8 @@ These flags also work throughout configuration and image preparation:
 | `image info`, `image pull` | Positional image reference | `-A` | Select the target artifact; legacy `-a` still works |
 | `image import --name local-…` | Positional file path | `-A` | Record the imported image's guest architecture |
 
-For example, `barn init full -I el9 -A amd64` saves both choices, while
-`barn validate -f pigsty.yml -I u24 -A arm64` only checks them. Setup's template
+For example, `barn init full -I d13 -A amd64` saves both choices, while
+`barn validate -f pigsty.yml -I d13 -A arm64` only checks them. Setup's template
 flags do not modify existing inventories. On Linux, setup currently installs
 native host dependencies; a cross-architecture guest also needs its target
 QEMU system emulator and firmware installed. Named image imports default to
@@ -184,7 +183,7 @@ barn resize meta
 ```
 
 Barn prepares the machines; installing Pigsty services is a separate step.
-Follow the [Linux quick start](https://barn.pgsty.com/docs/start/tutorial/).
+Follow the [Linux quick start](https://barn.pgsty.com/v1.5/docs/start/tutorial/).
 
 ## Run a macOS VM
 
@@ -215,7 +214,7 @@ Apple allows two macOS VMs running at a time per Mac, including other tools.
 Mac commands keep their state under `~/.barn/mac` and do not read `barn.yml`.
 Linux `destroy` and `purge` leave Mac machines intact.
 
-See the [Mac guide](https://barn.pgsty.com/docs/start/macos/) for native-component
+See the [Mac guide](https://barn.pgsty.com/v1.5/docs/start/macos/) for native-component
 installation, shared folders, desktop controls, and cleanup.
 
 ## Everyday Linux commands
@@ -280,34 +279,34 @@ XFS filesystem only when the checker reports recognized corruption, including on
 a disk marked persistent. Partition tables, unsupported features, and unknown
 checker failures leave the data in place with a warning. Persistence controls
 retention across destroy/recreate, not backup or recovery of corrupt contents.
-See [storage and access](https://barn.pgsty.com/docs/start/storage/).
+See [storage and access](https://barn.pgsty.com/v1.5/docs/start/storage/).
 
 ## Documentation and help
 
-- [Guides](https://barn.pgsty.com/docs/start/) — installation, daily operations, images, automation, and troubleshooting.
-- [Command reference](https://barn.pgsty.com/docs/reference/commands/) — every Linux and Mac command, its options, defaults, and examples.
-- [Reference](https://barn.pgsty.com/docs/reference/) — configuration, output, image catalogs, and exit codes.
-- [Platforms and limits](https://barn.pgsty.com/docs/about/status/) — host requirements and guest restrictions.
-- [Release notes](.github/releases/1.4.0.md) — changes and upgrade instructions for 1.4.0.
-- [Design and validation history](https://barn.pgsty.com/blog/design/) — design decisions, implementation boundaries, and dated acceptance records.
+- [Guides](https://barn.pgsty.com/v1.5/docs/start/) — installation, daily operations, images, automation, and troubleshooting.
+- [Command reference](https://barn.pgsty.com/v1.5/docs/reference/commands/) — every Linux and Mac command, its options, defaults, and examples.
+- [Reference](https://barn.pgsty.com/v1.5/docs/reference/) — configuration, output, image catalogs, and exit codes.
+- [Platforms and limits](https://barn.pgsty.com/v1.5/docs/about/status/) — host requirements and guest restrictions.
+- [1.5.0 release notes](.github/releases/1.5.0.md) — changes and upgrade instructions from 1.4.0.
+- [Design and validation history](https://barn.pgsty.com/v1.5/blog/design/) — design decisions, implementation boundaries, and dated acceptance records.
 - [Issues](https://github.com/pgsty/barn/issues) — bug reports and feature requests; use the [security policy](SECURITY.md) for vulnerabilities.
 
 Use `barn --help` or `barn <command> --help` for the options in your installed version.
 
 ## Use with an AI agent
 
-Barn publishes an [agent skill](https://barn.pgsty.com/skill.md) that teaches
+Barn publishes an [agent skill](https://barn.pgsty.com/v1.5/skill.md) that teaches
 Claude Code, Codex, and other coding agents to create, use, and clean up Barn
 VMs. Paste this prompt into the agent and fill in the last line:
 
 ```text
-Use Barn to run virtual machines on this computer, following the Barn skill: https://barn.pgsty.com/skill.md
-Check commands and configuration against the Barn docs (https://barn.pgsty.com/docs/). Use Debian 13 (d13) unless I say otherwise.
+Use Barn to run virtual machines on this computer, following the Barn skill: https://barn.pgsty.com/v1.5/skill.md
+Check commands and configuration against the Barn docs (https://barn.pgsty.com/v1.5/docs/). Use Debian 13 (d13) unless I say otherwise.
 What I need: [purpose, nodes and sizes, OS and architecture, working directory, Pigsty or not, macOS VMs…]
 ```
 
 To load the skill in every session, see
-[Use Barn with an AI agent](https://barn.pgsty.com/docs/start/agent/).
+[Use Barn with an AI agent](https://barn.pgsty.com/v1.5/docs/start/agent/).
 
 ## Contribute
 

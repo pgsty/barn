@@ -37,7 +37,7 @@ changes, and destroy for removals. A missing host share fails only its node;
 restore the original directory or mount before retrying it.`,
 		example: `  barn up                           # start your first VM, or continue the current lab
   barn up meta                      # converge only the meta node
-  barn up -I u24 -A amd64            # override the image and guest architecture
+  barn up -I d13 -A amd64            # override the image and guest architecture
   barn up --mirror                  # use the China official repository for downloads
   barn up -f pigsty.yml --rollback  # remove safe artifacts from failed prepares`,
 	},

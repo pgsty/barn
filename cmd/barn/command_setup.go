@@ -33,7 +33,7 @@ before any mutation and requests privilege only at the first privileged step.`,
 		Example: `  barn setup --dry-run      # inspect dependencies, downloads, and privilege steps
   barn setup                # reuse a local inventory, or create the meta template
   barn setup full --image el9 --yes # prepare a generated EL9 lab
-  barn setup full -I u24 -A amd64 --dry-run # preview a generated amd64 lab
+  barn setup full -I d13 -A amd64 --dry-run # preview a generated amd64 lab
   barn setup --mirror       # use the China official repository
   barn setup full --yes     # prepare a generated four-node lab non-interactively
   barn setup -f pigsty.yml  # prepare an existing Pigsty inventory`,
@@ -102,7 +102,7 @@ inventory to stdout for inspection or composition.`,
 		Example: `  barn init                        # write ./barn.yml with one meta node
   barn init full -o lab.yml        # write a four-node inventory elsewhere
   barn init full --image el9       # write a four-node EL9 inventory
-  barn init full -I u24 -A amd64   # save image and guest architecture
+  barn init full -I d13 -A amd64   # save image and guest architecture
   barn init dual -o -              # print the two-node inventory to stdout
   barn init --force                # replace ./barn.yml explicitly
   barn init full -c 10.20.30.0/24  # generate a lab on another private /24`,
@@ -227,7 +227,7 @@ deployment supplies the default for an omitted image. Specification flags
 -I/-A/-C/-M/-S/-D override environment and inventory values for this validation.`,
 		Example: `  barn validate                # discover ` + configDiscoverySummary + `
   barn validate -f pigsty.yml  # validate one explicit inventory
-  barn validate -I u24 -A arm64 # validate temporary image and architecture choices
+  barn validate -I d13 -A arm64 # validate temporary image and architecture choices
   barn --json validate         # emit the resolved specification as JSON`,
 		Args:    cobra.NoArgs,
 		PreRunE: validateOverrideFlags,

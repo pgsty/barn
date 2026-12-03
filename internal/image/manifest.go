@@ -51,7 +51,7 @@ func CanonicalAlias(alias string) string {
 
 // ResolveReference normalizes a built-in alias while preserving its stable
 // channel or explicit version selector and returning any guest architecture
-// implied by an architecture-specific alias (such as el10a or u24x). Unknown
+// implied by an architecture-specific alias (such as el10a or d13x). Unknown
 // custom-repository names remain intact for runtime catalog resolution.
 func ResolveReference(value string) (ResolvedReference, error) {
 	ref, err := ParseReference(value)
