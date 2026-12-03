@@ -15,8 +15,10 @@ type ResourceOverrides struct {
 }
 
 type InventoryOptions struct {
-	Resources ResourceOverrides
-	Nodes     []string
+	// DefaultImage preserves the applied deployment's image default when an inventory omits vm_image.
+	DefaultImage string
+	Resources    ResourceOverrides
+	Nodes        []string
 }
 
 // ResourceResolution explains input values without changing VM identity or

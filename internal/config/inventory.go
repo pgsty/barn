@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -797,6 +798,7 @@ func parseInventory(data []byte, directory string, options ...InventoryOptions) 
 	if len(options) > 0 {
 		inputs = options[0]
 	}
+	inputs.DefaultImage = cmp.Or(inputs.DefaultImage, defaultImage)
 	managed, globalVars, err := parseInventoryDocument(data)
 	if err != nil {
 		return File{}, err
@@ -820,6 +822,7 @@ func parseInventory(data []byte, directory string, options ...InventoryOptions) 
 		directory: directory,
 		Version:   1,
 		Name:      InventoryDeploymentName,
+		Defaults:  DefaultsConfig{Image: inputs.DefaultImage},
 		Arch:      "native",
 		Network:   NetworkConfig{Mode: "private", CIDR: layout.CIDR(), HostAddress: layout.HostAddress(), DHCPEnd: layout.DHCPEnd()},
 		Hosts:     hostEntries,
@@ -953,10 +956,10 @@ func parseInventoryHost(host inventoryHost, inputs InventoryOptions) (parsedInve
 	}
 	node := NodeConfig{Name: name, Address: host.address}
 
-	imageAlias := defaultImage
+	imageAlias := inputs.DefaultImage
 	if value, found, err := host.lookupString("vm_image"); err != nil {
 		return parsedInventoryHost{}, err
-	} else if found {
+	} else if found && strings.TrimSpace(value) != "" {
 		imageAlias = value
 	}
 	versionSelector, versionFound, err := host.lookupVersionSelector("vm_version")

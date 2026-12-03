@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -36,9 +37,10 @@ func ValidTemplate(name string) bool {
 }
 
 type TemplateOptions struct {
-	Resources ResourceOverrides
-	Image     string
-	Arch      string
+	DefaultImage string
+	Resources    ResourceOverrides
+	Image        string
+	Arch         string
 }
 
 // TemplateWithOptions saves all six specification inputs, including defaults.
@@ -48,25 +50,20 @@ func TemplateWithOptions(name, cidr string, options TemplateOptions) ([]byte, er
 	if !exists {
 		return nil, failure.New(failure.Usage, fmt.Errorf("unknown lab template %q; available: %s", name, strings.Join(TemplateNames(), ", ")))
 	}
-	selectedImage := defaultImage
-	var impliedArch string
-	if options.Image != "" {
-		resolved, err := image.ResolveReference(options.Image)
-		if err != nil {
-			return nil, failure.New(failure.Usage, fmt.Errorf("invalid image reference %q: %w", options.Image, err))
-		}
-		selectedImage = resolved.Reference
-		impliedArch = resolved.Arch
+	rawImage := cmp.Or(options.Image, options.DefaultImage, defaultImage)
+	resolved, err := image.ResolveReference(rawImage)
+	if err != nil {
+		return nil, failure.New(failure.Usage, fmt.Errorf("invalid image reference %q: %w", rawImage, err))
 	}
+	selectedImage, impliedArch := resolved.Reference, resolved.Arch
 	selectedArch := "native"
 	if options.Arch != "" {
-		var err error
 		selectedArch, err = platform.NormalizeArch(options.Arch)
 		if err != nil {
 			return nil, failure.New(failure.Usage, err)
 		}
 		if impliedArch != "" && selectedArch != impliedArch {
-			return nil, failure.New(failure.Usage, archConflictError("image alias", strings.TrimSpace(options.Image), impliedArch, "arch", selectedArch))
+			return nil, failure.New(failure.Usage, archConflictError("image alias", strings.TrimSpace(rawImage), impliedArch, "arch", selectedArch))
 		}
 	} else if impliedArch != "" {
 		selectedArch = impliedArch

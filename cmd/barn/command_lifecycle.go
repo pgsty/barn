@@ -27,8 +27,9 @@ It uses -f first, then local discovery, then the last applied inventory.`,
 configuration so plain ssh reaches every node. Running nodes keep their process; unfinished guest setup is retried.
 
 On first use in a terminal, up prepares the host and writes a one-node
-barn.yml if no inventory or applied deployment exists. Use init to customize
-the inventory first. For unattended preparation, run setup --yes before up.
+barn.yml if no inventory or applied deployment exists. New labs default to
+Debian 13 on the host architecture. Use init to customize the inventory first.
+For unattended preparation, run setup --yes before up.
 
 Changed node definitions and nodes removed from the inventory are reported,
 never applied: use resize for CPU/memory changes or root growth, recreate for other node

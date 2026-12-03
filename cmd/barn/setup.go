@@ -861,7 +861,7 @@ func runSetupCommand(parent context.Context, profileName string, options setupCL
 			return failSetup(&result, exitUsage, errors.New("--image/--arch cannot be used while preparing an already-applied deployment"))
 		}
 		selection = setuphost.Selection{Resolved: *options.Applied, ExplicitNetwork: true}
-	} else if selection, err = setuphost.ResolveSelection(profileName, options.FilePath, options.CIDR, options.vmInputs.templateOptions(), options.vmInputs.any(), cwd); err != nil {
+	} else if selection, err = setuphost.ResolveSelection(profileName, options.FilePath, options.CIDR, options.vmInputs.templateOptions(inventoryDefaultImage()), options.vmInputs.any(), cwd); err != nil {
 		code := exitConflict
 		if class, _, _ := failure.Classify(err); class != "" {
 			code = classExit(class)

@@ -141,8 +141,8 @@ func (input vmInputs) resolve(environment, disk bool) (vmInputs, error) {
 	return input, nil
 }
 
-func (input vmInputs) templateOptions() config.TemplateOptions {
-	return config.TemplateOptions{Image: input.Image, Arch: input.Arch, Resources: input.Resources}
+func (input vmInputs) templateOptions(defaultImage string) config.TemplateOptions {
+	return config.TemplateOptions{DefaultImage: defaultImage, Image: input.Image, Arch: input.Arch, Resources: input.Resources}
 }
 
 func (input vmInputs) arguments(disk bool) []string {

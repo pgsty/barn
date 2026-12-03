@@ -228,7 +228,7 @@ Configuration-aware commands use -f first, then discover barn.yml,
 barn.yaml, pigsty.yml, or pigsty.yaml in the working directory. Once a
 deployment exists, lifecycle commands can fall back to the last applied
 inventory; validate always requires an inventory file.`,
-		Example: `  barn init           # write an Ubuntu 24.04 inventory
+		Example: `  barn init           # write a Debian 13 inventory
   barn plan           # review images, resources, and changes
   barn up             # prepare the host if needed, then start the lab
   barn status         # inspect the deployment from any directory

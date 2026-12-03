@@ -42,7 +42,7 @@ func TestVMInputsGenerateBasesAndValidateEffectiveResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"vm_image: u24", "vm_arch: native", "vm_cpu: 2", "vm_mem: 4GiB", "vm_scale: 2", "vm_disk: 128GiB"} {
+	for _, field := range []string{"vm_image: d13", "vm_arch: native", "vm_cpu: 2", "vm_mem: 4GiB", "vm_scale: 2", "vm_disk: 128GiB"} {
 		if !bytes.Contains(data, []byte(field)) {
 			t.Fatalf("missing saved %s: %s", field, data)
 		}

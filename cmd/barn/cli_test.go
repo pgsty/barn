@@ -614,7 +614,7 @@ func TestCommandGroupWithoutSubcommandShowsExamples(t *testing.T) {
 	if code := run([]string{"image"}, &stdout, &stderr); code != exitUsage {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
-	for _, want := range []string{"Available Commands:", "Examples:", "barn image pull u24"} {
+	for _, want := range []string{"Available Commands:", "Examples:", "barn image pull d13"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("image help missing %q:\n%s", want, stdout.String())
 		}

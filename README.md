@@ -94,10 +94,15 @@ barn ssh
 
 On a first interactive run, with no inventory or existing deployment, `up`
 creates a one-node `barn.yml`, prepares host dependencies and networking,
-downloads the verified Ubuntu 24.04 image, and waits for SSH. It shows the
+downloads the selected image, verifies it, and waits for SSH. It shows the
 host changes and asks once before applying them; sudo may still ask for your
 password. Without a terminal, run `barn setup --yes` first. Run `exit` to return
 from the guest to your host.
+
+On `main`, new labs default to `d13:stable` on the host architecture.
+The 1.4.0 release defaults to `u24`. An existing lab keeps its recorded image
+default for hosts that omit `vm_image`. To plan a switch for one node, run
+`barn plan -I d13 NODE`.
 
 The default VM has 1 vCPU and 2 GiB of memory, a 64 GiB root disk, and a
 128 GiB test disk at `/data`. Disk files grow as data is written. When upgrading
@@ -297,7 +302,7 @@ VMs. Paste this prompt into the agent and fill in the last line:
 
 ```text
 Use Barn to run virtual machines on this computer, following the Barn skill: https://barn.pgsty.com/skill.md
-Check commands and configuration against the Barn docs (https://barn.pgsty.com/docs/); use the default Ubuntu 24.04 unless I say otherwise.
+Check commands and configuration against the Barn docs (https://barn.pgsty.com/docs/). Use Debian 13 (d13) unless I say otherwise.
 What I need: [purpose, nodes and sizes, OS and architecture, working directory, Pigsty or not, macOS VMs…]
 ```
 

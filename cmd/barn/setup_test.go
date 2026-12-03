@@ -42,7 +42,7 @@ func resolveTestSetupSelection(profileName, filePath, cidr string, input vmInput
 	if err != nil {
 		return setuphost.Selection{}, err
 	}
-	return setuphost.ResolveSelection(profileName, filePath, cidr, resolvedInput.templateOptions(), resolvedInput.any(), cwd)
+	return setuphost.ResolveSelection(profileName, filePath, cidr, resolvedInput.templateOptions(""), resolvedInput.any(), cwd)
 }
 
 func TestResolveSetupSelectionDefaultsToMeta(t *testing.T) {

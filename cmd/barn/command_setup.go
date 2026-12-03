@@ -96,7 +96,7 @@ func newInitCommand(stdout, stderr io.Writer) *cobra.Command {
 		Short: "Write a lab configuration (Pigsty-compatible inventory)",
 		Long: `Render an editable Pigsty-compatible inventory without touching host state.
 
-The default template is meta and the default destination is ./barn.yml.
+The default template writes one Debian 13 node (meta) to ./barn.yml.
 Existing files are preserved unless --force is explicit. Use -o - to send the
 inventory to stdout for inspection or composition.`,
 		Example: `  barn init                        # write ./barn.yml with one meta node
@@ -137,7 +137,7 @@ func runInit(options initOptions) (commandOutcome, error) {
 	if err != nil {
 		return commandOutcome{}, newUsageError(err)
 	}
-	data, err := config.TemplateWithOptions(name, options.CIDR, input.templateOptions())
+	data, err := config.TemplateWithOptions(name, options.CIDR, input.templateOptions(""))
 	if err != nil {
 		return commandOutcome{}, newUsageError(err)
 	}
@@ -222,8 +222,8 @@ func newValidateCommand(stdout, stderr io.Writer) *cobra.Command {
 		Use:   "validate",
 		Short: "Validate and resolve a Barn configuration",
 		Long: `Parse a Pigsty-compatible inventory, validate every consumed Barn field,
-and print its source and node count. Unlike lifecycle commands, validate
-never falls back to the already-applied deployment state. Specification flags
+and print its source and node count. An inventory file is required. An existing
+deployment supplies the default for an omitted image. Specification flags
 -I/-A/-C/-M/-S/-D override environment and inventory values for this validation.`,
 		Example: `  barn validate                # discover ` + configDiscoverySummary + `
   barn validate -f pigsty.yml  # validate one explicit inventory
@@ -268,7 +268,7 @@ func runValidate(options lifecycleOptions) (commandOutcome, error) {
 	if err != nil {
 		return failed("configuration", exitRuntime, err)
 	}
-	file, source, err := config.Discover(cwd, options.ConfigPath, config.InventoryOptions{Resources: options.Resources})
+	file, source, err := config.Discover(cwd, options.ConfigPath, config.InventoryOptions{DefaultImage: inventoryDefaultImage(), Resources: options.Resources})
 	if err != nil {
 		return failed("configuration", exitUsage, err)
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/linuxvm"
+	"github.com/pgsty/barn/internal/platform"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
@@ -222,5 +224,101 @@ func TestPlanArchitectureChangeIncludesUncreatedNodesInFollowUpScope(t *testing.
 		if _, err := (linuxvm.Manager{Nodes: selected}).RecreateTargets(desired); err != nil {
 			t.Fatalf("suggested recreation scope %v is not applicable: %v", selected, err)
 		}
+	}
+}
+
+func TestPlanKeepsAnExistingLabsImageDefault(t *testing.T) {
+	root := isolatedVMInputs(t)
+	t.Chdir(t.TempDir())
+	const inventory = `all:
+  hosts:
+    10.10.10.10: {nodename: meta}
+    10.10.10.11: {nodename: ubuntu, vm_image: u24}
+    10.10.10.12: {nodename: debian, vm_image: d13}
+    10.10.10.13: {nodename: pinned, vm_image: u24@20261017.0.1}
+    10.10.10.14: {nodename: versioned, vm_version: 20261017}
+`
+	file, err := config.ParseInventory([]byte(inventory), config.InventoryOptions{DefaultImage: "u24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := file.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.Image != "u24" || applied.Nodes[0].Image != "" || applied.Nodes[1].Image != "" ||
+		applied.Nodes[2].Image != "d13" || applied.Nodes[3].Image != "u24@20261017.0.1" || applied.Nodes[4].Image != "u24@20261017" {
+		t.Fatalf("legacy inventory fixture: %+v", applied)
+	}
+	hash, err := spec.Hash(applied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	store := state.Store{Root: root}
+	if err := store.WriteDeployment(state.DeploymentState{Schema: state.DeploymentSchema, BarnVersion: "1.4.0", SpecHash: hash, Resolved: applied, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	host, err := platform.Native()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range applied.Nodes {
+		nodeHash, err := spec.NodeHash(applied, node.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.WriteNode(state.NodeState{
+			Schema: state.NodeSchema, BarnVersion: "1.4.0", Node: node.Name, VMUUID: "vm-" + node.Name,
+			Phase: state.Stopped, Generation: 1, SpecHash: nodeHash, CreatedAt: now, UpdatedAt: now,
+			Invocation: qemu.Invocation{Binary: host.QEMUBinary, Args: []string{"-accel", host.Accelerator}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "lab.yml")
+	if err := os.WriteFile(path, []byte(inventory), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := func(args ...string) linuxvm.LifecyclePlan {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := run(append([]string{"plan", "--json"}, args...), &out, &errOut); code != exitOK {
+			t.Fatalf("plan %v: %d %s %s", args, code, &out, &errOut)
+		}
+		var result linuxvm.LifecyclePlan
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	for _, args := range [][]string{nil, {"-f", path}} {
+		got := plan(args...)
+		if got.Action != "start" || got.Destructive || got.SpecHash != hash || len(got.Start) != len(applied.Nodes) {
+			t.Fatalf("plan %v changed the applied lab: %+v", args, got)
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"validate", "--json", "-f", path}, &out, &errOut); code != exitOK {
+		t.Fatalf("validate: %d %s %s", code, &out, &errOut)
+	}
+	var valid validateResult
+	if err := json.Unmarshal(out.Bytes(), &valid); err != nil || valid.SpecHash != hash {
+		t.Fatalf("validate disagreed with plan: %s %v", &out, err)
+	}
+	if err := os.WriteFile(path, []byte(inventory+"    10.10.10.15: {nodename: extra}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := plan("-f", path, "extra")
+	if got.Action != "converge" || !slices.Equal(got.Create, []string{"extra"}) || len(got.Images) != 1 || !strings.HasPrefix(got.Images[0], "u24@") {
+		t.Fatalf("new peer did not inherit the lab default: %+v", got)
+	}
+	t.Setenv("BARN_IMAGE", "d13")
+	got = plan("-f", path, "meta")
+	if got.Action != "recreate" || got.WholeDeployment || !slices.Equal(got.Recreate, []string{"meta"}) || len(got.Images) != 1 || !strings.HasPrefix(got.Images[0], "d13@") {
+		t.Fatalf("explicit image switch escaped the selected node: %+v", got)
+	}
+	if got := plan("-f", path, "-I", "u24", "meta"); got.Action != "start" || got.Destructive {
+		t.Fatalf("explicit flag did not override BARN_IMAGE: %+v", got)
 	}
 }

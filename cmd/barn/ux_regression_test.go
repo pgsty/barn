@@ -19,7 +19,7 @@ func TestInitCustomPathAndFreshPlan(t *testing.T) {
 		t.Fatalf("unusable next command: %s", out.String())
 	}
 	data, err := os.ReadFile("lab.yml")
-	if err != nil || !strings.Contains(string(data), "vm_image: u24") {
+	if err != nil || !strings.Contains(string(data), "vm_image: d13") {
 		t.Fatalf("default inventory: %s %v", data, err)
 	}
 	out.Reset()
@@ -27,7 +27,7 @@ func TestInitCustomPathAndFreshPlan(t *testing.T) {
 	if code := run([]string{"plan", "-f", "lab.yml"}, &out, &errOut); code != 0 {
 		t.Fatalf("plan: %d %s", code, errOut.String())
 	}
-	for _, want := range []string{"create", "u24@", "4 vCPU", "8 GiB RAM", "data:        /data 128 GiB (auto fs) on each node"} {
+	for _, want := range []string{"create", "d13@", "4 vCPU", "8 GiB RAM", "data:        /data 128 GiB (auto fs) on each node"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("plan missing %q: %s", want, out.String())
 		}

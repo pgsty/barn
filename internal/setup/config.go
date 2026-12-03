@@ -51,12 +51,12 @@ func DiscoverConfig(cwd string) (string, error) {
 }
 
 // LoadFile expands a user inventory path, parses it, and resolves it.
-func LoadFile(path string) (config.File, spec.Resolved, error) {
+func LoadFile(path string, options ...config.InventoryOptions) (config.File, spec.Resolved, error) {
 	absolute, err := fsutil.UserPath(path, "")
 	if err != nil {
 		return config.File{}, spec.Resolved{}, err
 	}
-	file, err := config.LoadPath(absolute)
+	file, err := config.LoadPath(absolute, options...)
 	if err != nil {
 		return config.File{}, spec.Resolved{}, err
 	}
@@ -69,7 +69,7 @@ func generateProfile(name, cidr, target string, options config.TemplateOptions) 
 	if err != nil {
 		return Selection{}, err
 	}
-	file, err := config.ParseInventory(data)
+	file, err := config.ParseInventory(data, config.InventoryOptions{DefaultImage: options.DefaultImage})
 	if err != nil {
 		return Selection{}, err
 	}
@@ -128,7 +128,7 @@ func reconcileGeneratedTarget(selection Selection) (Selection, error) {
 	if !info.Mode().IsRegular() {
 		return selection, fmt.Errorf("%s is not a regular file; setup will not write through it", selection.ConfigPath)
 	}
-	existingFile, existingResolved, err := LoadFile(selection.ConfigPath)
+	existingFile, existingResolved, err := LoadFile(selection.ConfigPath, config.InventoryOptions{DefaultImage: selection.TemplateOptions.DefaultImage})
 	if err != nil {
 		return selection, fmt.Errorf("existing configuration is invalid and was preserved: %w", err)
 	}
@@ -170,7 +170,7 @@ func ResolveSelection(profileName, filePath, cidr string, options config.Templat
 		if err != nil {
 			return Selection{}, err
 		}
-		file, resolved, err := LoadFile(absolute)
+		file, resolved, err := LoadFile(absolute, config.InventoryOptions{DefaultImage: options.DefaultImage})
 		if err != nil {
 			return Selection{}, err
 		}
@@ -187,7 +187,7 @@ func ResolveSelection(profileName, filePath, cidr string, options config.Templat
 		if cidr != "" {
 			return Selection{}, failure.New(failure.Usage, errors.New("--cidr cannot silently rebase the discovered configuration; edit the file as one coordinated change"))
 		}
-		file, resolved, err := LoadFile(discovered)
+		file, resolved, err := LoadFile(discovered, config.InventoryOptions{DefaultImage: options.DefaultImage})
 		if err != nil {
 			return Selection{}, err
 		}

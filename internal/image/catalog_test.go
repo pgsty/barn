@@ -16,11 +16,11 @@ func TestEmbeddedCatalogRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := catalog.Entry("ubuntu2404", "arm64")
+	entry, err := catalog.Entry("", "arm64")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entry.SHA256 != "128cb37a18174c14f1976d752ce27cf9d284802efcb1fc0e730f0abb456cb06f" || entry.ArtifactSize != 621608960 || entry.VirtualSize != 3758096384 || catalog.Version != EmbeddedManifestVersion || catalog.Defaults.Image != "u24" || entry.Channel != "stable" {
+	if entry.SHA256 != "fcc690489358b0a59472365488458c9df78a322c46b41d6a65afec85fe999d0c" || entry.ArtifactSize != 587923456 || entry.VirtualSize != 3221225472 || catalog.Version != EmbeddedManifestVersion || catalog.Defaults.Image != "d13" || entry.Channel != "stable" {
 		t.Fatalf("entry/catalog = %#v %#v", entry, catalog)
 	}
 	if len(catalog.Images) != 9 || len(catalog.Entries()) != 31 {

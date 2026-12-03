@@ -44,8 +44,8 @@ func newImageCommand(stdout, stderr io.Writer) *cobra.Command {
 		`Inspect signed image metadata, populate or prune the verified local cache,
 import local qcow2 files, and manage the active signed catalog.`,
 		`  barn image list
-  barn image info u24
-  barn image pull u24
+  barn image info
+  barn image pull d13
   barn image update
   barn image prune --dry-run`,
 		stdout, stderr,
@@ -100,9 +100,10 @@ func newImageInfoCommand(stderr io.Writer) *cobra.Command {
 		Aliases: []string{"in"},
 		Short:   "Show image metadata and cache state",
 		Long: `Show signed metadata, architecture selection, and verified local
-cache state for one image alias. Architecture-specific aliases such as el10a
-(arm64) or u24x/u24i (amd64) select their target architecture directly.`,
-		Example:           "  barn image info u24\n  barn image info el10a\n  barn image info u24:stable\n  barn --json image info u24",
+cache state for one image. Omit the image to use the active catalog default
+(Debian 13 in the built-in catalog). Aliases such as el10a (arm64) or d13x
+(amd64) also select the architecture.`,
+		Example:           "  barn image info\n  barn image info el10a\n  barn image info d13:stable\n  barn --json image info d13",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: imageAliasCompletion,
 		PreRunE:           validateOverrideFlags,
@@ -131,11 +132,11 @@ func newImagePullCommand(stderr io.Writer) *cobra.Command {
 		Aliases: []string{"p"},
 		Short:   "Download and verify an image",
 		Long: `Download one image from the selected repository, then verify its catalog
-digest, byte size, qcow2 structure, and virtual size before activation. Bare
-aliases default to the native architecture; architecture-specific aliases such
-as el10a or u24x/u24i select their pinned architecture. The catalog upstream
-URL records build provenance; it is not a repository-failure fallback.`,
-		Example:           "  barn image pull\n  barn image pull el10a\n  barn image pull u24 --mirror\n  barn image pull u24 --repo /srv/barn",
+digest, byte size, qcow2 structure, and virtual size before activation. With no
+arguments, pull uses the active catalog default on the host architecture. The
+built-in default is Debian 13. Aliases such as el10a or d13x also select the
+architecture. Downloads use the repository. The upstream URL records provenance.`,
+		Example:           "  barn image pull\n  barn image pull el10a\n  barn image pull d13 --mirror\n  barn image pull d13 --repo /srv/barn",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: imageAliasCompletion,
 		PreRunE:           validateOverrideFlags,

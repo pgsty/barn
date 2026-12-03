@@ -195,11 +195,11 @@ func lifecycleReadsConfig(command string) bool {
 	return command == "up" || command == "plan" || command == "recreate" || command == "reload" || command == "resize"
 }
 
-func loadLifecycleConfig(command, configPath string, nodes []string, input vmInputs) (spec.Resolved, string, []config.ResourceResolution, error) {
+func loadLifecycleConfig(command, configPath string, nodes []string, input vmInputs, defaultImage string) (spec.Resolved, string, []config.ResourceResolution, error) {
 	if !lifecycleReadsConfig(command) {
 		return spec.Resolved{}, "", nil, nil
 	}
-	file, path, err := config.Discover("", configPath, config.InventoryOptions{Resources: input.Resources, Nodes: nodes})
+	file, path, err := config.Discover("", configPath, config.InventoryOptions{DefaultImage: defaultImage, Resources: input.Resources, Nodes: nodes})
 	if errors.Is(err, config.ErrNoConfig) {
 		return spec.Resolved{}, "", nil, nil
 	}
@@ -229,6 +229,12 @@ func currentDeploymentResolved() (spec.Resolved, error) {
 		return spec.Resolved{}, fmt.Errorf("read deployment state %s: %w", filepath.Join(root, "state.json"), err)
 	}
 	return deploymentState.Resolved, nil
+}
+
+// Inventory previews can run before a deployment exists or while diagnosing damaged state.
+func inventoryDefaultImage() string {
+	applied, _ := currentDeploymentResolved()
+	return applied.Image
 }
 
 func deploymentReadError(err error) error {
@@ -878,13 +884,13 @@ func runLifecycleCommand(ctx context.Context, command string, options lifecycleO
 }
 
 func resolveLifecycleTarget(ctx context.Context, command string, options *lifecycleOptions, nodes []string, repository string, stderr io.Writer) (spec.Resolved, string, error, commandOutcome, bool, error) {
-	resolvedFile, source, resources, err := loadLifecycleConfig(command, options.ConfigPath, nodes, options.vmInputs)
+	persisted, persistedErr := currentDeploymentResolved()
+	resolvedFile, source, resources, err := loadLifecycleConfig(command, options.ConfigPath, nodes, options.vmInputs, persisted.Image)
 	options.ResourceInputs = resources
 	if err != nil {
 		return spec.Resolved{}, "", nil, commandOutcome{}, false, newUsageError(err)
 	}
 	hasConfig := source != ""
-	persisted, persistedErr := currentDeploymentResolved()
 	if persistedErr != nil && !errors.Is(persistedErr, os.ErrNotExist) {
 		return spec.Resolved{}, "", persistedErr, commandOutcome{}, false, deploymentReadError(persistedErr)
 	}
@@ -901,7 +907,7 @@ func resolveLifecycleTarget(ctx context.Context, command string, options *lifecy
 		if _, setupErr := runSetupCommand(ctx, "", setupOptions, outputFormatFor(stderr), verboseOutput(stderr), stderr); setupErr != nil {
 			return spec.Resolved{}, "", persistedErr, commandOutcome{}, false, setupErr
 		}
-		resolvedFile, source, options.ResourceInputs, err = loadLifecycleConfig(command, options.ConfigPath, nodes, options.vmInputs)
+		resolvedFile, source, options.ResourceInputs, err = loadLifecycleConfig(command, options.ConfigPath, nodes, options.vmInputs, persisted.Image)
 		if err != nil {
 			return spec.Resolved{}, "", persistedErr, commandOutcome{}, false, newUsageError(err)
 		}
@@ -950,7 +956,7 @@ func maybeRetryAfterHostSetup(ctx context.Context, command string, resolvedFile 
 	}
 	if source != "applied deployment state" {
 		var loadErr error
-		resolvedFile, source, options.ResourceInputs, loadErr = loadLifecycleConfig(command, options.ConfigPath, nodes, options.vmInputs)
+		resolvedFile, source, options.ResourceInputs, loadErr = loadLifecycleConfig(command, options.ConfigPath, nodes, options.vmInputs, resolvedFile.Image)
 		if loadErr != nil {
 			return commandOutcome{}, newUsageError(loadErr)
 		}

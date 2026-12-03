@@ -1,8 +1,8 @@
 {
   "schema": 3,
-  "revision": 2026112601,
+  "revision": 2026120300,
   "defaults": {
-    "image": "u24",
+    "image": "d13",
     "channel": "stable",
     "arch": "native",
     "boot": "uefi"

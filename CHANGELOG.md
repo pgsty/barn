@@ -2,6 +2,13 @@
 
 Notable user-visible changes.
 
+## Unreleased
+
+- Default new Linux labs, generated inventories and the built-in image catalog
+  to Debian 13 (`d13:stable`) on the host architecture. Existing labs keep
+  their recorded default when an inventory omits `vm_image`. Set
+  `vm_image: u24` or pass `-I u24` to select Ubuntu 24.04.
+
 ## 1.4.0 — 2026-11-27
 
 - Add `barn image update` to refresh the catalog and download images in one

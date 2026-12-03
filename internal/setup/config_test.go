@@ -102,7 +102,7 @@ func TestGeneratedArchitectureSurvivesDiscoveryAndNetworkRebase(t *testing.T) {
 				selection, err = ResolveSelection("", "", "", config.TemplateOptions{}, false, cwd)
 				wantImage := selectedImage
 				if wantImage == "" {
-					wantImage = "u24"
+					wantImage = "d13"
 				}
 				if err != nil || !selection.Generated || selection.Arch != guest || selection.Image != wantImage {
 					t.Fatalf("generated architecture not recognized: %+v %v", selection, err)
