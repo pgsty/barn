@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"aead.dev/minisign"
 	"github.com/pgsty/barn/internal/image"
 )
 
@@ -40,6 +42,32 @@ func TestRejectsStaleOrUnverifiedCatalog(t *testing.T) {
 				t.Fatal("unsafe release catalog accepted")
 			}
 		})
+	}
+}
+
+func TestBarn14SidecarMatchesTheSameCatalog(t *testing.T) {
+	public, private, err := minisign.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := []byte("catalog served to both clients")
+	signature := minisign.Sign(private, catalog)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/catalog.json.minisig" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(signature)
+	}))
+	defer server.Close()
+	keys := []string{public.String()}
+	url := server.URL + "/catalog.json.minisig"
+	if err := checkMinisign(t.Context(), server.Client(), url, catalog, keys); err != nil {
+		t.Fatal(err)
+	}
+	if checkMinisign(t.Context(), server.Client(), url, []byte("another revision"), keys) == nil ||
+		checkMinisign(t.Context(), server.Client(), server.URL+"/missing", catalog, keys) == nil {
+		t.Fatal("accepted a stale or missing Barn 1.4.0 signature")
 	}
 }
 

@@ -52,12 +52,12 @@ func writeCustomCatalog(t *testing.T, repoRoot string, catalog Catalog) {
 func TestManifestPreviewIsReadOnlyAndEnforcesTrustPolicy(t *testing.T) {
 	t.Parallel()
 	dataRoot := filepath.Join(t.TempDir(), "fresh-home")
-	key := privateKey(t, developmentPrivateRoot1)
+	key := testKey(t, 1)
 	sourceDir := t.TempDir()
 	path := signedCatalog(t, sourceDir, EmbeddedManifestVersion+5, key, nil)
 
 	untrusted := ManifestManager{DataRoot: dataRoot}
-	if _, _, err := untrusted.Preview(context.Background(), path); err == nil || !strings.Contains(err.Error(), "unknown key ID") {
+	if _, _, err := untrusted.Preview(context.Background(), path); err == nil || !strings.Contains(err.Error(), "ML-DSA-87") {
 		t.Fatalf("untrusted preview error = %v", err)
 	}
 	if _, err := os.Stat(dataRoot); !errors.Is(err, os.ErrNotExist) {

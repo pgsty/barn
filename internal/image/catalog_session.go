@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/pgsty/barn/internal/activity"
@@ -30,6 +31,21 @@ func (s Service) OpenCatalog() (*CatalogSession, error) {
 	catalog, manifest, err := manager.Current()
 	if err != nil {
 		return nil, err
+	}
+	// An explicitly selected directory can be used straight after repo build.
+	// A read-only preview leaves plan/list side-effect free; a saved selection
+	// (including an explicit reset) still takes precedence.
+	if manifest.Active == "embedded" && manager.AllowUnsigned && filepath.IsAbs(manager.Repository) {
+		if _, err := manager.readState(); errors.Is(err, os.ErrNotExist) {
+			local, active, err := manager.Preview(context.Background(), filepath.Join(manager.Repository, CatalogFilename))
+			if err == nil {
+				catalog, manifest = local, active
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		} else if err != nil {
+			return nil, err
+		}
 	}
 	return &CatalogSession{service: s, catalog: catalog, manifest: manifest, repository: manager.Repository}, nil
 }

@@ -18,9 +18,8 @@ func newRepoCommand(stdout, stderr io.Writer) *cobra.Command {
 	parent := subcommandGroup(
 		"repo",
 		"Build and verify a static Barn artifact repository",
-		`Use repo.yaml as the human-maintained source and materialize a strict
-catalog.json from the referenced flat images/ qcow2 artifacts. Scan is
-read-only; build never changes repo.yaml or image bytes.`,
+		`Build catalog.json from images/<name>-<version>-<arch>.qcow2.
+Use repo.yaml for custom filenames, aliases, channels or boot settings.`,
 		`  barn repo scan /srv/barn
   barn repo build /srv/barn
   barn repo verify /srv/barn`,
@@ -33,14 +32,14 @@ read-only; build never changes repo.yaml or image bytes.`,
 	}{
 		{"scan", "Report tracked, missing, untracked, and unsafe qcow2 files", func(_ context.Context, path string) (commandOutcome, error) { return runRepoScan(path) }},
 		{"build", "Generate catalog.json without changing repo.yaml or qcow2 files", func(ctx context.Context, path string) (commandOutcome, error) { return runRepoBuild(ctx, path, stderr) }},
-		{"verify", "Verify catalog.json exactly matches repo.yaml and image bytes", func(ctx context.Context, path string) (commandOutcome, error) {
+		{"verify", "Verify catalog.json against the repository and image bytes", func(ctx context.Context, path string) (commandOutcome, error) {
 			return runRepoVerify(ctx, path, stderr)
 		}},
 	} {
 		command := &cobra.Command{
 			Use:     item.action + " <root>",
 			Short:   item.short,
-			Long:    item.short + ".\nThe repository root holds repo.yaml, catalog.json, and a flat images/\ndirectory.",
+			Long:    item.short + ".\nThe repository root holds catalog.json, an optional repo.yaml, and a flat images/\ndirectory.",
 			Example: "  barn repo " + item.action + " /srv/barn",
 			Args:    cobra.ExactArgs(1),
 			RunE: func(command *cobra.Command, arguments []string) error {

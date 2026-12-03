@@ -5,7 +5,6 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 
 license_source_mappings() {
   printf '%s\n' \
-    'aead.dev-minisign-LICENSE|module|aead.dev/minisign@v0.3.0/LICENSE' \
     'github.com-diskfs-go-diskfs-LICENSE|module|github.com/diskfs/go-diskfs@v1.9.4/LICENSE' \
     'github.com-djherbis-times-LICENSE|module|github.com/djherbis/times@v1.6.0/LICENSE' \
     'github.com-spf13-cobra-LICENSE|module|github.com/spf13/cobra@v1.10.2/LICENSE.txt' \

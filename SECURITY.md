@@ -87,17 +87,23 @@ into that exact Barn build, so a mismatched or substituted helper is not run.
 The user-scoped installer always verifies the selected archive against the
 `checksums.txt` produced by that GitHub Release.
 
-Verify a release before trusting it:
+To authenticate an official release, obtain its public PEM from an already trusted
+Barn source checkout. Verify the detached signature before checking the downloads
+with the existing SHA-256 manifest. The standard installer still relies on HTTPS
+for first installation.
 
 ```bash
+openssl pkeyutl -verify -rawin -pubin -inkey /trusted/official-key.pem \
+  -pkeyopt context-string:barn/release/v1 -in checksums.txt -sigfile checksums.txt.sig
 shasum -a 256 -c checksums.txt --ignore-missing
 ```
 
 ## Guest images
 
 Official guest images are built from distribution-owned artifacts and pinned
-by SHA-256 in a catalog signed with the keys embedded in the binary. Every
-fetch verifies the digest, the byte count, the qcow2 structure, and the virtual
+by SHA-256 in a catalog signed with ML-DSA-87. Barn verifies `catalog.json.sig`
+using the public key compiled into the CLI. Every fetch verifies the digest,
+the byte count, the qcow2 structure, and the virtual
 size before the image is published into the cache. Barn refuses catalog
 upstream URLs that point at a moving path such as `latest` or `current`. Those
 URLs record the artifact used to build an official image; runtime downloads

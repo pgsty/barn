@@ -40,4 +40,4 @@ actual_license_list=$(find "${license_corpus}" -mindepth 1 -maxdepth 1 -type f -
   printf 'generated dependency license corpus contains a non-regular entry\n' >&2
   exit 1
 }
-printf 'verified eleven reachable module versions, Go %s stdlib license, and exact upstream license/notice bytes\n' "${BARN_GO_VERSION}"
+printf 'verified reachable module versions, Go %s stdlib license, and exact upstream license/notice bytes\n' "${BARN_GO_VERSION}"

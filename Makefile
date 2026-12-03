@@ -4,7 +4,7 @@
 	module-check shell-check maintenance-check test race vet staticcheck deadcode errcheck vuln check license-check \
 	image-pipeline-test image-pipeline-native-test install-test \
 	catalog-export catalog-keygen catalog-sign catalog-verify catalog-check \
-	release-check release-snapshot release-local gr-check gr-snapshot gr-local
+	release-check release-snapshot release-local release-publish gr-check gr-snapshot gr-local
 
 SNAPSHOT_DIST ?= .goreleaser-snapshot
 
@@ -118,6 +118,7 @@ image-pipeline-native-test:
 
 install-test:
 	./tests/install-test.sh
+	./tests/official-sign-test.sh
 	python3 ./tests/mac-release-test.py
 
 catalog-export:
@@ -142,6 +143,9 @@ catalog-verify:
 	@test -n "$(CATALOG_PUBLIC_KEY)" || { echo "CATALOG_PUBLIC_KEY is required" >&2; exit 2; }
 	@test -n "$(CATALOG_FILE)" || { echo "CATALOG_FILE is required" >&2; exit 2; }
 	go run ./tools/catalogsign verify "$(CATALOG_PUBLIC_KEY)" "$(CATALOG_FILE)"
+
+release-publish:
+	bash ./packaging/publish-release.sh "$(RELEASE_TAG)"
 
 release-check:
 	./packaging/check-toolchain.sh goreleaser

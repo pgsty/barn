@@ -1,9 +1,5 @@
-// Command catalogsign generates the Barn catalog signing keypair and signs
-// catalog files with it, using the same minisign implementation the CLI
-// verifies with. The repository layout and rotation policy live in
-// https://barn.pgsty.com/docs/reference/images/; the verifier embeds the
-// active and standby PUBLIC keys in internal/image/keys.go.
-//
+// Command catalogsign creates the legacy Minisign sidecar for Barn 1.4 clients.
+// The release owner uses packaging/official-sign.sh for ML-DSA-87.
 // The private-key password is read from CATALOGSIGN_PASSWORD (empty allowed).
 //
 //	catalogsign generate <dir> <name>      write <name>.key/<name>.pub, print the public key

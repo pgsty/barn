@@ -6,15 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/disk"
 	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/fsutil"
+	"github.com/pgsty/barn/internal/lock"
 	"github.com/pgsty/barn/internal/naming"
 	"go.yaml.in/yaml/v4"
 )
@@ -53,7 +56,7 @@ type RepoImage struct {
 
 type RepoSpec struct {
 	Schema   int                  `yaml:"schema"`
-	Revision uint64               `yaml:"revision"`
+	Revision uint64               `yaml:"revision,omitempty"`
 	Defaults CatalogDefaults      `yaml:"defaults"`
 	Images   map[string]RepoImage `yaml:"images"`
 }
@@ -94,6 +97,74 @@ func repoVariantFilename(image, version, arch string, variant RepoVariant) (stri
 	return filename, nil
 }
 
+// parseArtifactName splits a canonical <name>-<version>-<arch>.qcow2 file
+// name from the end: the version therefore never contains a hyphen, while
+// the image name may.
+func parseArtifactName(filename string) (image, version, arch string, ok bool) {
+	if !repositoryFilename.MatchString(filename) {
+		return "", "", "", false
+	}
+	stem := strings.TrimSuffix(filename, ".qcow2")
+	cut := strings.LastIndex(stem, "-")
+	if cut <= 0 {
+		return "", "", "", false
+	}
+	stem, arch = stem[:cut], stem[cut+1:]
+	cut = strings.LastIndex(stem, "-")
+	if cut <= 0 || (arch != "amd64" && arch != "arm64") {
+		return "", "", "", false
+	}
+	image, version = stem[:cut], stem[cut+1:]
+	if !catalogName.MatchString(image) || reservedLocalNamespace(image) || !releaseName.MatchString(version) {
+		return "", "", "", false
+	}
+	return image, version, arch, true
+}
+
+// inferRepoSpec derives a repository from images/ alone, the way createrepo
+// reads packages: each <name>-<version>-<arch>.qcow2 is a variant, stable
+// points at an image's highest version, boot is UEFI, and the owner who
+// publishes the image marks it supported.
+func inferRepoSpec(root string) (RepoSpec, error) {
+	entries, err := os.ReadDir(filepath.Join(root, RepoImagesDir))
+	if err != nil {
+		return RepoSpec{}, fmt.Errorf("repository images path must resolve to an existing directory: %w", err)
+	}
+	spec := RepoSpec{Schema: RepoSchema, Images: make(map[string]RepoImage)}
+	for _, entry := range entries {
+		name, version, arch, ok := parseArtifactName(entry.Name())
+		if !ok || !entry.Type().IsRegular() {
+			continue
+		}
+		record, exists := spec.Images[name]
+		if !exists {
+			record = RepoImage{Channels: map[string]string{}, Versions: map[string]RepoVersion{}}
+		}
+		release, exists := record.Versions[version]
+		if !exists {
+			release = RepoVersion{Status: "supported", Variants: map[string]RepoVariant{}}
+		}
+		release.Variants[arch] = RepoVariant{}
+		record.Versions[version] = release
+		spec.Images[name] = record
+	}
+	if len(spec.Images) == 0 {
+		return RepoSpec{}, fmt.Errorf("%s has no images named <name>-<version>-<arch>.qcow2", filepath.Join(root, RepoImagesDir))
+	}
+	for name, record := range spec.Images {
+		highest := ""
+		for _, version := range sortedKeys(record.Versions) {
+			if highest == "" || compareCachedReleases(version, highest) > 0 {
+				highest = version
+			}
+		}
+		record.Channels["stable"] = highest
+		spec.Images[name] = record
+	}
+	spec.Defaults = CatalogDefaults{Image: sortedKeys(spec.Images)[0], Channel: "stable", Arch: "native", Boot: "uefi"}
+	return spec, spec.Validate()
+}
+
 func readRepoSpec(root string) (RepoSpec, error) {
 	if root == "" || !filepath.IsAbs(root) {
 		return RepoSpec{}, errors.New("repository root must be an absolute directory")
@@ -103,6 +174,9 @@ func readRepoSpec(root string) (RepoSpec, error) {
 		return RepoSpec{}, fmt.Errorf("repository root must resolve to an existing directory: %s", root)
 	}
 	pathname := filepath.Join(root, RepoFilename)
+	if _, err := os.Lstat(pathname); errors.Is(err, os.ErrNotExist) {
+		return inferRepoSpec(root)
+	}
 	info, err := os.Stat(pathname)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > MaxRepoSpecSize {
 		return RepoSpec{}, fmt.Errorf("%s must resolve to a regular file no larger than %d bytes", pathname, MaxRepoSpecSize)
@@ -136,8 +210,8 @@ func readRepoSpec(root string) (RepoSpec, error) {
 }
 
 func (s RepoSpec) Validate() error {
-	if s.Schema != RepoSchema || s.Revision == 0 || len(s.Images) == 0 {
-		return errors.New("repo.yaml schema/revision/images are invalid")
+	if s.Schema != RepoSchema || len(s.Images) == 0 {
+		return errors.New("repo.yaml schema/images are invalid")
 	}
 	if !catalogName.MatchString(s.Defaults.Image) || !channelName.MatchString(s.Defaults.Channel) || s.Defaults.Arch != "native" || !validBoot(s.Defaults.Boot) {
 		return errors.New("repo.yaml defaults must specify image, channel, native arch, and bios|uefi boot")
@@ -246,6 +320,10 @@ func ScanRepository(root string) (RepoScanReport, error) {
 	if err != nil {
 		return RepoScanReport{}, err
 	}
+	return scanRepository(root, spec)
+}
+
+func scanRepository(root string, spec RepoSpec) (RepoScanReport, error) {
 	expected, err := expectedRepoFiles(spec)
 	if err != nil {
 		return RepoScanReport{}, err
@@ -295,7 +373,7 @@ func (b RepoBuilder) validate() error {
 	return nil
 }
 
-func (b RepoBuilder) materialize(ctx context.Context, root string) (_ Catalog, _ []byte, _ RepoScanReport, returnErr error) {
+func (b RepoBuilder) materialize(ctx context.Context, root string, published []byte) (_ Catalog, _ []byte, _ RepoScanReport, returnErr error) {
 	active := "catalog.json"
 	report := func(name, state, message string, done bool) {
 		b.Progress.Report(activity.Event{Phase: "repo", Item: name, State: state, Message: message, Done: done})
@@ -309,7 +387,7 @@ func (b RepoBuilder) materialize(ctx context.Context, root string) (_ Catalog, _
 			report(active, state, returnErr.Error(), true)
 		}
 	}()
-	report(active, "checking", "reading repo.yaml and scanning artifacts", false)
+	report(active, "checking", "reading repository and scanning artifacts", false)
 	if err := b.validate(); err != nil {
 		return Catalog{}, nil, RepoScanReport{}, err
 	}
@@ -317,7 +395,7 @@ func (b RepoBuilder) materialize(ctx context.Context, root string) (_ Catalog, _
 	if err != nil {
 		return Catalog{}, nil, RepoScanReport{}, err
 	}
-	scan, err := ScanRepository(root)
+	scan, err := scanRepository(root, spec)
 	if err != nil {
 		return Catalog{}, nil, RepoScanReport{}, err
 	}
@@ -325,7 +403,7 @@ func (b RepoBuilder) materialize(ctx context.Context, root string) (_ Catalog, _
 		report(name, "queued", "waiting to verify artifact", false)
 	}
 	for _, name := range scan.Untracked {
-		report(name, "untracked", "not referenced by repo.yaml", true)
+		report(name, "untracked", "not selected by the repository", true)
 	}
 	for _, name := range scan.Missing {
 		report(name, "missing", "referenced artifact is missing", true)
@@ -396,6 +474,18 @@ func (b RepoBuilder) materialize(ctx context.Context, root string) (_ Catalog, _
 	}
 	active = "catalog.json"
 	report(active, "checking", "validating catalog metadata", false)
+	// Compare at the published revision first so a no-change rebuild is byte-identical.
+	var previous uint64
+	if published != nil {
+		current, err := strictCatalog(published)
+		if err != nil {
+			return Catalog{}, nil, scan, fmt.Errorf("existing catalog is invalid: %w", err)
+		}
+		previous = current.Version
+	}
+	if spec.Revision == 0 {
+		catalog.Version = max(previous, 1)
+	}
 	if err := catalog.Validate(); err != nil {
 		return Catalog{}, nil, scan, err
 	}
@@ -403,7 +493,16 @@ func (b RepoBuilder) materialize(ctx context.Context, root string) (_ Catalog, _
 	if err != nil {
 		return Catalog{}, nil, scan, err
 	}
-	return catalog, data, scan, nil
+	if spec.Revision == 0 && !bytes.Equal(published, data) {
+		if previous == math.MaxUint64 {
+			return Catalog{}, nil, scan, errors.New("repository revision exhausted")
+		}
+		catalog.Version = max(previous+1, uint64(time.Now().UnixMilli()))
+		data, err = fsutil.MarshalJSONIndent(catalog)
+	} else if catalog.Version < previous || catalog.Version == previous && !bytes.Equal(published, data) {
+		return Catalog{}, nil, scan, fmt.Errorf("repo revision %d conflicts with existing revision %d; bump revision first", catalog.Version, previous)
+	}
+	return catalog, data, scan, err
 }
 
 // Resolve user-selected directory aliases once, before publishing catalog.json.
@@ -416,29 +515,24 @@ func resolveRepositoryRoot(root string) (string, error) {
 	return filepath.EvalSymlinks(root)
 }
 
-func (b RepoBuilder) Build(ctx context.Context, root string) (RepoBuildResult, error) {
+func (b RepoBuilder) Build(ctx context.Context, root string) (_ RepoBuildResult, returnErr error) {
 	root, err := resolveRepositoryRoot(root)
 	if err != nil {
 		return RepoBuildResult{}, err
 	}
-	catalog, data, scan, err := b.materialize(ctx, root)
+	held, err := lock.AcquireDirectory(ctx, root)
+	if err != nil {
+		return RepoBuildResult{}, err
+	}
+	defer func() { returnErr = lock.JoinRelease(returnErr, held, "repository build") }()
+	target := filepath.Join(root, CatalogFilename)
+	existing, _, err := fsutil.ReadBoundedRegular(target, MaxManifestSize)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return RepoBuildResult{}, err
+	}
+	catalog, data, scan, err := b.materialize(ctx, root, existing)
 	if err != nil {
 		return RepoBuildResult{Scan: scan}, err
-	}
-	target := filepath.Join(root, CatalogFilename)
-	if existing, readErr := os.ReadFile(target); readErr == nil {
-		current, parseErr := strictCatalog(existing)
-		if parseErr != nil {
-			return RepoBuildResult{}, fmt.Errorf("existing catalog is invalid: %w", parseErr)
-		}
-		if current.Version > catalog.Version {
-			return RepoBuildResult{}, fmt.Errorf("repo revision %d is below existing catalog revision %d", catalog.Version, current.Version)
-		}
-		if current.Version == catalog.Version && !bytes.Equal(existing, data) {
-			return RepoBuildResult{}, fmt.Errorf("repo revision %d would produce different catalog bytes; bump revision first", catalog.Version)
-		}
-	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return RepoBuildResult{}, readErr
 	}
 	if err := fsutil.AtomicWrite(target, data, 0o644); err != nil {
 		return RepoBuildResult{}, err
@@ -451,14 +545,14 @@ func (b RepoBuilder) Verify(ctx context.Context, root string) (RepoBuildResult, 
 	if err != nil {
 		return RepoBuildResult{}, err
 	}
-	catalog, data, scan, err := b.materialize(ctx, root)
-	if err != nil {
-		return RepoBuildResult{Scan: scan}, err
-	}
 	target := filepath.Join(root, CatalogFilename)
-	existing, err := os.ReadFile(target)
+	existing, _, err := fsutil.ReadBoundedRegular(target, MaxManifestSize)
 	if err != nil {
 		return RepoBuildResult{}, err
+	}
+	catalog, data, scan, err := b.materialize(ctx, root, existing)
+	if err != nil {
+		return RepoBuildResult{Scan: scan}, err
 	}
 	if !bytes.Equal(existing, data) {
 		return RepoBuildResult{}, errors.New("catalog.json is stale or differs from repo.yaml and images")

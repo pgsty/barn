@@ -3,6 +3,7 @@ package image
 import (
 	"bytes"
 	"context"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,11 +15,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
-	"aead.dev/minisign"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/lock"
@@ -47,27 +46,17 @@ type ManifestManager struct {
 	DataRoot      string
 	Repository    string
 	AllowUnsigned bool
-	Keys          []minisign.PublicKey
+	Keys          []*mldsa.PublicKey
 	HTTPClient    *http.Client
 }
 
 var manifestFilename = regexp.MustCompile(`^v[0-9]+-[0-9a-f]{64}\.json$`)
+var manifestKeyID = regexp.MustCompile(`^[0-9A-F]{1,16}$`)
 var manifestRepositoryKey = regexp.MustCompile(`^(?:default|repo-[0-9a-f]{64})$`)
 
 type ManifestRegistry struct {
 	Schema       int                      `json:"schema"`
 	Repositories map[string]ManifestState `json:"repositories"`
-}
-
-func (m ManifestManager) keys() ([]minisign.PublicKey, error) {
-	keys := m.Keys
-	if len(keys) == 0 {
-		keys = productionManifestKeys
-	}
-	if len(keys) < 2 {
-		return nil, errors.New("manifest verifier has no active and standby production public keys")
-	}
-	return append([]minisign.PublicKey(nil), keys...), nil
 }
 
 func (m ManifestManager) root() string      { return filepath.Join(m.DataRoot, "images", "manifests") }
@@ -94,7 +83,7 @@ func manifestDigest(data []byte) string {
 }
 
 func versionSignaturePath(manifestPath, keyID string) string {
-	return manifestPath + "." + strings.ToLower(keyID) + ".minisig"
+	return manifestPath + "." + strings.ToLower(keyID) + ".sig"
 }
 
 // catalogIntegrity classifies a catalog whose signature, signed revision, or
@@ -104,29 +93,12 @@ func catalogIntegrity(reason string, err error) error {
 	return failure.New(failure.Integrity, err).Because(reason)
 }
 
-func verifyManifest(keys []minisign.PublicKey, data, signatureText []byte) (uint64, error) {
-	if len(signatureText) == 0 || len(signatureText) > MaxSignatureSize {
-		return 0, catalogIntegrity("catalog_signature", errors.New("manifest signature size is invalid"))
-	}
-	var signature minisign.Signature
-	if err := signature.UnmarshalText(signatureText); err != nil {
-		return 0, catalogIntegrity("catalog_signature", fmt.Errorf("decode minisign signature: %w", err))
-	}
-	for _, key := range keys {
-		if key.ID() != signature.KeyID {
-			continue
-		}
-		if !minisign.Verify(key, data, signatureText) {
-			return 0, catalogIntegrity("catalog_signature", errors.New("minisign signature or trusted comment verification failed"))
-		}
-		return key.ID(), nil
-	}
-	return 0, catalogIntegrity("catalog_signature", fmt.Errorf("manifest signature uses unknown key ID %016X", signature.KeyID))
-}
-
 func validateManifestState(state ManifestState) error {
 	if state.Schema != ManifestStateSchema || state.HighestVersion == 0 || state.ActiveVersion == 0 || (state.Active != "embedded" && state.HighestVersion < state.ActiveVersion) || !digestPattern.MatchString(state.ActiveDigest) || state.Source == "" || state.AcceptedAt.IsZero() {
 		return errors.New("manifest state fields are invalid")
+	}
+	if state.KeyID != "" && !manifestKeyID.MatchString(state.KeyID) {
+		return errors.New("manifest state key ID is invalid")
 	}
 	if state.Active != "embedded" && !manifestFilename.MatchString(state.Active) {
 		return errors.New("manifest state active filename is unsafe")
@@ -329,13 +301,20 @@ func (m ManifestManager) Current() (Catalog, ManifestState, error) {
 	if err != nil {
 		return Catalog{}, ManifestState{}, err
 	}
-	keyID := uint64(0)
+	keyID := ""
 	if state.KeyID != "" {
-		keys, keyErr := m.keys()
-		if keyErr != nil {
-			return Catalog{}, ManifestState{}, keyErr
+		signaturePath := versionSignaturePath(manifestPath, state.KeyID)
+		signatureText, signatureErr := readLimitedFile(signaturePath, MaxSignatureSize)
+		if official && errors.Is(signatureErr, os.ErrNotExist) {
+			// A 1.4 cache may have only its historical Minisign sidecar. Use the
+			// compiled catalog offline and keep its recorded floor for the next sync.
+			legacy := strings.TrimSuffix(signaturePath, ".sig") + ".minisig"
+			if info, err := os.Lstat(legacy); err == nil && info.Mode().IsRegular() {
+				baseline, err := embeddedState()
+				baseline.HighestVersion = max(baseline.HighestVersion, state.HighestVersion)
+				return EmbeddedCatalog(), baseline, err
+			}
 		}
-		signatureText, signatureErr := readLimitedFile(versionSignaturePath(manifestPath, state.KeyID), MaxSignatureSize)
 		if errors.Is(signatureErr, os.ErrNotExist) {
 			// The state pointer names a signed catalog whose signature is gone.
 			// Other read failures are host errors, not verification failures.
@@ -343,6 +322,10 @@ func (m ManifestManager) Current() (Catalog, ManifestState, error) {
 		}
 		if signatureErr != nil {
 			return Catalog{}, ManifestState{}, signatureErr
+		}
+		keys, keyErr := m.keys()
+		if keyErr != nil {
+			return Catalog{}, ManifestState{}, keyErr
 		}
 		keyID, err = verifyManifest(keys, data, signatureText)
 		if err != nil {
@@ -353,7 +336,7 @@ func (m ManifestManager) Current() (Catalog, ManifestState, error) {
 	if err != nil {
 		return Catalog{}, ManifestState{}, err
 	}
-	if catalog.Version != state.ActiveVersion || manifestDigest(data) != state.ActiveDigest || (state.KeyID != "" && strings.ToUpper(strconv.FormatUint(keyID, 16)) != state.KeyID) {
+	if catalog.Version != state.ActiveVersion || manifestDigest(data) != state.ActiveDigest || (state.KeyID != "" && keyID != state.KeyID) {
 		return Catalog{}, ManifestState{}, catalogIntegrity("catalog_state", errors.New("active manifest bytes/signature do not match state pointer"))
 	}
 	return catalog, state, nil
@@ -379,7 +362,7 @@ func (m ManifestManager) httpClient() *http.Client {
 	return client
 }
 
-func (m ManifestManager) download(ctx context.Context, source string, limit int64) ([]byte, error) {
+func (m ManifestManager) download(ctx context.Context, source string, limit int64, optionalSidecar bool) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
 		return nil, err
@@ -393,6 +376,10 @@ func (m ManifestManager) download(ctx context.Context, source string, limit int6
 		// closing only affects HTTP connection reuse.
 		_ = response.Body.Close()
 	}()
+	// Object stores without list permission return 403 for an absent object.
+	if response.StatusCode == http.StatusNotFound || (optionalSidecar && response.StatusCode == http.StatusForbidden) {
+		return nil, fmt.Errorf("%s: %w", response.Status, os.ErrNotExist)
+	}
 	if response.StatusCode != http.StatusOK || response.ContentLength > limit {
 		return nil, fmt.Errorf("manifest download failed status/size policy: %s", response.Status)
 	}
@@ -411,19 +398,23 @@ func (m ManifestManager) readSource(ctx context.Context, source string) ([]byte,
 		}
 		manifestSource := parsed.String()
 		signatureURL := *parsed
-		signatureURL.Path += ".minisig"
+		signatureURL.Path += ".sig"
 		signatureURL.RawPath = ""
 		signatureSource := signatureURL.String()
-		data, err := m.download(ctx, manifestSource, MaxManifestSize)
+		data, err := m.download(ctx, manifestSource, MaxManifestSize, false)
 		if err != nil {
 			return nil, nil, "", err
 		}
-		signatureText, err := m.download(ctx, signatureSource, MaxSignatureSize)
+		optional := parsed.Scheme == "https" && m.unsignedAllowed()
+		signatureText, err := m.download(ctx, signatureSource, MaxSignatureSize, optional)
 		if err == nil && len(signatureText) == 0 {
 			err = catalogIntegrity("catalog_signature", errors.New("catalog signature body is empty"))
 		}
-		if err != nil && m.AllowUnsigned && parsed.Scheme == "https" {
-			return data, nil, manifestSource, nil
+		if errors.Is(err, os.ErrNotExist) {
+			if optional {
+				return data, nil, manifestSource, nil
+			}
+			err = catalogIntegrity("catalog_signature", errors.New("image catalog has no ML-DSA-87 signature (catalog.json.sig)"))
 		}
 		return data, signatureText, manifestSource, err
 	}
@@ -435,8 +426,8 @@ func (m ManifestManager) readSource(ctx context.Context, source string) ([]byte,
 	if err != nil {
 		return nil, nil, "", err
 	}
-	signatureText, err := readLimitedFile(absolute+".minisig", MaxSignatureSize)
-	if err != nil && m.AllowUnsigned && errors.Is(err, os.ErrNotExist) {
+	signatureText, err := readLimitedFile(absolute+".sig", MaxSignatureSize)
+	if m.unsignedAllowed() && errors.Is(err, os.ErrNotExist) {
 		return data, nil, "local:" + absolute, nil
 	}
 	if err == nil && len(signatureText) == 0 {
@@ -453,8 +444,8 @@ type verifiedCatalog struct {
 	data       []byte
 	signature  []byte
 	digest     string
-	keyID      uint64
-	keys       []minisign.PublicKey
+	keyID      string
+	keys       []*mldsa.PublicKey
 	provenance string
 }
 
@@ -463,8 +454,8 @@ func (m ManifestManager) fetchAndVerify(ctx context.Context, source string) (ver
 	if err != nil {
 		return verifiedCatalog{}, fmt.Errorf("fetch catalog %s: %w", source, err)
 	}
-	var keys []minisign.PublicKey
-	keyID := uint64(0)
+	var keys []*mldsa.PublicKey
+	keyID := ""
 	if len(signatureText) != 0 {
 		keys, err = m.keys()
 		if err != nil {
@@ -533,10 +524,6 @@ func validateCatalogTransition(current ManifestState, candidate verifiedCatalog,
 	if candidate.catalog.Version > highest {
 		highest = candidate.catalog.Version
 	}
-	keyText := ""
-	if candidate.keyID != 0 {
-		keyText = strings.ToUpper(strconv.FormatUint(candidate.keyID, 16))
-	}
 	filename := fmt.Sprintf("v%d-%s.json", candidate.catalog.Version, candidate.digest)
 	return ManifestState{
 		Schema:         ManifestStateSchema,
@@ -544,7 +531,7 @@ func validateCatalogTransition(current ManifestState, candidate verifiedCatalog,
 		Active:         filename,
 		ActiveVersion:  candidate.catalog.Version,
 		ActiveDigest:   candidate.digest,
-		KeyID:          keyText,
+		KeyID:          candidate.keyID,
 		Source:         candidate.provenance,
 		AcceptedAt:     time.Now().UTC(),
 		Downgrade:      current.HighestVersion != 0 && candidate.catalog.Version < current.HighestVersion,
@@ -624,7 +611,7 @@ func (m ManifestManager) activate(ctx context.Context, candidate verifiedCatalog
 		signaturePath := versionSignaturePath(manifestPath, state.KeyID)
 		if existing, err := os.ReadFile(signaturePath); err == nil {
 			if !bytes.Equal(existing, candidate.signature) {
-				// A trusted key may re-sign identical bytes with a new timestamp.
+				// A trusted key may re-sign identical bytes with fresh randomness.
 				// Keep an already valid signature; replace damaged cached bytes
 				// only with the incoming signature verified above.
 				if cachedKey, verifyErr := verifyManifest(candidate.keys, candidate.data, existing); verifyErr != nil || cachedKey != candidate.keyID {

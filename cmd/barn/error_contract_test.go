@@ -42,7 +42,7 @@ func TestErrorContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	write("catalog.json", string(catalog))
-	write("catalog.json.minisig", "untrusted comment: not a signature\nAAAA\n")
+	write("catalog.json.sig", "malformed signature")
 
 	for _, test := range []struct {
 		arguments []string
@@ -63,7 +63,7 @@ func TestErrorContract(t *testing.T) {
 		{arguments: []string{"validate", "-f", "image.yml"}, code: exitUsage, class: "usage", reason: "unknown_image", message: `unknown image "u99"; available: `},
 		{arguments: []string{"image", "info", "bogus"}, code: exitUsage, class: "usage", reason: "unknown_image", message: `unknown image "bogus"`},
 		{arguments: []string{"destroy", "--delete-persistent", "--force"}, code: exitConflict, class: "conflict", message: "no deployment state found", next: "barn purge"},
-		{arguments: []string{"image", "sync", "catalog.json"}, code: exitIntegrity, class: "integrity", reason: "catalog_signature", message: "decode minisign signature"},
+		{arguments: []string{"image", "sync", "catalog.json"}, code: exitIntegrity, class: "integrity", reason: "catalog_signature", message: "ML-DSA-87"},
 		{arguments: []string{"network", "install", "--mode="}, code: exitUsage, class: "usage", message: `--mode must be one of host, shared, got ""`},
 	} {
 		t.Run(strings.Join(test.arguments, " "), func(t *testing.T) {

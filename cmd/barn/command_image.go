@@ -12,11 +12,12 @@ func newUpdateCommand(stdout, stderr io.Writer) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "update",
 		Short: "Refresh the image catalog",
-		Long: `Fetch the configured image repository's catalog, verify its signature, and
-activate it. Barn never refreshes the catalog implicitly: ordinary image and
-lifecycle commands use the active local catalog. Use 'barn image update' to
-refresh the catalog and fetch selected or cached images, or 'barn image
-sync' to activate an exact URL or file.
+		Long: `Refresh the catalog from the selected repository. Barn verifies the
+signature of an official catalog. Local directories and custom HTTPS
+repositories can serve an unsigned catalog.
+
+Use 'barn image update' to refresh the catalog and fetch images, or
+'barn image sync' to activate a catalog from a specific URL or file.
 This does not update the Barn executable.`,
 		Example: `  barn update
   barn update --mirror

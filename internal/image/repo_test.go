@@ -185,3 +185,60 @@ func TestOfficialRepoSourceMatchesEmbeddedCatalogIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildFromFilenamesWorksUnsignedWithBothCatalogReaders(t *testing.T) {
+	root := t.TempDir()
+	images := filepath.Join(root, RepoImagesDir)
+	if err := os.Mkdir(images, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(images, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("u24-2-arm64.qcow2")
+	write("u24-10-arm64.qcow2")
+	builder := RepoBuilder{QEMUImg: "/fake/qemu-img", Runner: repoRunner{}}
+	build := func() RepoBuildResult {
+		t.Helper()
+		r, err := builder.Build(context.Background(), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	first := build()
+	entry, err := first.Catalog.Entry("u24", "arm64")
+	if err != nil || entry.Release != "10" || first.Catalog.Schema != 3 || entry.SHA256 == "" {
+		t.Fatalf("inferred catalog entry = %#v, %v", entry, err)
+	}
+	if again := build(); again.Catalog.Version != first.Catalog.Version {
+		t.Fatal("unchanged rebuild advanced revision")
+	}
+	listing, err := os.ReadDir(root)
+	if err != nil || len(listing) != 2 || listing[0].Name() != CatalogFilename || listing[1].Name() != RepoImagesDir {
+		t.Fatalf("unexpected repository contents: %v, %v", listing, err)
+	}
+	service := Service{DataRoot: filepath.Join(t.TempDir(), "new-home"), Repository: root}
+	session, err := service.OpenCatalog()
+	if err != nil || session.Manifest().ActiveVersion != first.Catalog.Version {
+		t.Fatalf("first local use: %v", err)
+	}
+	if _, err := os.Stat(service.DataRoot); !os.IsNotExist(err) {
+		t.Fatalf("read-only use touched user state: %v", err)
+	}
+	write("u24-11-arm64.qcow2")
+	next := build()
+	if next.Catalog.Version <= first.Catalog.Version {
+		t.Fatal("changed rebuild did not advance revision")
+	}
+	update, err := service.UpdateCatalog(context.Background())
+	if err != nil || update.ActiveVersion != next.Catalog.Version || update.Repository != root {
+		t.Fatalf("local update: %#v, %v", update, err)
+	}
+	if _, err := builder.Verify(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+}

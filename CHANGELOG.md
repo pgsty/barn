@@ -4,6 +4,14 @@ Notable user-visible changes.
 
 ## Unreleased
 
+- Verify official catalogs with a detached ML-DSA-87 signature. The same schema 3
+  catalog and SHA-256 image digests work with the Minisign sidecar for 1.4 clients.
+  Official release manifests also have a detached signature over the existing
+  SHA-256 checksum format.
+- Build a private image repository directly from `images/<name>-<version>-<arch>.qcow2`.
+  `repo.yaml` remains available for explicit metadata. Local and custom HTTPS
+  repositories can be unsigned. A local directory can be used immediately after
+  a build, and `barn update --repo` refreshes just the selected repository.
 - Default new Linux labs, generated inventories and the built-in image catalog
   to Debian 13 (`d13:stable`) on the host architecture. Existing labs keep
   their recorded default when an inventory omits `vm_image`. Set

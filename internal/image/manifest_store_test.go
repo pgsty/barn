@@ -1,54 +1,48 @@
 package image
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"aead.dev/minisign"
 )
 
-const (
-	developmentPublicRoot1  = "untrusted comment: minisign public key: E87A2D0D9F49B03B\nRWQ7sEmfDS166ELVheon0eL5PZYT1QNdSvZN+cDhd1F204TzYGJR3ml7"
-	developmentPublicRoot2  = "untrusted comment: minisign public key: 10EDAA24D2B13348\nRWRIM7HSJKrtEBNN6GnxF5GuBvl24Haql+TDHXVH3jqmS+i6XtW5UVS/"
-	developmentPrivateRoot1 = "untrusted comment: minisign encrypted secret key\nRWQAAEIyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAO7BJnw0teujbJ9oOq043ZD95Ob7BcsdvNrFUMDvMUw3dfUEnsZAEG0LVheon0eL5PZYT1QNdSvZN+cDhd1F204TzYGJR3ml7AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	developmentPrivateRoot2 = "untrusted comment: minisign encrypted secret key\nRWQAAEIyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAASDOx0iSq7RDpxLHyY4Sf8sm1VxTMy8qK17JtEK35cySQAFgg+gXWWxNN6GnxF5GuBvl24Haql+TDHXVH3jqmS+i6XtW5UVS/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-)
-
-func testManifestRoots(t *testing.T) []minisign.PublicKey {
+// Fixed disposable seeds keep independent test publishers reproducible.
+func testKey(t *testing.T, tag byte) *mldsa.PrivateKey {
 	t.Helper()
-	result := make([]minisign.PublicKey, 0, 2)
-	for _, text := range []string{developmentPublicRoot1, developmentPublicRoot2} {
-		var key minisign.PublicKey
-		if err := key.UnmarshalText([]byte(text)); err != nil {
-			t.Fatal(err)
-		}
-		result = append(result, key)
-	}
-	return result
-}
-
-func privateKey(t *testing.T, text string) minisign.PrivateKey {
-	t.Helper()
-	var key minisign.PrivateKey
-	if err := key.UnmarshalText([]byte(text)); err != nil {
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), bytes.Repeat([]byte{tag}, mldsa.PrivateKeySize))
+	if err != nil {
 		t.Fatal(err)
 	}
 	return key
 }
 
-func signedCatalog(t *testing.T, directory string, version uint64, key minisign.PrivateKey, mutate func(*Catalog)) string {
+func testManifestRoots(t *testing.T) []*mldsa.PublicKey {
+	t.Helper()
+	return []*mldsa.PublicKey{testKey(t, 1).PublicKey(), testKey(t, 2).PublicKey()}
+}
+
+func signTestManifest(t *testing.T, key *mldsa.PrivateKey, data []byte) []byte {
+	t.Helper()
+	signature, err := key.Sign(nil, data, &mldsa.Options{Context: catalogSignatureContext})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signature
+}
+
+func signedCatalog(t *testing.T, directory string, version uint64, key *mldsa.PrivateKey, mutate func(*Catalog)) string {
 	t.Helper()
 	catalog := EmbeddedCatalog()
 	catalog.Version = version
@@ -64,8 +58,8 @@ func signedCatalog(t *testing.T, directory string, version uint64, key minisign.
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	signature := minisign.SignWithComments(key, data, "timestamp:1787486400", "barn test manifest")
-	if err := os.WriteFile(path+".minisig", signature, 0o600); err != nil {
+	signature := signTestManifest(t, key, data)
+	if err := os.WriteFile(path+".sig", signature, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -78,15 +72,15 @@ func TestManifestManagerFailsClosedWithoutProductionRoots(t *testing.T) {
 	if catalog, state, err := untrusted.Current(); err != nil || state.Active != "embedded" || catalog.Version != EmbeddedManifestVersion {
 		t.Fatalf("embedded catalog without external roots = %#v %#v %v", catalog, state, err)
 	}
-	path := signedCatalog(t, t.TempDir(), EmbeddedManifestVersion+1, privateKey(t, developmentPrivateRoot1), nil)
-	if _, err := untrusted.Sync(context.Background(), path, false); err == nil || !strings.Contains(err.Error(), "unknown key ID") {
+	path := signedCatalog(t, t.TempDir(), EmbeddedManifestVersion+1, testKey(t, 1), nil)
+	if _, err := untrusted.Sync(context.Background(), path, false); err == nil || !strings.Contains(err.Error(), "ML-DSA-87") {
 		t.Fatalf("test-signed catalog was accepted by the embedded production verifier: %v", err)
 	}
 	trusted := ManifestManager{DataRoot: dataRoot, Keys: testManifestRoots(t)}
 	if _, err := trusted.Sync(context.Background(), path, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := untrusted.Current(); err == nil || !strings.Contains(err.Error(), "unknown key ID") {
+	if _, _, err := untrusted.Current(); err == nil || !strings.Contains(err.Error(), "ML-DSA-87") {
 		t.Fatalf("active external manifest was accepted without its signing roots: %v", err)
 	}
 	if _, err := untrusted.Reset(context.Background()); err != nil {
@@ -115,9 +109,9 @@ func TestExportDevelopmentRepository(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	key := privateKey(t, developmentPrivateRoot1)
-	signature := minisign.SignWithComments(key, data, "timestamp:1787702400", "barn M0 development catalog")
-	if err := os.WriteFile(path+".minisig", signature, 0o644); err != nil {
+	key := testKey(t, 1)
+	signature := signTestManifest(t, key, data)
+	if err := os.WriteFile(path+".sig", signature, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var sums strings.Builder
@@ -150,8 +144,8 @@ func TestExportDevelopmentRepository(t *testing.T) {
 	if err := os.WriteFile(sumsPath, sumsBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sumsSignature := minisign.SignWithComments(key, sumsBytes, "timestamp:1787702400", "barn M0 development checksums")
-	if err := os.WriteFile(sumsPath+".minisig", sumsSignature, 0o644); err != nil {
+	sumsSignature := signTestManifest(t, key, sumsBytes)
+	if err := os.WriteFile(sumsPath+".sig", sumsSignature, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -161,7 +155,7 @@ func TestManifestSyncTwoKeysRollbackAndReset(t *testing.T) {
 	dataRoot := filepath.Join(t.TempDir(), "data")
 	manager := ManifestManager{DataRoot: dataRoot, Keys: testManifestRoots(t)}
 	directory1 := t.TempDir()
-	path1 := signedCatalog(t, directory1, EmbeddedManifestVersion+2, privateKey(t, developmentPrivateRoot1), nil)
+	path1 := signedCatalog(t, directory1, EmbeddedManifestVersion+2, testKey(t, 1), nil)
 	state, err := manager.Sync(context.Background(), path1, false)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +169,7 @@ func TestManifestSyncTwoKeysRollbackAndReset(t *testing.T) {
 	}
 
 	directory2 := t.TempDir()
-	path2 := signedCatalog(t, directory2, EmbeddedManifestVersion+1, privateKey(t, developmentPrivateRoot2), nil)
+	path2 := signedCatalog(t, directory2, EmbeddedManifestVersion+1, testKey(t, 2), nil)
 	if _, err := manager.Sync(context.Background(), path2, false); err == nil {
 		t.Fatal("manifest rollback unexpectedly accepted")
 	}
@@ -199,7 +193,7 @@ func TestManifestRejectsTamperUnknownKeyAndEquivocation(t *testing.T) {
 	t.Parallel()
 	manager := ManifestManager{DataRoot: filepath.Join(t.TempDir(), "data"), Keys: testManifestRoots(t)}
 	directory := t.TempDir()
-	key := privateKey(t, developmentPrivateRoot1)
+	key := testKey(t, 1)
 	path := signedCatalog(t, directory, EmbeddedManifestVersion+1, key, nil)
 	if _, err := manager.Sync(context.Background(), path, false); err != nil {
 		t.Fatal(err)
@@ -216,11 +210,10 @@ func TestManifestRejectsTamperUnknownKeyAndEquivocation(t *testing.T) {
 		t.Fatal("tampered manifest unexpectedly accepted")
 	}
 
-	unknownPublic, unknownPrivate, err := minisign.GenerateKey(rand.Reader)
+	unknownPrivate, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = unknownPublic
 	unknownDir := t.TempDir()
 	unknownPath := signedCatalog(t, unknownDir, EmbeddedManifestVersion+2, unknownPrivate, nil)
 	if _, err := manager.Sync(context.Background(), unknownPath, false); err == nil {
@@ -246,17 +239,17 @@ func TestManifestRejectsTamperUnknownKeyAndEquivocation(t *testing.T) {
 func TestManifestHTTPSSyncAndDowngradeRedirect(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	path := signedCatalog(t, directory, EmbeddedManifestVersion+3, privateKey(t, developmentPrivateRoot1), nil)
+	path := signedCatalog(t, directory, EmbeddedManifestVersion+3, testKey(t, 1), nil)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature, err := os.ReadFile(path + ".minisig")
+	signature, err := os.ReadFile(path + ".sig")
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if strings.HasSuffix(request.URL.Path, ".minisig") {
+		if strings.HasSuffix(request.URL.Path, ".sig") {
 			_, _ = writer.Write(signature)
 			return
 		}
@@ -290,7 +283,7 @@ func TestExplicitHTTPRepositoryRejectsEmptySignatureBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if strings.HasSuffix(request.URL.Path, ".minisig") {
+		if strings.HasSuffix(request.URL.Path, ".sig") {
 			writer.WriteHeader(http.StatusOK)
 			return
 		}
@@ -358,13 +351,13 @@ func TestPriorSignedStateAdvancesAndCanSyncCurrentBaseline(t *testing.T) {
 	if err := manager.validate(); err != nil {
 		t.Fatal(err)
 	}
-	key := privateKey(t, developmentPrivateRoot1)
+	key := testKey(t, 1)
 	priorPath := signedCatalog(t, t.TempDir(), EmbeddedManifestVersion-1, key, nil)
 	priorData, err := os.ReadFile(priorPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	priorSignature, err := os.ReadFile(priorPath + ".minisig")
+	priorSignature, err := os.ReadFile(priorPath + ".sig")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,13 +374,13 @@ func TestPriorSignedStateAdvancesAndCanSyncCurrentBaseline(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(manager.versions(), priorName), priorData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(versionSignaturePath(filepath.Join(manager.versions(), priorName), strconv.FormatUint(keyID, 16)), priorSignature, 0o600); err != nil {
+	if err := os.WriteFile(versionSignaturePath(filepath.Join(manager.versions(), priorName), keyID), priorSignature, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	priorState := ManifestState{
 		Schema: ManifestStateSchema, HighestVersion: priorCatalog.Version,
 		Active: priorName, ActiveVersion: priorCatalog.Version, ActiveDigest: priorDigest,
-		KeyID: strings.ToUpper(strconv.FormatUint(keyID, 16)), Source: "local:" + priorPath,
+		KeyID: keyID, Source: "local:" + priorPath,
 		AcceptedAt: time.Now().UTC(),
 	}
 	stateData, err := json.Marshal(ManifestRegistry{Schema: ManifestRegistrySchema, Repositories: map[string]ManifestState{"default": priorState}})
@@ -411,8 +404,8 @@ func TestPriorSignedStateAdvancesAndCanSyncCurrentBaseline(t *testing.T) {
 	if err := os.WriteFile(currentPath, currentData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	currentSignature := minisign.SignWithComments(key, currentData, "timestamp:1787894400", "barn current baseline")
-	if err := os.WriteFile(currentPath+".minisig", currentSignature, 0o600); err != nil {
+	currentSignature := signTestManifest(t, key, currentData)
+	if err := os.WriteFile(currentPath+".sig", currentSignature, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	accepted, err := manager.Sync(context.Background(), currentPath, false)
@@ -508,7 +501,7 @@ func TestOfficialMirrorInheritsEmbeddedHighWaterMark(t *testing.T) {
 	t.Parallel()
 	for _, repo := range []string{ChinaRepositoryURL, "https://repo.pigsty.cc:443/barn/"} {
 		manager := ManifestManager{DataRoot: filepath.Join(t.TempDir(), "data"), Repository: repo, Keys: testManifestRoots(t)}
-		path := signedCatalog(t, t.TempDir(), EmbeddedManifestVersion-1, privateKey(t, developmentPrivateRoot1), nil)
+		path := signedCatalog(t, t.TempDir(), EmbeddedManifestVersion-1, testKey(t, 1), nil)
 		if _, err := manager.Sync(context.Background(), path, false); err == nil || !strings.Contains(err.Error(), "below accepted high-water mark") {
 			t.Fatalf("old official mirror catalog (%s) was accepted: %v", repo, err)
 		}
@@ -523,8 +516,8 @@ func TestIndependentRepositoriesCanSignIdenticalCatalogWithDifferentKeys(t *test
 	dataRoot := filepath.Join(t.TempDir(), "data")
 	root1 := t.TempDir()
 	root2 := t.TempDir()
-	path1 := signedCatalog(t, root1, EmbeddedManifestVersion+10, privateKey(t, developmentPrivateRoot1), nil)
-	path2 := signedCatalog(t, root2, EmbeddedManifestVersion+10, privateKey(t, developmentPrivateRoot2), nil)
+	path1 := signedCatalog(t, root1, EmbeddedManifestVersion+10, testKey(t, 1), nil)
+	path2 := signedCatalog(t, root2, EmbeddedManifestVersion+10, testKey(t, 2), nil)
 	manager1 := ManifestManager{DataRoot: dataRoot, Repository: root1, Keys: testManifestRoots(t)}
 	manager2 := ManifestManager{DataRoot: dataRoot, Repository: root2, Keys: testManifestRoots(t)}
 	if _, err := manager1.Sync(context.Background(), path1, false); err != nil {
@@ -546,7 +539,7 @@ func TestSignedRepositoryRefusesUnsignedDowngradeWithoutExplicitOverride(t *test
 	root := t.TempDir()
 	dataRoot := filepath.Join(t.TempDir(), "data")
 	path := filepath.Join(root, CatalogFilename)
-	key := privateKey(t, developmentPrivateRoot1)
+	key := testKey(t, 1)
 	write := func(revision uint64, signed bool) {
 		t.Helper()
 		catalog := EmbeddedCatalog()
@@ -559,9 +552,9 @@ func TestSignedRepositoryRefusesUnsignedDowngradeWithoutExplicitOverride(t *test
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		signaturePath := path + ".minisig"
+		signaturePath := path + ".sig"
 		if signed {
-			signature := minisign.SignWithComments(key, data, "timestamp:1787961600", "barn signed repository fixture")
+			signature := signTestManifest(t, key, data)
 			if err := os.WriteFile(signaturePath, signature, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -641,5 +634,46 @@ func TestManifestRegistryRejectsRetiredSingleRepositoryState(t *testing.T) {
 	}
 	if _, _, err := manager.Current(); err == nil || !strings.Contains(err.Error(), "unsupported manifest registry schema") {
 		t.Fatalf("retired manifest state accepted: %v", err)
+	}
+}
+
+func TestCustomHTTPSSignaturePolicy(t *testing.T) {
+	data, err := EmbeddedCatalogBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		status   int
+		body     string
+		unsigned bool
+	}{
+		{"missing", http.StatusNotFound, "", true},
+		{"no list permission", http.StatusForbidden, "", true},
+		{"unavailable", http.StatusServiceUnavailable, "", false},
+		{"empty", http.StatusOK, "", false},
+		{"oversized", http.StatusOK, strings.Repeat("x", MaxSignatureSize+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/catalog.json" {
+					_, _ = w.Write(data)
+					return
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			manager := ManifestManager{DataRoot: t.TempDir(), Repository: server.URL, AllowUnsigned: true, HTTPClient: server.Client()}
+			source := server.URL + "/catalog.json"
+			state, err := manager.Sync(t.Context(), source, false)
+			if (err == nil) != tc.unsigned || state.KeyID != "" {
+				t.Fatalf("custom HTTPS: %#v, %v", state, err)
+			}
+			manager.AllowUnsigned = false
+			if _, err := manager.Sync(t.Context(), source, true); err == nil {
+				t.Fatal("strict sync accepted an unverified catalog")
+			}
+		})
 	}
 }

@@ -45,6 +45,20 @@ barn_verify_sha256_manifest() {
   fi
 }
 
+# Print the SHA-256 manifest of an assembled release directory, in its 1.x format.
+barn_release_checksums() (
+  set -euo pipefail
+  cd "$1"
+  shopt -s dotglob nullglob
+  for file in *; do
+    case $file in checksums.txt|checksums.txt.sig) continue ;; esac
+    [[ -f $file && ! -L $file && $file =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || {
+      echo "invalid release asset: $file" >&2; exit 1;
+    }
+    shasum -a 256 -- "$file" || exit 1
+  done | LC_ALL=C sort
+)
+
 barn_file_mode() {
   if stat -c '%a' "$1" >/dev/null 2>&1; then
     stat -c '%a' "$1"

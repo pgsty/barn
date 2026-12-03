@@ -85,19 +85,29 @@ nFPM, and Syft at the pinned versions.
 
 ## Maintenance and release tools
 
-Catalog maintenance stays separate from the user-facing `barn repo` command.
-`tools/catalogexport` writes the exact catalog embedded in the current source;
-the destination may be relative or use `~/`, and must not exist. `tools/catalogsign`
-manages Minisign keys and signatures accepted by the runtime. Its password is
-read only from inherited `CATALOGSIGN_PASSWORD` (empty is allowed), never from a
-command-line argument. The operator signs locally and publishes the catalog
-and its detached signature. Keep both production Minisign private keys
-outside Git, CI, and the published image repository.
+The release owner signs the original bytes of `catalog.json` and `checksums.txt`
+with one ML-DSA-87 key. Use OpenSSL 3.5 or later with ML-DSA support on the signing
+machine. Keep the passphrase and an encrypted backup of the private key. Generate
+the key in a private directory outside the image repository and release artifacts.
+Copy only the public PEM to `internal/image/official-key.pem` before building Barn.
+
+```bash
+mkdir -p "$HOME/.config/barn/signing"
+(umask 077; set -C; openssl genpkey -algorithm ML-DSA-87 -aes-256-cbc > "$HOME/.config/barn/signing/official.pem")
+openssl pkey -in "$HOME/.config/barn/signing/official.pem" -pubout -out internal/image/official-key.pem
+```
+
+Generate the two catalog sidecars from the same bytes. `packaging/official-sign.sh`
+writes `catalog.json.sig` and verifies it against the public PEM. The legacy
+`tools/catalogsign` Make targets continue to produce `catalog.json.minisig`
+for installed 1.4 clients. The legacy tool reads its private key password from
+`CATALOGSIGN_PASSWORD`. `tools/catalogexport` exports the exact embedded bytes.
 
 `make catalog-check` (`tools/catalogcheck`) is the online pre-release gate.
 It activates each official mirror's signed catalog in a fresh temporary data
-root, requires exact agreement with the embedded catalog, and checks every
-stable artifact's HTTP availability and byte count. Formal native builds and
+root, compares it with the embedded catalog, and verifies the Barn 1.4.0
+Minisign sidecar against those same bytes. It also checks every stable
+artifact's HTTP availability and byte count. Formal native builds and
 the local/CI release paths run this before building release assets. Use
 `go run ./tools/catalogcheck -verify-bytes` to also stream and hash all stable
 artifacts from both mirrors without retaining downloads. If the catalog has
@@ -106,15 +116,23 @@ and repository source; never bypass the gate to ship removed image references.
 
 ```bash
 make catalog-export CATALOG_OUTPUT=./out/catalog.json
-make catalog-keygen CATALOG_KEY_DIR=/absolute/private CATALOG_KEY_NAME=barn-catalog-next
-make catalog-sign CATALOG_KEY=/absolute/private/barn-catalog-next.key CATALOG_FILE=/absolute/catalog.json
-make catalog-verify CATALOG_PUBLIC_KEY=/absolute/private/barn-catalog-next.pub CATALOG_FILE=/absolute/catalog.json
+./packaging/official-sign.sh sign /absolute/catalog.json "$HOME/.config/barn/signing/official.pem"
+make catalog-sign CATALOG_KEY=/absolute/private/legacy.key CATALOG_FILE=/absolute/catalog.json
 ```
 
-Catalog Minisign signatures are consumed by Barn and remain independent of
-application delivery. Application archives and packages are built by the tag
-workflow or the local release path and listed in `checksums.txt`; no separate
-application-release signing or provenance bundle is produced.
+For a CLI release, start with reviewed build output or a verified copy of the
+draft assets. `packaging/sign-release.sh` checks every asset against the draft
+manifest, then writes the final `release.json`, SHA-256 `checksums.txt` and
+`checksums.txt.sig` to a new directory. The draft records `signed: false`
+and the final metadata records `signed: true`. Upload the three files together.
+The publish command downloads the staged assets and verifies the signature,
+complete inventory and digests before making the draft public.
+
+```bash
+./packaging/sign-release.sh /absolute/release "$HOME/.config/barn/signing/official.pem" /absolute/signed
+gh release upload "$tag" /absolute/signed/{release.json,checksums.txt,checksums.txt.sig} --repo pgsty/barn --clobber
+make release-publish RELEASE_TAG="$tag"
+```
 
 The native macOS guest app is built on macOS 27 and attached to the ordinary
 Darwin arm64 archive before its SBOM/checksums are finalized. Formal releases
@@ -260,7 +278,7 @@ Publish the matching bilingual documentation after the application assets are pu
 Before tagging, require source CI to pass the release commit and a packaging
 snapshot to pass the latest packaging changes. Push `v<version>` to run the tag
 workflow. It verifies the final assets
-and creates a draft; inspect those assets, publish the draft, then verify
+and creates a draft. Sign the checksum manifest and use `make release-publish`, then verify
 anonymous downloads and the installer. Versions below 1.0.0 and versions
 with a prerelease suffix are GitHub pre-releases and need an explicit
 `BARN_VERSION`; stable releases are marked latest.

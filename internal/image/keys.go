@@ -1,24 +1,47 @@
 package image
 
-import "aead.dev/minisign"
-
-// Official catalogs are signed locally with the active Minisign key.
-// The standby is trusted for rotation by the same Barn release.
-var productionManifestKeys = mustPublicKeys(
-	// barn-catalog-active-20261126, key ID B848292042883667
-	"RWRnNohCIClIuE9mVPBzP0kn8cfo63nSJguTCsflMO73bjoFFkQOUGYf",
-	// barn-catalog-standby-20261126, key ID 3182E82817D2B25A
-	"RWRastIXKOiCMc1UxUx8h2/yT8VnKWtCJ2n13AbDclZtj8c0Hc2UYrXt",
+import (
+	"bytes"
+	"crypto/mldsa"
+	"crypto/sha512"
+	"crypto/x509"
+	_ "embed"
+	"encoding/pem"
+	"errors"
+	"fmt"
 )
 
-func mustPublicKeys(encoded ...string) []minisign.PublicKey {
-	keys := make([]minisign.PublicKey, 0, len(encoded))
-	for _, text := range encoded {
-		var key minisign.PublicKey
-		if err := key.UnmarshalText([]byte(text)); err != nil {
-			panic("embedded catalog public key is invalid: " + err.Error())
-		}
-		keys = append(keys, key)
+//go:embed official-key.pem
+var officialPublicKeyPEM []byte
+
+const catalogSignatureContext = "barn/catalog/v1"
+
+func (m ManifestManager) keys() ([]*mldsa.PublicKey, error) {
+	if m.Keys != nil {
+		return m.Keys, nil
 	}
-	return keys
+	block, rest := pem.Decode(officialPublicKeyPEM)
+	if block == nil || block.Type != "PUBLIC KEY" || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, catalogIntegrity("catalog_signature", errors.New("this build has no valid official ML-DSA-87 public key"))
+	}
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, catalogIntegrity("catalog_signature", err)
+	}
+	key, ok := parsed.(*mldsa.PublicKey)
+	if !ok || key.Parameters() != mldsa.MLDSA87() {
+		return nil, catalogIntegrity("catalog_signature", errors.New("official public key must be ML-DSA-87"))
+	}
+	return []*mldsa.PublicKey{key}, nil
+}
+
+// The short ID is for the 1.x cache and JSON output. Verification always uses the full key.
+func verifyManifest(keys []*mldsa.PublicKey, data, signature []byte) (string, error) {
+	for _, key := range keys {
+		if key.Parameters() == mldsa.MLDSA87() && mldsa.Verify(key, data, signature, &mldsa.Options{Context: catalogSignatureContext}) == nil {
+			digest := sha512.Sum384(key.Bytes())
+			return fmt.Sprintf("%X", digest[:8]), nil
+		}
+	}
+	return "", catalogIntegrity("catalog_signature", errors.New("official ML-DSA-87 catalog signature does not verify"))
 }

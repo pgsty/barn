@@ -70,10 +70,7 @@ jq -n \
     signed:false,attested:false}' >"${output}/release.json"
 chmod 0644 "${output}/release.json"
 
-(
-  cd "${output}"
-  shasum -a 256 barn_* barn.rb install.sh release.json | LC_ALL=C sort >checksums.txt
-)
+barn_release_checksums "${output}" >"${output}/checksums.txt"
 chmod 0644 "${output}/checksums.txt"
 [[ $(wc -l <"${output}/checksums.txt" | tr -d ' ') -eq 19 ]] || { printf 'unexpected final release asset count\n' >&2; exit 1; }
 printf 'assembled 19 checksummed release assets in %s\n' "${output}"

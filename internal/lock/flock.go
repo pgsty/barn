@@ -32,6 +32,20 @@ func Acquire(ctx context.Context, path string, shared bool) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return waitForLock(ctx, handle, path, shared)
+}
+
+// AcquireDirectory serializes writers on an existing directory without adding
+// a lock file to the contents they publish.
+func AcquireDirectory(ctx context.Context, path string) (*File, error) {
+	handle, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	return waitForLock(ctx, handle, path, false)
+}
+
+func waitForLock(ctx context.Context, handle *os.File, path string, shared bool) (*File, error) {
 	for {
 		held, err := tryLock(handle, path, shared)
 		if !errors.Is(err, ErrBusy) {
