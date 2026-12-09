@@ -295,3 +295,48 @@ func TestEnsureRejectsSymlinkedManagedRuntimeDirectory(t *testing.T) {
 		t.Fatalf("symlinked managed runtime directory %s was accepted", directory)
 	}
 }
+
+func TestDirectoryForRootAndListManagedNodeDirsAcrossBarnHomes(t *testing.T) {
+	root := shortRuntimeRoot(t)
+	t.Setenv("XDG_RUNTIME_DIR", root)
+	firstHome := filepath.Join(t.TempDir(), "barn-alpha")
+	secondHome := filepath.Join(t.TempDir(), "barn-beta")
+	t.Setenv("BARN_HOME", firstHome)
+
+	firstDir, err := DirectoryForRoot(firstHome, "meta", os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDir, err := DirectoryForRoot(secondHome, "node-1", os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Ensure(firstDir, os.Getuid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ensure(secondDir, os.Getuid()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Remove(firstDir)
+		_ = PruneEmptyParents(firstDir, os.Getuid())
+		_ = os.Remove(secondDir)
+		_ = PruneEmptyParents(secondDir, os.Getuid())
+	})
+
+	if !MatchesRootScope(firstDir, firstHome, "meta", os.Getuid()) || MatchesRootScope(firstDir, secondHome, "meta", os.Getuid()) {
+		t.Fatalf("MatchesRootScope misclassified %s", firstDir)
+	}
+	dirs, err := ListManagedNodeDirs(os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	haveFirst, haveSecond := false, false
+	for _, candidate := range dirs {
+		haveFirst = haveFirst || candidate == firstDir
+		haveSecond = haveSecond || candidate == secondDir
+	}
+	if !haveFirst || !haveSecond {
+		t.Fatalf("ListManagedNodeDirs = %v, missing %s or %s", dirs, firstDir, secondDir)
+	}
+}

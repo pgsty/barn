@@ -11,7 +11,7 @@ import (
 )
 
 func TestLifecycleParallelFlag(t *testing.T) {
-	for _, name := range []string{"up", "start", "stop", "restart", "reload", "recreate", "destroy", "purge"} {
+	for _, name := range []string{"up", "start", "stop", "restart", "reload", "recreate", "destroy", "purge", "nuke"} {
 		t.Run(name, func(t *testing.T) {
 			root := newRootCommand(&bytes.Buffer{}, &bytes.Buffer{})
 			command, _, err := root.Find([]string{name})
@@ -37,7 +37,7 @@ func TestLifecycleParallelFlag(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"plan", "status", "resize"} {
+	for _, name := range []string{"plan", "status", "ps", "resize"} {
 		command, _, err := newRootCommand(&bytes.Buffer{}, &bytes.Buffer{}).Find([]string{name})
 		if err != nil || command.Flags().Lookup("parallel") != nil {
 			t.Fatalf("%s unexpectedly accepts --parallel: %v", name, err)
@@ -48,7 +48,7 @@ func TestLifecycleParallelFlag(t *testing.T) {
 func TestLifecycleRejectsInvalidParallelBeforeChangingState(t *testing.T) {
 	dataRoot := filepath.Join(t.TempDir(), "absent")
 	t.Setenv("BARN_HOME", dataRoot)
-	for _, name := range []string{"up", "start", "stop", "restart", "reload", "recreate", "destroy", "purge"} {
+	for _, name := range []string{"up", "start", "stop", "restart", "reload", "recreate", "destroy", "purge", "nuke"} {
 		for _, value := range []string{"-1", "-32"} {
 			var stdout, stderr bytes.Buffer
 			code := run([]string{name, "--parallel=" + value, "--json"}, &stdout, &stderr)

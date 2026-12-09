@@ -271,3 +271,33 @@ func TestObserveProvesARootProcessIsNotQEMU(t *testing.T) {
 		t.Fatalf("PID 1 = %v, want Foreign", got)
 	}
 }
+
+func TestListUserProcessesFindsSpawnedChildWithVerifiedIdentity(t *testing.T) {
+	t.Parallel()
+	if _, err := ListUserProcesses(-1); err == nil {
+		t.Fatal("ListUserProcesses accepted negative UID")
+	}
+	pid, invocation := liveProcess(t, "125")
+	processes, err := ListUserProcesses(os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *LiveProcess
+	for index := range processes {
+		if index > 0 && processes[index-1].Identity.PID >= processes[index].Identity.PID {
+			t.Fatalf("processes are not strictly sorted by PID: %d >= %d", processes[index-1].Identity.PID, processes[index].Identity.PID)
+		}
+		if processes[index].Identity.PID == pid {
+			found = &processes[index]
+		}
+	}
+	if found == nil {
+		t.Fatalf("spawned child PID %d missing from ListUserProcesses", pid)
+	}
+	if len(found.Argv) != 2 || found.Argv[1] != "125" {
+		t.Fatalf("unexpected child argv: %#v", found.Argv)
+	}
+	if !MatchesLive(found.Identity, invocation) {
+		t.Fatalf("listed identity does not match live process: %#v", found.Identity)
+	}
+}

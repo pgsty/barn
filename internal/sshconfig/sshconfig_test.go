@@ -329,3 +329,40 @@ func TestRenderPlainAndInstallAcceptBracketDirectivePaths(t *testing.T) {
 		t.Fatal("Install accepted bracket glob character in Include home path")
 	}
 }
+
+func TestInspectLinuxFragmentReadsOwnerAndDoesNotCreateSSHDir(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	status, err := InspectLinuxFragment(home, "barn")
+	if err != nil || status.Installed {
+		t.Fatalf("absent InspectLinuxFragment = %#v, %v", status, err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".ssh")); !os.IsNotExist(err) {
+		t.Fatalf("InspectLinuxFragment created ~/.ssh: %v", err)
+	}
+
+	dataRoot := filepath.Join(t.TempDir(), "barn-lab")
+	entry := Entry{
+		Name: "barn", Node: "meta", Aliases: []string{"meta"},
+		User: "dba", Host: "127.0.0.1", Port: 2222,
+		Identity: filepath.Join(dataRoot, "keys", "id_ed25519"),
+		KnownHosts: filepath.Join(dataRoot, "keys", "known_hosts"),
+		HostKeyAlias: "barn-fixture-meta",
+	}
+	if _, err := InstallManyForRoot(home, dataRoot, []Entry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	status, err = InspectLinuxFragment(home, "barn")
+	if err != nil || !status.Installed || status.OwnerHome != dataRoot {
+		t.Fatalf("installed InspectLinuxFragment = %#v, %v", status, err)
+	}
+
+	// Legacy fragments without # barn:root still resolve OwnerHome from keys/id_ed25519.
+	if _, err := InstallMany(home, []Entry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	status, err = InspectLinuxFragment(home, "barn")
+	if err != nil || !status.Installed || status.OwnerHome != dataRoot {
+		t.Fatalf("legacy InspectLinuxFragment = %#v, %v", status, err)
+	}
+}

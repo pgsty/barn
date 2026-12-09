@@ -14,7 +14,7 @@ func TestCommandRunnersReturnOutcomesWithoutRenderingFailures(t *testing.T) {
 	runners := map[string]bool{
 		"runVersionCommand": true, "runNetworkStatus": true, "runNetworkInstall": true, "runNetworkUninstall": true,
 		"runSSH": true, "runProvision": true, "runPrivateCommand": true, "runLifecycleCommand": true,
-		"runPlanCommand": true, "runPurgeCommand": true, "runSSHConfig": true, "runHosts": true,
+		"runPlanCommand": true, "runPurgeCommand": true, "runPSCommand": true, "runNukeCommand": true, "runSSHConfig": true, "runHosts": true,
 		"runLogs": true, "runValidate": true, "runInit": true, "runDoctor": true, "runSetupCommand": true,
 		"runUpdateCatalog": true, "runImageUpdate": true, "runImageList": true, "runImageInfo": true,
 		"runImagePull": true, "runImagePrune": true, "runImageSync": true, "runImageReset": true,

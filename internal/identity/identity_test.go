@@ -43,6 +43,16 @@ func TestMACContract(t *testing.T) {
 	if _, err := MAC("10.10.10.10", "bogus"); err == nil {
 		t.Fatal("unknown NIC role unexpectedly accepted")
 	}
+	for _, encoded := range []string{mac, private, "02:50:0A:0A:0A:0A"} {
+		if ip, ok := AddressFromMAC(encoded); !ok || ip != "10.10.10.10" {
+			t.Fatalf("AddressFromMAC(%q) = %q, %v", encoded, ip, ok)
+		}
+	}
+	for _, foreign := range []string{"52:54:00:11:22:33", "02:99:0a:0a:0a:0a", "invalid"} {
+		if ip, ok := AddressFromMAC(foreign); ok {
+			t.Fatalf("AddressFromMAC(%q) unexpectedly matched %q", foreign, ip)
+		}
+	}
 }
 
 func TestIdentityRejectsEmptyParts(t *testing.T) {

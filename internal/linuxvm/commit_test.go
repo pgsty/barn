@@ -18,7 +18,7 @@ func commitFixture(t *testing.T, disks diskOps) (deploymentInfo, prepareOptions,
 	// privatePrepareConfig creates a fresh intent; rebuild it for the current
 	// owner before preparing or committing state.
 	var err error
-	config.Plan, err = buildPlan(config.Resolved, os.Getuid(), nil, nil)
+	config.Plan, err = buildPlanForRoot(canonicalOrClean(root), config.Resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
