@@ -7,6 +7,7 @@ import (
 	"os/user"
 	"path/filepath"
 
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/platform"
 )
 
@@ -47,6 +48,46 @@ func ResolveDataRoot() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return validateDataRoot(root, comparisonRoot, home)
+}
+
+// ResolveExplicitDataRoot validates an explicit Barn data root path using the
+// same symlink, broad-root, and legacy-layout checks as ResolveDataRoot,
+// without consulting BARN_HOME.
+func ResolveExplicitDataRoot(raw string) (string, error) {
+	if raw == "" {
+		return "", errors.New("barn data root is empty")
+	}
+	home, _ := os.UserHomeDir()
+	root, err := fsutil.UserPath(raw, "")
+	if err != nil {
+		return "", err
+	}
+	comparisonRoot, err := fsutil.CanonicalPath(root)
+	if err != nil {
+		return "", err
+	}
+	return validateDataRoot(root, comparisonRoot, home)
+}
+
+// DefaultUserDataRoot returns the canonical default ~/.barn path for the
+// current user regardless of BARN_HOME.
+func DefaultUserDataRoot() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		current, userErr := user.Current()
+		if userErr != nil || current.HomeDir == "" {
+			if err != nil {
+				return "", err
+			}
+			return "", errors.New("current user has no home directory")
+		}
+		home = current.HomeDir
+	}
+	return ResolveExplicitDataRoot(filepath.Join(home, ".barn"))
+}
+
+func validateDataRoot(root, comparisonRoot, home string) (string, error) {
 	forbidden := make([]string, 0, 2)
 	if home != "" {
 		forbidden = append(forbidden, canonicalIfExisting(home))

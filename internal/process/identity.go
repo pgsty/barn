@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"syscall"
 
 	"github.com/pgsty/barn/internal/qemu"
@@ -22,6 +23,60 @@ type Identity struct {
 	Executable string `json:"executable"`
 	Started    string `json:"started"`
 	ArgvHash   string `json:"argv_hash"`
+}
+
+// LiveProcess pairs a verified birth identity with the NUL-delimited argv
+// observed between two identical start-time reads.
+type LiveProcess struct {
+	Identity Identity
+	Argv     []string
+}
+
+// ListUserProcesses snapshots readable processes owned by uid, sorted by PID.
+// Processes that exit mid-read or whose arguments the kernel withholds are skipped.
+func ListUserProcesses(uid int) ([]LiveProcess, error) {
+	pids, err := userProcessPIDs(uid)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[int]struct{}, len(pids))
+	unique := make([]int, 0, len(pids))
+	for _, pid := range pids {
+		if pid <= 0 {
+			continue
+		}
+		if _, exists := seen[pid]; exists {
+			continue
+		}
+		seen[pid] = struct{}{}
+		unique = append(unique, pid)
+	}
+	sort.Ints(unique)
+	result := make([]LiveProcess, 0, len(unique))
+	for _, pid := range unique {
+		started, err := processStarted(pid)
+		if err != nil || !numericStartPattern.MatchString(started) {
+			continue
+		}
+		argv, err := processArgv(pid)
+		if err != nil || len(argv) == 0 || argv[0] == "" {
+			continue
+		}
+		confirmStarted, err := processStarted(pid)
+		if err != nil || confirmStarted != started {
+			continue
+		}
+		result = append(result, LiveProcess{
+			Identity: Identity{
+				PID:        pid,
+				Executable: argv[0],
+				Started:    started,
+				ArgvHash:   hashArgv(argv),
+			},
+			Argv: argv,
+		})
+	}
+	return result, nil
 }
 
 var numericStartPattern = regexp.MustCompile(`^(?:procstat:[0-9]+|kinfo:[0-9]+\.[0-9]{6})$`)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -28,9 +29,23 @@ func barnScope() string {
 
 const scopeHashDigits = 11
 
+// ScopeName returns the compact runtime directory name ("b" + 11 hex digits)
+// derived from one canonical Barn data root.
+func ScopeName(canonicalRoot string) string {
+	digest := sha256.Sum256([]byte(canonicalRoot))
+	return "b" + fmt.Sprintf("%x", digest[:scopeHashDigits/2+scopeHashDigits%2])[:scopeHashDigits]
+}
+
+func isCompactScopeName(name string) bool {
+	return len(name) == 1+scopeHashDigits && name[0] == 'b' && isLowerHex(name[1:])
+}
+
+func compactBaseForScope(root, scope string) string {
+	return filepath.Join(root, ScopeName(scope))
+}
+
 func compactBase(root string) string {
-	digest := sha256.Sum256([]byte(barnScope()))
-	return filepath.Join(root, "b"+fmt.Sprintf("%x", digest[:scopeHashDigits/2+scopeHashDigits%2])[:scopeHashDigits])
+	return compactBaseForScope(root, barnScope())
 }
 
 // scopedBase is the short namespace used below XDG_RUNTIME_DIR. Keep the uid
@@ -45,19 +60,6 @@ func fallbackRoot() string {
 		return "/private/tmp"
 	}
 	return "/tmp"
-}
-
-func fallbackBase(uid int) string {
-	_ = uid
-	return compactBase(fallbackRoot())
-}
-
-func xdgBase(uid int) (string, error) {
-	canonical, err := xdgRoot(uid)
-	if err != nil {
-		return "", err
-	}
-	return scopedBase(canonical, uid), nil
 }
 
 func xdgRoot(uid int) (string, error) {
@@ -106,7 +108,7 @@ func isScopedXDGBase(path, root string, uid int) bool {
 		return false
 	}
 	name := filepath.Base(path)
-	if len(name) == 1+scopeHashDigits && name[0] == 'b' && isLowerHex(name[1:]) {
+	if isCompactScopeName(name) {
 		return true
 	}
 	prefix := fmt.Sprintf("barn-%d-", uid)
@@ -134,10 +136,10 @@ func isManagedFallbackBase(path string, uid int) bool {
 		return false
 	}
 	name := filepath.Base(path)
-	if name == "barn-"+fmt.Sprint(uid) {
+	if isCompactScopeName(name) {
 		return true
 	}
-	if name == filepath.Base(fallbackBase(uid)) {
+	if name == "barn-"+fmt.Sprint(uid) {
 		return true
 	}
 	longPrefix := fmt.Sprintf("barn-%d-", uid)
@@ -167,14 +169,18 @@ func validateOwnedDirectory(path string, uid int) error {
 	return nil
 }
 
-func selectedBase(uid int) (string, error) {
+func selectedBaseForScope(scope string, uid int) (string, error) {
 	if uid < 0 {
 		return "", errors.New("runtime UID is invalid")
 	}
 	if os.Getenv("XDG_RUNTIME_DIR") != "" {
-		return xdgBase(uid)
+		canonical, err := xdgRoot(uid)
+		if err != nil {
+			return "", err
+		}
+		return compactBaseForScope(canonical, scope), nil
 	}
-	return fallbackBase(uid), nil
+	return compactBaseForScope(fallbackRoot(), scope), nil
 }
 
 func maxSocketPath() int {
@@ -184,10 +190,10 @@ func maxSocketPath() int {
 	return 107
 }
 
-// Directory returns the node's runtime location without creating it:
-// <scoped-base>/barn/<node>, where scoped-base is isolated by BARN_HOME.
-func Directory(node string, uid int) (string, error) {
-	base, err := selectedBase(uid)
+// DirectoryForRoot returns the node's runtime location for an explicit
+// canonical Barn data root without creating it.
+func DirectoryForRoot(canonicalRoot, node string, uid int) (string, error) {
+	base, err := selectedBaseForScope(canonicalRoot, uid)
 	if err != nil {
 		return "", err
 	}
@@ -196,6 +202,97 @@ func Directory(node string, uid int) (string, error) {
 		return "", err
 	}
 	return directory, nil
+}
+
+// Directory returns the node's runtime location without creating it:
+// <scoped-base>/barn/<node>, where scoped-base is isolated by BARN_HOME.
+func Directory(node string, uid int) (string, error) {
+	return DirectoryForRoot(barnScope(), node, uid)
+}
+
+// MatchesRootScope reports whether directory is a valid Barn runtime directory
+// inside a managed namespace matching canonicalRoot (or a legacy user-scoped base).
+func MatchesRootScope(directory, canonicalRoot, node string, uid int) bool {
+	if Validate(directory, node, uid) != nil {
+		return false
+	}
+	base := filepath.Dir(filepath.Dir(directory))
+	name := filepath.Base(base)
+	if !managedBase(base, uid) {
+		parent := filepath.Dir(base)
+		canonical, err := filepath.EvalSymlinks(parent)
+		if !isCompactScopeName(name) || err != nil || canonical != parent || validateOwnedDirectory(parent, uid) != nil {
+			return false
+		}
+	}
+	for _, path := range []string{base, filepath.Dir(directory), directory} {
+		if err := validateOwnedDirectory(path, uid); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	if isCompactScopeName(name) {
+		return canonicalRoot != "" && name == ScopeName(canonicalRoot)
+	}
+	return true
+}
+
+// ListManagedNodeDirs enumerates existing user-owned <base>/barn/<node>
+// runtime directories across XDG_RUNTIME_DIR (when active) and the /tmp fallback.
+func ListManagedNodeDirs(uid int) ([]string, error) {
+	if uid < 0 {
+		return nil, errors.New("runtime UID is invalid")
+	}
+	roots := []string{fallbackRoot()}
+	if xdg, err := xdgRoot(uid); err == nil && xdg != fallbackRoot() {
+		roots = append([]string{xdg}, roots...)
+	}
+	seen := make(map[string]struct{})
+	var result []string
+	for _, root := range roots {
+		entries, err := os.ReadDir(root)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			base := filepath.Join(root, entry.Name())
+			if !prunableBase(base, uid) {
+				continue
+			}
+			if validateOwnedDirectory(base, uid) != nil {
+				continue
+			}
+			barnDir := filepath.Join(base, "barn")
+			if validateOwnedDirectory(barnDir, uid) != nil {
+				continue
+			}
+			nodeEntries, err := os.ReadDir(barnDir)
+			if err != nil {
+				continue
+			}
+			for _, nodeEntry := range nodeEntries {
+				nodeName := nodeEntry.Name()
+				if !naming.ValidNodeName(nodeName) {
+					continue
+				}
+				nodeDir := filepath.Join(barnDir, nodeName)
+				if validateOwnedDirectory(nodeDir, uid) != nil {
+					continue
+				}
+				if Validate(nodeDir, nodeName, uid) != nil {
+					continue
+				}
+				if _, exists := seen[nodeDir]; !exists {
+					seen[nodeDir] = struct{}{}
+					result = append(result, nodeDir)
+				}
+			}
+		}
+	}
+	sort.Strings(result)
+	return result, nil
 }
 
 // Validate proves a persisted runtime path belongs to the node and keeps its

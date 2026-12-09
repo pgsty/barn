@@ -153,6 +153,10 @@ func (m Manager) destroy(ctx context.Context, check func(deploymentInfo, state.D
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment destroy lock")
 	}()
+	return m.destroyLocked(ctx, deploymentValue, check)
+}
+
+func (m Manager) destroyLocked(ctx context.Context, deploymentValue deploymentInfo, check func(deploymentInfo, state.DeploymentState) error) (_ Status, returnErr error) {
 	store := state.Store{Root: deploymentValue.Root}
 	deploymentState, err := store.ReadDeployment()
 	if err != nil {

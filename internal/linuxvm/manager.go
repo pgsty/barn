@@ -49,6 +49,7 @@ func (e *NetworkPreflightError) Error() string {
 }
 
 type Manager struct {
+	DataRoot            string
 	retryGuestSetup     bool
 	BarnVersion         string
 	OperationID         string
@@ -117,7 +118,7 @@ func (m Manager) readyTimeout(resolved spec.Resolved) (time.Duration, error) {
 }
 
 func (m Manager) openDeployment(create bool) (deploymentInfo, error) {
-	return openDeployment(create)
+	return openDeploymentForRoot(m.DataRoot, create)
 }
 
 func (m Manager) preflight(ctx context.Context, profile platform.Profile, resolved spec.Resolved) (networkBackend, error) {
@@ -128,8 +129,13 @@ func (m Manager) preflight(ctx context.Context, profile platform.Profile, resolv
 	if layoutErr != nil {
 		return networkBackend{}, &CapabilityError{Reason: layoutErr.Error()}
 	}
-	addresses := make([]string, 0, len(resolved.Nodes))
-	for _, node := range nodesWithoutCommittedState(resolved.Nodes) {
+	currentRoot := ""
+	if deploymentValue, rootErr := m.openDeployment(false); rootErr == nil {
+		currentRoot = deploymentValue.Root
+	}
+	uncommitted := nodesWithoutCommittedStateForRoot(currentRoot, resolved.Nodes)
+	addresses := make([]string, 0, len(uncommitted))
+	for _, node := range uncommitted {
 		addresses = append(addresses, node.Address)
 	}
 	request := netpreflight.Request{OS: profile.OS, Arch: profile.Arch, Purpose: netpreflight.Use, Layout: layout, Addresses: addresses}
@@ -138,6 +144,7 @@ func (m Manager) preflight(ctx context.Context, profile platform.Profile, resolv
 		report = m.networkPreflightFn(ctx, profile, request, m.runner())
 	} else {
 		report = netpreflight.Run(ctx, request, netpreflight.Probe{Runner: m.runner()})
+		AnnotateForeignAddressConflicts(ctx, currentRoot, addresses, &report)
 	}
 	if !report.Ready {
 		return networkBackend{}, &NetworkPreflightError{Report: report}
@@ -149,7 +156,11 @@ func (m Manager) preflight(ctx context.Context, profile platform.Profile, resolv
 }
 
 func (m Manager) imageDataRoot() (string, error) {
-	return state.ResolveDataRoot()
+	deploymentValue, err := m.openDeployment(false)
+	if err != nil {
+		return "", err
+	}
+	return deploymentValue.Root, nil
 }
 
 // ensureImageSession opens the local image catalog once per command so every

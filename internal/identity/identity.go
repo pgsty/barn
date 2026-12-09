@@ -43,6 +43,16 @@ func MAC(address, nic string) (string, error) {
 	return fmt.Sprintf("02:%02x:%02x:%02x:%02x:%02x", role, v4[0], v4[1], v4[2], v4[3]), nil
 }
 
+// AddressFromMAC recovers the fixed private IPv4 address encoded by MAC for a
+// management or private Barn NIC.
+func AddressFromMAC(value string) (string, bool) {
+	hw, err := net.ParseMAC(value)
+	if err != nil || len(hw) != 6 || hw[0] != 0x02 || (hw[1] != 0x4d && hw[1] != 0x50) {
+		return "", false
+	}
+	return net.IPv4(hw[2], hw[3], hw[4], hw[5]).String(), true
+}
+
 // DiskSerial returns a stable 20-character lowercase base32 serial derived
 // from the node and disk names, stable across recreates.
 func DiskSerial(node, disk string) (string, error) {

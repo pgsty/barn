@@ -298,15 +298,20 @@ inventory; validate always requires an inventory file.`,
 		{"resize", "Apply CPU/memory changes and grow root disks"},
 		{"recreate", "Destroy and recreate selected virtual machines"},
 		{"status", "Show deployment state"},
-		{"destroy", "Destroy the deployment, or remove selected nodes from it"},
 	} {
 		command := newLifecycleCommand(item.name, item.short, stdout, stderr)
 		command.GroupID = "lifecycle"
 		root.AddCommand(command)
 	}
+	ps := newPSCommand(stdout, stderr)
+	ps.GroupID = "lifecycle"
+	destroy := newLifecycleCommand("destroy", "Destroy the deployment, or remove selected nodes from it", stdout, stderr)
+	destroy.GroupID = "lifecycle"
 	purge := newPurgeCommand(stdout, stderr)
 	purge.GroupID = "lifecycle"
-	root.AddCommand(purge)
+	nuke := newNukeCommand(stdout, stderr)
+	nuke.GroupID = "lifecycle"
+	root.AddCommand(ps, destroy, purge, nuke)
 	ssh := remoteOperation(
 		"ssh [node] [-- command...]",
 		"Open SSH or run a command in a guest",

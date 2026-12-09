@@ -35,10 +35,16 @@ func (d deploymentInfo) EnsureNodeDir(name string) (string, error) {
 	return state.Store{Root: d.Root}.EnsureNodeDir(name)
 }
 
-// openDeployment resolves the deployment root; with create it also ensures
-// the root and lock directories exist.
-func openDeployment(create bool) (deploymentInfo, error) {
-	root, err := state.ResolveDataRoot()
+// openDeploymentForRoot resolves an explicit or environment-configured
+// deployment root; with create it also ensures the root directory exists.
+func openDeploymentForRoot(rawRoot string, create bool) (deploymentInfo, error) {
+	var root string
+	var err error
+	if rawRoot != "" {
+		root, err = state.ResolveExplicitDataRoot(rawRoot)
+	} else {
+		root, err = state.ResolveDataRoot()
+	}
 	if err != nil {
 		return deploymentInfo{}, err
 	}
@@ -276,17 +282,13 @@ func (m Manager) purgeResidualLocked(ctx context.Context) (_ int, returnErr erro
 	return len(deleted), nil
 }
 
-// DeploymentInUse refuses privileged network teardown while any recorded node
-// of the single deployment is provably live, ambiguously live, or unreadable,
-// or while the Barn data root cannot be resolved.
-func DeploymentInUse(ctx context.Context) error {
-	root, err := state.ResolveDataRoot()
-	if err != nil {
-		return fmt.Errorf("cannot verify whether a Barn deployment is active: %w", err)
-	}
+func deploymentInUseForRoot(ctx context.Context, root string, labelRoot bool) error {
 	store := state.Store{Root: root}
 	names, err := store.ListNodes()
 	if err != nil {
+		if labelRoot {
+			return fmt.Errorf("cannot inspect Barn deployment nodes in BARN_HOME=%s: %w", root, err)
+		}
 		return fmt.Errorf("cannot inspect Barn deployment nodes: %w", err)
 	}
 	nodesDir := filepath.Join(root, "nodes")
@@ -299,17 +301,37 @@ func DeploymentInUse(ctx context.Context) error {
 		}
 		node, readErr := store.ReadNode(name)
 		if readErr != nil {
+			if labelRoot {
+				return fmt.Errorf("cannot read node %s state in BARN_HOME=%s (%v); stop or repair that deployment before removing the network", name, root, readErr)
+			}
 			return fmt.Errorf("cannot read node %s state (%v); stop or repair the deployment before removing the network", name, readErr)
 		}
 		observation, auditErr := audit(ctx, node)
 		if auditErr != nil {
+			if labelRoot {
+				return fmt.Errorf("node %s runtime audit in BARN_HOME=%s is inconclusive (%v); stop that deployment first", name, root, auditErr)
+			}
 			return fmt.Errorf("node %s runtime audit is inconclusive (%v); stop the deployment first", name, auditErr)
 		}
 		if observation.Live {
+			if labelRoot {
+				return fmt.Errorf("node %s is running in BARN_HOME=%s; stop it or run barn nuke first", node.Node, root)
+			}
 			return fmt.Errorf("node %s is running; stop the deployment first", node.Node)
 		}
 	}
 	return nil
+}
+
+// DeploymentInUse refuses privileged network teardown while any recorded node
+// of the single deployment is provably live, ambiguously live, or unreadable,
+// or while the Barn data root cannot be resolved.
+func DeploymentInUse(ctx context.Context) error {
+	root, err := state.ResolveDataRoot()
+	if err != nil {
+		return fmt.Errorf("cannot verify whether a Barn deployment is active: %w", err)
+	}
+	return deploymentInUseForRoot(ctx, root, false)
 }
 
 // FilterRecordedAddresses drops addresses belonging to this deployment's own

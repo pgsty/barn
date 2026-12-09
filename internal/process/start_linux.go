@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 func processStarted(pid int) (string, error) {
@@ -59,4 +61,34 @@ func parseNULArgv(data []byte) ([]string, error) {
 		return nil, errors.New("process argv has no executable")
 	}
 	return argv, nil
+}
+
+func userProcessPIDs(uid int) ([]int, error) {
+	if uid < 0 {
+		return nil, errors.New("process UID must not be negative")
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, fmt.Errorf("list Linux user processes: %w", err)
+	}
+	pids := make([]int, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, convErr := strconv.Atoi(entry.Name())
+		if convErr != nil || pid <= 0 {
+			continue
+		}
+		info, statErr := os.Lstat(filepath.Join("/proc", entry.Name()))
+		if statErr != nil {
+			continue
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || int(stat.Uid) != uid {
+			continue
+		}
+		pids = append(pids, pid)
+	}
+	return pids, nil
 }

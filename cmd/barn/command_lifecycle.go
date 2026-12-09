@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
@@ -102,9 +103,13 @@ refreshes the SSH client configuration.`,
 	"status": {
 		long: `Show recorded applied state and live runtime identity for selected nodes.
 Status works outside the inventory directory. After an interrupted
-operation it first records which nodes are actually running.`,
-		example: `  barn status                  # show every node
+operation it first records which nodes are actually running.
+
+Pass -a or --all to inspect Linux deployments and running QEMU instances across
+every BARN_HOME owned by the current user (equivalent to barn ps).`,
+		example: `  barn status                  # show every node in the active BARN_HOME
   barn status meta             # show one node
+  barn status --all            # show Linux deployments across every BARN_HOME
   barn --json status           # stable machine-readable status`,
 	},
 	"destroy": {
@@ -164,6 +169,9 @@ func newLifecycleCommand(name, short string, stdout, stderr io.Writer) *cobra.Co
 	case "start", "restart":
 		command.Flags().BoolVarP(&options.NoWait, "no-wait", "n", false, "return once QEMU is running, without waiting for the guest to boot")
 		noFileCompletions(command, "no-wait")
+	case "status":
+		command.Flags().BoolVarP(&options.AllHomes, "all", "a", false, "list Linux deployments and running instances across every BARN_HOME (same as barn ps)")
+		noFileCompletions(command, "all")
 	case "recreate":
 		command.Flags().StringVarP(&options.ConfigPath, "file", "f", "", "desired inventory; defaults to the discovered inventory, then the applied state")
 		command.Flags().StringVarP(&options.Repository, "repo", "r", "", repositoryFlagHelp)
@@ -193,6 +201,16 @@ guests use slower QEMU TCG emulation. Up never replaces existing VM disks;
 use recreate to apply image or architecture changes to existing nodes.`
 	}
 	command.RunE = func(command *cobra.Command, nodes []string) error {
+		if name == "status" && options.AllHomes {
+			if len(nodes) != 0 {
+				return newUsageError(errors.New("--all lists every BARN_HOME and cannot be combined with node names"))
+			}
+			outcome, err := runPSCommand(command.Context(), false, stderr)
+			if err != nil {
+				return err
+			}
+			return collectCommandOutcome(command.Context(), outcome)
+		}
 		if lifecycleSupportsParallelism(name) {
 			parallelism, err := lifecycleParallelism(command)
 			if err != nil {

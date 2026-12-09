@@ -73,8 +73,14 @@ func validateResolved(value spec.Resolved) error {
 	return nil
 }
 
-func runtimePaths(node string, uid int) (state.RuntimePaths, error) {
-	directory, err := runtimepath.Directory(node, uid)
+func runtimePathsForRoot(canonicalRoot, node string, uid int) (state.RuntimePaths, error) {
+	var directory string
+	var err error
+	if canonicalRoot != "" {
+		directory, err = runtimepath.DirectoryForRoot(canonicalRoot, node, uid)
+	} else {
+		directory, err = runtimepath.Directory(node, uid)
+	}
 	if err != nil {
 		return state.RuntimePaths{}, err
 	}
@@ -84,6 +90,10 @@ func runtimePaths(node string, uid int) (state.RuntimePaths, error) {
 // buildPlan derives the deterministic per-node intent. knownUUIDs preserves the
 // VM UUIDs of nodes that already have committed state.
 func buildPlan(resolved spec.Resolved, ownerUID int, knownUUIDs map[string]string, source uuidSource) (deploymentPlan, error) {
+	return buildPlanForRoot("", resolved, ownerUID, knownUUIDs, source)
+}
+
+func buildPlanForRoot(canonicalRoot string, resolved spec.Resolved, ownerUID int, knownUUIDs map[string]string, source uuidSource) (deploymentPlan, error) {
 	if err := validateResolved(resolved); err != nil {
 		return deploymentPlan{}, err
 	}
@@ -114,7 +124,7 @@ func buildPlan(resolved spec.Resolved, ownerUID int, knownUUIDs map[string]strin
 		if err != nil {
 			return deploymentPlan{}, err
 		}
-		runtimeValue, err := runtimePaths(node.Name, ownerUID)
+		runtimeValue, err := runtimePathsForRoot(canonicalRoot, node.Name, ownerUID)
 		if err != nil {
 			return deploymentPlan{}, fmt.Errorf("node %s runtime path: %w", node.Name, err)
 		}

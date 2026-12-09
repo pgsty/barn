@@ -26,3 +26,20 @@ func processArgv(pid int) ([]string, error) {
 	}
 	return parseDarwinProcArgs(data)
 }
+
+func userProcessPIDs(uid int) ([]int, error) {
+	if uid < 0 {
+		return nil, errors.New("process UID must not be negative")
+	}
+	entries, err := unix.SysctlKinfoProcSlice("kern.proc.uid", uid)
+	if err != nil {
+		return nil, fmt.Errorf("list Darwin user processes: %w", err)
+	}
+	pids := make([]int, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Proc.P_pid > 0 {
+			pids = append(pids, int(entry.Proc.P_pid))
+		}
+	}
+	return pids, nil
+}

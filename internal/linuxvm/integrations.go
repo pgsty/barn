@@ -159,7 +159,7 @@ func (m Manager) InstallSSHConfig(ctx context.Context, name, home string) (sshco
 	if err != nil {
 		return sshconfig.Result{}, err
 	}
-	return sshconfig.InstallMany(home, sshConfigEntries(name, deploymentState, nodes, identityFile, knownHosts))
+	return sshconfig.InstallManyForRoot(home, deploymentValue.Root, sshConfigEntries(name, deploymentState, nodes, identityFile, knownHosts))
 }
 
 func (m Manager) RemoveSSHConfig(name, home string) (sshconfig.Result, error) {

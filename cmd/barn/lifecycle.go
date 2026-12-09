@@ -44,6 +44,7 @@ type lifecycleOptions struct {
 	ConfigPath       string
 	Repository       string
 	Mirror           bool
+	AllHomes         bool
 }
 
 type persistentDeleteError struct{ err error }
@@ -626,6 +627,11 @@ func runPrivateCommand(parent context.Context, command string, resolved spec.Res
 		return handleCancelledLifecycle(parent, progressItem, manager, command, source, nodes, retryOptions, status, err, stderr)
 	}
 	progressItem.Stop(err)
+	if (command == "purge" || command == "destroy" && options.Purge) && err == nil {
+		removeCurrentBarnHome(parent, stderr)
+	} else if command != "status" && (err == nil || command != "destroy") {
+		registerCurrentBarnHome(parent, command, source, stderr)
+	}
 	if err != nil {
 		return lifecycleFailureOutcome(command, operationID, source, options, retryOptions, status, reconciledSSHConfig, warnings, err)
 	}
@@ -791,6 +797,7 @@ func runPurgeCommand(parent context.Context, ask bool, parallelism *int, stderr 
 	if purgeErr != nil {
 		return commandOutcome{}, newCommandError(exitRuntime, purgeErr)
 	}
+	removeCurrentBarnHome(parent, stderr)
 	status := linuxvm.Status{Message: fmt.Sprintf("purged residual deployment data and %d persistent data disk(s); image cache and host network remain installed", residual.DeletedDisks)}
 	result := lifecycleResult{Status: status, SSHConfig: &residual.SSHConfig}
 	if residual.SSHError != nil {

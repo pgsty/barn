@@ -85,6 +85,16 @@ var (
 	macMarks   = marks{"# barn-mac:begin", "# barn-mac:end", "# barn-mac:include"}
 )
 
+const linuxRootPrefix = "# barn:root "
+
+// LinuxFragmentStatus reports read-only ownership metadata for a Linux SSH
+// configuration fragment without creating ~/.ssh.
+type LinuxFragmentStatus struct {
+	Installed bool   `json:"installed"`
+	Fragment  string `json:"fragment,omitempty"`
+	OwnerHome string `json:"owner_home,omitempty"`
+}
+
 func renderStanzas(entries []Entry, includePrefix bool) (string, error) {
 	var output strings.Builder
 	for index, entry := range entries {
@@ -118,12 +128,19 @@ func renderStanzas(entries []Entry, includePrefix bool) (string, error) {
 	return output.String(), nil
 }
 
-func render(entries []Entry) (string, error) {
+func render(root string, entries []Entry) (string, error) {
+	if root != "" && !safeOpenSSHDirectivePath(root) {
+		return "", errors.New("SSH data root is not a safe absolute path")
+	}
 	body, err := renderStanzas(entries, true)
 	if err != nil {
 		return "", err
 	}
-	return linuxMarks.begin + "\n" + body + linuxMarks.end + "\n", nil
+	header := linuxMarks.begin + "\n"
+	if root != "" {
+		header += linuxRootPrefix + root + "\n"
+	}
+	return header + body + linuxMarks.end + "\n", nil
 }
 
 // RenderPlain formats standalone OpenSSH Host stanzas for display without
@@ -275,6 +292,12 @@ func markerOwned(data []byte, m marks) bool {
 // InstallMany atomically publishes one marker-owned fragment containing every
 // node of the deployment and one marker-owned Include in the user's config.
 func InstallMany(home string, entries []Entry) (Result, error) {
+	return InstallManyForRoot(home, "", entries)
+}
+
+// InstallManyForRoot acts like InstallMany while recording the canonical
+// BARN_HOME that owns the rendered fragment.
+func InstallManyForRoot(home, root string, entries []Entry) (Result, error) {
 	if len(entries) == 0 {
 		return Result{}, errors.New("SSH config install requires at least one entry")
 	}
@@ -292,11 +315,62 @@ func InstallMany(home string, entries []Entry) (Result, error) {
 		}
 		seenNodes[candidate.Node] = struct{}{}
 	}
-	content, err := render(entries)
+	content, err := render(root, entries)
 	if err != nil {
 		return Result{}, err
 	}
 	return install(home, entry.Name, content, linuxMarks, nil)
+}
+
+// InspectLinuxFragment inspects ~/.ssh/<name>_config read-only without
+// creating ~/.ssh or modifying any file.
+func InspectLinuxFragment(home, name string) (LinuxFragmentStatus, error) {
+	if !namePattern.MatchString(name) {
+		return LinuxFragmentStatus{}, errors.New("SSH fragment name is invalid")
+	}
+	if home == "" || !filepath.IsAbs(home) {
+		return LinuxFragmentStatus{}, errors.New("SSH integration home must be absolute")
+	}
+	resolvedHome := home
+	if evaluated, err := filepath.EvalSymlinks(home); err == nil {
+		resolvedHome = evaluated
+	}
+	sshDir := filepath.Join(resolvedHome, ".ssh")
+	if evaluated, err := filepath.EvalSymlinks(sshDir); err == nil {
+		sshDir = evaluated
+	}
+	fragment := filepath.Join(sshDir, name+"_config")
+	data, exists, err := readOptionalRegular(fragment)
+	if err != nil || !exists {
+		return LinuxFragmentStatus{Installed: false, Fragment: fragment}, err
+	}
+	if !markerOwned(data, linuxMarks) {
+		return LinuxFragmentStatus{Installed: false, Fragment: fragment}, nil
+	}
+	owner := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, linuxRootPrefix) {
+			candidate := strings.TrimSpace(strings.TrimPrefix(line, linuxRootPrefix))
+			if filepath.IsAbs(candidate) {
+				owner = candidate
+				break
+			}
+		}
+	}
+	if owner == "" {
+		for _, line := range strings.Split(string(data), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if !strings.HasPrefix(trimmed, "IdentityFile ") {
+				continue
+			}
+			raw := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "IdentityFile ")), `"`)
+			if filepath.IsAbs(raw) && filepath.Base(filepath.Dir(raw)) == "keys" {
+				owner = filepath.Dir(filepath.Dir(raw))
+				break
+			}
+		}
+	}
+	return LinuxFragmentStatus{Installed: true, Fragment: fragment, OwnerHome: owner}, nil
 }
 
 // install publishes content as the named fragment and one Include block.

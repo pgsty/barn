@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/network/portalloc"
 	"github.com/pgsty/barn/internal/platform"
@@ -17,18 +18,30 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-// nodesWithoutCommittedState filters to the nodes that have no committed
-// state yet — the only ones whose fixed addresses must still be silent. A
-// node this deployment already runs would otherwise probe as a conflict.
-func nodesWithoutCommittedState(nodes []spec.Node) []spec.Node {
-	root, err := state.ResolveDataRoot()
-	if err != nil {
-		return nodes
+func (m Manager) nodesWithoutCommittedState(nodes []spec.Node) []spec.Node {
+	root := ""
+	if deploymentValue, err := m.openDeployment(false); err == nil {
+		root = deploymentValue.Root
+	}
+	return nodesWithoutCommittedStateForRoot(root, nodes)
+}
+
+// nodesWithoutCommittedStateForRoot filters to the nodes that are not already
+// actively running in root — the only ones whose fixed addresses must still be
+// silent before boot. A stopped node in root must still detect if another
+// BARN_HOME took its private address while it was stopped.
+func nodesWithoutCommittedStateForRoot(root string, nodes []spec.Node) []spec.Node {
+	if root == "" {
+		var err error
+		root, err = state.ResolveDataRoot()
+		if err != nil {
+			return nodes
+		}
 	}
 	store := state.Store{Root: root}
 	result := make([]spec.Node, 0, len(nodes))
 	for _, node := range nodes {
-		if _, readErr := store.ReadNode(node.Name); readErr == nil {
+		if recorded, readErr := store.ReadNode(node.Name); readErr == nil && (recorded.Phase == state.Running || recorded.Phase == state.Starting || recorded.Phase == state.Stopping) {
 			continue
 		}
 		result = append(result, node)
@@ -254,6 +267,29 @@ func ensureSSHAddressesUnused(nodes []spec.Node) error {
 func (m Manager) ensureSSHAddressesUnused(nodes []spec.Node) error {
 	if m.dialSSHAddressFn != nil {
 		return ensureSSHAddressesUnusedWithDial(nodes, m.dialSSHAddressFn)
+	}
+	currentRoot := ""
+	if deploymentValue, err := m.openDeployment(false); err == nil {
+		currentRoot = deploymentValue.Root
+	}
+	if len(nodes) > 0 {
+		owners := ActiveForeignAddresses(context.Background(), currentRoot)
+		for _, node := range nodes {
+			if owner, exists := owners[node.Address]; exists {
+				actor := "running Barn node"
+				fix := fmt.Sprintf("BARN_HOME=%s barn stop %s, or barn nuke", fsutil.ShellQuote(owner.Root), owner.Node)
+				if owner.Orphaned {
+					actor = "orphaned Barn node"
+					fix = "barn nuke"
+				}
+				pidPart := ""
+				if owner.PID > 0 {
+					pidPart = fmt.Sprintf(" (pid %d)", owner.PID)
+				}
+				return failure.New(failure.Resource, fmt.Errorf("%s for node %s is in use by %s %s%s in BARN_HOME=%s",
+					node.Address, node.Name, actor, owner.Node, pidPart, owner.Root)).Then(fix)
+			}
+		}
 	}
 	return ensureSSHAddressesUnused(nodes)
 }

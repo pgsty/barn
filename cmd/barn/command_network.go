@@ -17,6 +17,7 @@ import (
 	netpreflight "github.com/pgsty/barn/internal/network/preflight"
 	"github.com/pgsty/barn/internal/network/subnet"
 	setuphost "github.com/pgsty/barn/internal/setup"
+	"github.com/pgsty/barn/internal/state"
 	"github.com/spf13/cobra"
 )
 
@@ -171,6 +172,8 @@ func runNetworkInstall(parent context.Context, options networkInstallOptions, st
 	addresses := linuxvm.FilterRecordedAddresses(layout.StaticAddresses())
 	preflightProgress := startProgress(ctx, stderr, "Checking the Barn network plan")
 	preflightReport := netpreflight.Run(ctx, netpreflight.Request{OS: runtime.GOOS, Arch: runtime.GOARCH, Purpose: netpreflight.Install, Layout: layout, Addresses: addresses}, netpreflight.Probe{Runner: baseRunner})
+	currentRoot, _ := state.ResolveDataRoot()
+	linuxvm.AnnotateForeignAddressConflicts(ctx, currentRoot, addresses, &preflightReport)
 	preflightProgress.Stop(nil)
 	if errors.Is(parent.Err(), context.Canceled) {
 		return commandOutcome{}, ErrCancelled
@@ -190,7 +193,7 @@ func runNetworkInstall(parent context.Context, options networkInstallOptions, st
 	}
 	return runNetworkMutation(ctx, parent, baseRunner, "install", options.Apply, nextSuffix, stderr, func(rootRunner execx.Runner, apply, warn bool, next string) (commandOutcome, bool, error) {
 		if runtime.GOOS == "darwin" {
-			executor := darwinnet.Executor{User: baseRunner, Root: rootRunner, InUse: linuxvm.DeploymentInUse}
+			executor := darwinnet.Executor{User: baseRunner, Root: rootRunner, InUse: linuxvm.GlobalDeploymentInUse}
 			return networkStep(ctx, parent, stderr, "install", apply, func(reporter activity.Reporter) (commandOutcome, bool, error) {
 				executor.Progress = reporter
 				report, err := installDarwinNetwork(ctx, executor, options.Archive, options.InterfaceID, runtime.GOARCH, vmnetMode, layout.CIDR(), apply)
@@ -203,7 +206,7 @@ func runNetworkInstall(parent context.Context, options networkInstallOptions, st
 		executor := linuxnet.Executor{
 			User:         baseRunner,
 			Root:         rootRunner,
-			InUse:        linuxvm.DeploymentInUse,
+			InUse:        linuxvm.GlobalDeploymentInUse,
 			VerifyAttach: linuxvm.BridgeAttachVerifier(baseRunner, nil),
 		}
 		linuxConfig, configErr := linuxnet.ConfigForCIDR(layout.CIDR())
@@ -230,7 +233,7 @@ func runNetworkUninstall(parent context.Context, apply bool, stderr io.Writer) (
 	defer cancel()
 	return runNetworkMutation(ctx, parent, baseRunner, "uninstall", apply, "", stderr, func(rootRunner execx.Runner, doApply, warn bool, next string) (commandOutcome, bool, error) {
 		if runtime.GOOS == "darwin" {
-			executor := darwinnet.Executor{User: baseRunner, Root: rootRunner, InUse: linuxvm.DeploymentInUse}
+			executor := darwinnet.Executor{User: baseRunner, Root: rootRunner, InUse: linuxvm.GlobalDeploymentInUse}
 			return networkStep(ctx, parent, stderr, "uninstall", doApply, func(reporter activity.Reporter) (commandOutcome, bool, error) {
 				executor.Progress = reporter
 				report, err := executor.Uninstall(ctx, doApply)
@@ -243,7 +246,7 @@ func runNetworkUninstall(parent context.Context, apply bool, stderr io.Writer) (
 		executor := linuxnet.Executor{
 			User:         baseRunner,
 			Root:         rootRunner,
-			InUse:        linuxvm.DeploymentInUse,
+			InUse:        linuxvm.GlobalDeploymentInUse,
 			VerifyAttach: linuxvm.BridgeAttachVerifier(baseRunner, nil),
 		}
 		return networkStep(ctx, parent, stderr, "uninstall", doApply, func(reporter activity.Reporter) (commandOutcome, bool, error) {

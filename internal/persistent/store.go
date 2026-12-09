@@ -372,7 +372,12 @@ func removeFinderMetadata(directory string) error {
 
 // Inventory performs a complete fail-closed walk of the retained-disk store.
 // An unexpected entry anywhere in the tree makes the whole store unusable.
-func Inventory(deploymentRoot string) ([]Record, error) {
+func Inventory(deploymentRoot string) ([]Record, error) { return inventory(deploymentRoot, true) }
+
+// Inspect inventories retained disks without replaying a pending move.
+func Inspect(deploymentRoot string) ([]Record, error) { return inventory(deploymentRoot, false) }
+
+func inventory(deploymentRoot string, recoverMoves bool) ([]Record, error) {
 	root := rootPath(deploymentRoot)
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -421,12 +426,14 @@ func Inventory(deploymentRoot string) ([]Record, error) {
 				return nil, err
 			}
 			diskCount++
-			recovered, recoverErr := recoverPending(deploymentRoot, diskDir, nodeDir)
-			if recoverErr != nil {
-				return nil, recoverErr
-			}
-			if recovered {
-				continue
+			if recoverMoves {
+				recovered, recoverErr := recoverPending(deploymentRoot, diskDir, nodeDir)
+				if recoverErr != nil {
+					return nil, recoverErr
+				}
+				if recovered {
+					continue
+				}
 			}
 			entries, err := os.ReadDir(diskDir)
 			if err != nil {

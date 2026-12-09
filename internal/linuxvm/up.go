@@ -74,7 +74,7 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 	if err := validatePrivatePersistentDesired(deploymentValue, requested); err != nil {
 		return Status{}, err
 	}
-	if err := m.ensureSSHAddressesUnused(nodesWithoutCommittedState(resolvedNodeSelection(requested, selected).Nodes)); err != nil {
+	if err := m.ensureSSHAddressesUnused(m.nodesWithoutCommittedState(resolvedNodeSelection(requested, selected).Nodes)); err != nil {
 		return Status{}, err
 	}
 	// Only nodes the deployment already records can stop; a selected node
@@ -240,7 +240,7 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 	requested = upPlan.requested
 	createNodes := upPlan.createNodes
 
-	if err := m.ensureSSHAddressesUnused(nodesWithoutCommittedState(selectedRequested.Nodes)); err != nil {
+	if err := m.ensureSSHAddressesUnused(m.nodesWithoutCommittedState(selectedRequested.Nodes)); err != nil {
 		return Status{}, err
 	}
 	runtime, err := selectRuntime(hostProfile, upPlan.runtimeRequested)
@@ -332,7 +332,7 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 			return Status{}, err
 		}
 	}
-	plan, err := buildPlan(resolved, os.Getuid(), knownUUIDs, nil)
+	plan, err := buildPlanForRoot(canonicalOrClean(deploymentValue.Root), resolved, os.Getuid(), knownUUIDs, nil)
 	if err != nil {
 		return Status{}, err
 	}
