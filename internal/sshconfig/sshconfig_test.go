@@ -345,8 +345,8 @@ func TestInspectLinuxFragmentReadsOwnerAndDoesNotCreateSSHDir(t *testing.T) {
 	entry := Entry{
 		Name: "barn", Node: "meta", Aliases: []string{"meta"},
 		User: "dba", Host: "127.0.0.1", Port: 2222,
-		Identity: filepath.Join(dataRoot, "keys", "id_ed25519"),
-		KnownHosts: filepath.Join(dataRoot, "keys", "known_hosts"),
+		Identity:     filepath.Join(dataRoot, "keys", "id_ed25519"),
+		KnownHosts:   filepath.Join(dataRoot, "keys", "known_hosts"),
 		HostKeyAlias: "barn-fixture-meta",
 	}
 	if _, err := InstallManyForRoot(home, dataRoot, []Entry{entry}); err != nil {

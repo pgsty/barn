@@ -166,16 +166,16 @@ func TestPSAndNukeAcrossMultipleBarnHomesPreserveMacAndImages(t *testing.T) {
 	if _, err := sshconfig.InstallManyForRoot(userHome, defaultHome, []sshconfig.Entry{{
 		Name: "barn", Node: "meta", Aliases: []string{"meta"},
 		User: "dba", Host: "127.0.0.1", Port: 2222,
-		Identity: filepath.Join(defaultHome, "keys", "id_ed25519"),
-		KnownHosts: filepath.Join(defaultHome, "keys", "known_hosts"),
+		Identity:     filepath.Join(defaultHome, "keys", "id_ed25519"),
+		KnownHosts:   filepath.Join(defaultHome, "keys", "known_hosts"),
 		HostKeyAlias: "barn-meta",
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sshconfig.InstallMac(userHome, filepath.Join(defaultHome, "mac"), []sshconfig.MacEntry{{
 		Name: "mac1", User: "admin", Host: "192.168.64.2",
-		Identity: filepath.Join(defaultHome, "mac", "id_ed25519"),
-		KnownHosts: filepath.Join(defaultHome, "mac", "known_hosts"),
+		Identity:     filepath.Join(defaultHome, "mac", "id_ed25519"),
+		KnownHosts:   filepath.Join(defaultHome, "mac", "known_hosts"),
 		HostKeyAlias: "barn-mac-1",
 	}}, true); err != nil {
 		t.Fatal(err)
