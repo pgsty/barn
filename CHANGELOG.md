@@ -4,6 +4,21 @@ Notable user-visible changes.
 
 ## Unreleased
 
+## 1.6.0 — 2026-12-09
+
+- Add `barn ps` (and `barn status -a` / `--all`) to list Linux deployments,
+  running QEMU instances, residual persistent disks, orphaned Barn Linux QEMU
+  processes, and active user integrations across every `BARN_HOME`.
+- Add `barn nuke` to immediately power off and remove all Linux deployments,
+  persistent data disks, keys, orphaned Barn Linux QEMU processes,
+  `~/.ssh/barn_config`, and `barn time auto` across every `BARN_HOME`, while
+  preserving image caches, Mac virtual machines, and the host network (`--ask`
+  reviews the global scope first). Cleanup checks the confirmed directory, disk
+  and process identities again under the deployment lock. When the top-level
+  state file is missing, Barn can recover nodes from their committed records.
+- Name the conflicting `BARN_HOME`, node, and PID when `barn up` or
+  `barn network install` finds a private IP in use by another `BARN_HOME`, and
+  check all `BARN_HOME` deployments before `barn network uninstall`.
 - Build Barn with Go 1.27.5 and package it with GoReleaser 2.20.5.
 - Update Minisign to 0.4.0, go-diskfs to 1.9.5, `golang.org/x/crypto` to
   0.60.0, `golang.org/x/net` to 0.64.0, LZ4 to 4.1.35, and XZ to 0.5.18.
