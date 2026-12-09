@@ -50,7 +50,7 @@ Continue independent work and state exactly which features remain unavailable.
 
 ## Development loop
 
-Use Go 1.27.4. To reproduce the version stamp on the `v1.5.0` checkout, run
+Use Go 1.27.5. To reproduce the version stamp on the `v1.5.0` checkout, run
 `BARN_VERSION=1.5.0 make build`. Unstamped development builds report
 `dev`; formal release versions come from the Git tag.
 

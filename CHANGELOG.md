@@ -2,6 +2,12 @@
 
 Notable user-visible changes.
 
+## Unreleased
+
+- Build Barn with Go 1.27.5 and package it with GoReleaser 2.20.5.
+- Update Minisign to 0.4.0, go-diskfs to 1.9.5, `golang.org/x/crypto` to
+  0.60.0, `golang.org/x/net` to 0.64.0, LZ4 to 4.1.35, and XZ to 0.5.18.
+
 ## 1.5.0 — 2026-12-03
 
 - Verify official catalogs with a detached ML-DSA-87 signature. The same schema 3
