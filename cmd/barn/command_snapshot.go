@@ -74,18 +74,20 @@ and base images. Purge and nuke also remove snapshots.`,
 			c.Flags().BoolVar(&opts.All, "all", false, "check every saved snapshot and report each result")
 			noFileCompletions(c, "all")
 		}
-		if opts.Action == "restore" || opts.Action == "delete" || opts.Action == "quarantine" {
+		destructive := opts.Action == "restore" || opts.Action == "delete" || opts.Action == "quarantine"
+		if opts.Action == "save" || destructive {
+			c.Flags().BoolVarP(&opts.DryRun, "dry-run", "d", false, "check the operation without writing or stopping VMs")
+			noFileCompletions(c, "dry-run")
+		}
+		if destructive {
 			c.Flags().BoolVarP(&yes, "yes", "y", false, "confirm this destructive operation without prompting")
+			c.MarkFlagsMutuallyExclusive("dry-run", "yes")
 			c.Flags().StringVar(&opts.ExpectPlan, "expect-plan", "", "require the plan hash from a previous --dry-run")
 			noFileCompletions(c, "yes", "expect-plan")
 		}
 		if opts.Action == "restore" {
 			c.Flags().BoolVar(&opts.RestorePersistent, "restore-persistent", false, "also confirm overwriting all attached persistent disks")
 			noFileCompletions(c, "restore-persistent")
-		}
-		if opts.Action != "list" && opts.Action != "show" && opts.Action != "verify" {
-			c.Flags().BoolVar(&opts.DryRun, "dry-run", false, "check the operation without writing or stopping VMs")
-			noFileCompletions(c, "dry-run")
 		}
 		c.RunE = func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
