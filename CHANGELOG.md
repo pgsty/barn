@@ -27,6 +27,8 @@ Notable user-visible changes.
 - Check disk alignment, mount paths, network conflicts and QEMU devices before
   replacing a VM. Preserve existing guest SSH files and other deployments'
   SSH aliases. Recheck networking and shared mounts on `up`.
+- Boot from disk without requiring the optional iPXE network ROM. This also
+  lets the bridge installation test run on minimal QEMU hosts.
 - Keep plans, selected resizes and additive deployments consistent with
   committed VM identities and images. Stop destructive commands if the
   reviewed deployment changes before confirmation.

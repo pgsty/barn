@@ -98,6 +98,32 @@ type Invocation struct {
 	InheritedFiles []InheritedFile `json:"inherited_files,omitempty"`
 }
 
+// WithoutNetworkROM disables the unused PXE option ROM on Barn's NICs.
+// Minimal QEMU installations may omit efi-virtio.rom entirely. Only rewrite
+// the exact unconfigured device form so replaying an invocation is idempotent
+// and the recorded argv of an already running process stays unchanged.
+func (inv Invocation) WithoutNetworkROM() Invocation {
+	changed := false
+	for i, arg := range inv.Args {
+		if i == 0 || inv.Args[i-1] != "-device" {
+			continue
+		}
+		model, mac, ok := strings.Cut(arg, ",mac=")
+		if !ok || (model != "virtio-net-pci,netdev=mgmt" && model != "virtio-net-pci,netdev=private") {
+			continue
+		}
+		if _, err := net.ParseMAC(mac); err != nil {
+			continue
+		}
+		if !changed {
+			inv.Args = slices.Clone(inv.Args)
+			changed = true
+		}
+		inv.Args[i] = arg + ",romfile="
+	}
+	return inv
+}
+
 // TimeSocket shares the private runtime directory and the QMP path budget.
 func TimeSocket(qmp string) string {
 	return filepath.Join(filepath.Dir(qmp), "clk.sock")
@@ -766,5 +792,5 @@ func Build(config Config) (Invocation, error) {
 	if err != nil {
 		return Invocation{}, err
 	}
-	return inv.WithTimeChannel(config.QMP)
+	return inv.WithoutNetworkROM().WithTimeChannel(config.QMP)
 }

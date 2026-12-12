@@ -90,14 +90,14 @@ func verifyLinuxBridgeAttach(ctx context.Context, runner execx.Runner, lookPath 
 		return err
 	}
 	name := "barn-network-smoke"
-	invocation := qemu.Invocation{Binary: qemuPath, Args: []string{
+	invocation := (qemu.Invocation{Binary: qemuPath, Args: []string{
 		"-name", name, "-uuid", uuid, "-machine", profile.Machine,
 		"-accel", profile.Accelerator, "-cpu", profile.CPU, "-m", "128",
 		"-display", "none", "-nodefaults", "-no-user-config", "-S",
 		"-qmp", "unix:" + qmpPath + ",server=on,wait=off", "-pidfile", pidfile, "-daemonize",
 		"-netdev", "bridge,id=private,br=" + linuxnet.BridgeName + ",helper=" + helper,
 		"-device", "virtio-net-pci,netdev=private,mac=" + mac,
-	}}
+	}}).WithoutNetworkROM()
 	client := &qmp.Client{Timeout: 5 * time.Second}
 	pid := 0
 	defer func() {

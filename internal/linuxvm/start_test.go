@@ -254,7 +254,7 @@ func TestBootstrapFailureKeepsRunningGuestAndRecoveryClassification(t *testing.T
 	}
 }
 
-func TestPrepareStartUpgradesLegacyRTCOnNextBoot(t *testing.T) {
+func TestPrepareStartUpgradesLegacyRTCAndNetworkOnNextBoot(t *testing.T) {
 	config, nodes := preparedStartFixture(t)
 	l := nativeLifecycle{Deployment: config.Deployment}
 	for _, pending := range []bool{false, true} {
@@ -265,6 +265,10 @@ func TestPrepareStartUpgradesLegacyRTCOnNextBoot(t *testing.T) {
 			t.Fatal("new VM missing RTC policy")
 		}
 		legacy.Args = slices.Delete(slices.Clone(legacy.Args), i, i+2)
+		for i := range legacy.Args {
+			legacy.Args[i] = strings.TrimSuffix(legacy.Args[i], ",romfile=")
+		}
+		before := slices.Clone(legacy.Args)
 		node.Invocation = legacy
 		if pending {
 			node.PendingInvocation = legacy
@@ -277,7 +281,12 @@ func TestPrepareStartUpgradesLegacyRTCOnNextBoot(t *testing.T) {
 		if next.PendingInvocation.Binary != "" || pending && next.Invocation.Binary != "/qemu/next-boot" || invocationOption(next.Invocation.Args, "-rtc") != "base=utc,clock=host" {
 			t.Fatalf("pending=%t: wrong next boot argv: %v", pending, next.Invocation)
 		}
-		if slices.Contains(node.Invocation.Args, "-rtc") {
+		if !slices.ContainsFunc(next.Invocation.Args, func(a string) bool {
+			return strings.HasPrefix(a, "virtio-net-pci,netdev=mgmt,") && strings.HasSuffix(a, ",romfile=")
+		}) {
+			t.Fatalf("network ROM still required for old node: %v", next.Invocation.Args)
+		}
+		if !slices.Equal(before, node.Invocation.Args) || slices.Contains(node.Invocation.Args, "-rtc") {
 			t.Fatal("changed recorded process identity before start")
 		}
 	}

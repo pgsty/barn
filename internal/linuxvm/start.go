@@ -78,7 +78,7 @@ func (l nativeLifecycle) PrepareStart(node state.NodeState) (state.NodeState, er
 		node.Invocation = node.PendingInvocation
 		node.PendingInvocation = qemu.Invocation{}
 	}
-	invocation, err := node.Invocation.WithHostRTC()
+	invocation, err := node.Invocation.WithoutNetworkROM().WithHostRTC()
 	if err != nil {
 		return node, err
 	}

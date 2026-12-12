@@ -172,6 +172,11 @@ func TestBuildLinuxPrivateBridgeBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(invocation.Args, "\n")
+	for _, nic := range []string{"mgmt,mac=" + config.MgmtMAC, "private,mac=" + config.Private.MAC} {
+		if !slices.Contains(invocation.Args, "virtio-net-pci,netdev="+nic+",romfile=") {
+			t.Errorf("NIC %s still requires an external PXE ROM", nic)
+		}
+	}
 	if !strings.Contains(joined, "bridge,id=private,br=barn0,helper=/usr/libexec/qemu-bridge-helper") {
 		t.Fatalf("Linux private bridge missing:\n%s", joined)
 	}
@@ -304,5 +309,16 @@ func TestTimeChannelPreservesLegacyDevices(t *testing.T) {
 		if _, err := next.WithTimeChannel("/elsewhere/qmp.sock"); err == nil {
 			t.Fatal("accepted foreign time socket")
 		}
+	}
+}
+
+func TestWithoutNetworkROMPreservesUnrelatedArgs(t *testing.T) {
+	const nic = "virtio-net-pci,netdev=private,mac=02:aa:bb:cc:dd:f0"
+	args := []string{"-device", nic, "-device", nic + ",romfile=custom.rom", "-name", nic, "-device", "virtio-net-pci,netdev=other,mac=02:aa:bb:cc:dd:f0"}
+	want := slices.Clone(args)
+	want[1] += ",romfile="
+	inv := (Invocation{Args: args}).WithoutNetworkROM().WithoutNetworkROM()
+	if !slices.Equal(inv.Args, want) || args[1] != nic {
+		t.Fatalf("rewrote existing configuration or mutated input: %v, original %v", inv.Args, args)
 	}
 }
