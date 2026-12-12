@@ -26,8 +26,9 @@ import (
 type TimeNode struct {
 	Name string `json:"name"`
 	timesync.Result
-	Error  string `json:"error,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	booting bool   // transient transport failure before the first sample, never persisted
 }
 
 type TimeReport struct {
@@ -105,7 +106,46 @@ func (r clockRecord) due(node state.NodeState, now time.Time, slept time.Duratio
 	return r.UUID != node.VMUUID || r.PID != node.Process.PID || r.RestorePending || age < 0 || age >= timejob.CheckInterval || (slept-time.Duration(r.SleepNS)).Abs() > time.Second
 }
 
-func (m Manager) Time(ctx context.Context, options timesync.Options) (_ TimeReport, returnErr error) {
+func (m Manager) Time(ctx context.Context, options timesync.Options) (TimeReport, error) {
+	if !options.Startup || !options.Automatic || !options.Sync {
+		return m.checkTime(ctx, options)
+	}
+	return m.checkBootClocks(ctx, options, Manager.checkTime)
+}
+
+// A detached startup check can run before either guest transport is ready,
+// especially with --no-wait. Release all locks between attempts, reread the
+// policy and skip guests another worker has already checked.
+func (m Manager) checkBootClocks(ctx context.Context, options timesync.Options, check func(Manager, context.Context, timesync.Options) (TimeReport, error)) (TimeReport, error) {
+	report, err := check(m, ctx, options)
+	for _, delay := range []time.Duration{3 * time.Second, 6 * time.Second, 10 * time.Second} {
+		partial := IsolatedPartial(err)
+		if partial == nil {
+			break
+		}
+		var waiting []string
+		for _, row := range report.Nodes {
+			if row.booting {
+				waiting = append(waiting, row.Name)
+			}
+		}
+		// Never hide a different failure or replay an uncertain write.
+		if len(waiting) == 0 || len(waiting) != len(partial.Failures) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return report, errors.Join(err, ctx.Err())
+		case <-time.After(delay):
+		}
+		m.Nodes = waiting
+		options.IfDue = true
+		report, err = check(m, ctx, options)
+	}
+	return report, err
+}
+
+func (m Manager) checkTime(ctx context.Context, options timesync.Options) (_ TimeReport, returnErr error) {
 	report := TimeReport{Source: "host", Automatic: options.Automatic, Nodes: []TimeNode{}}
 	deployment, err := m.openDeployment(false)
 	if err != nil {
@@ -337,6 +377,7 @@ func (b *clockBatch) run(ctx context.Context, m Manager) error {
 		var e error
 		row.Result, e = m.exchangeTime(ctx, deploymentInfo{Root: b.store.Root}, b.resolved.SSHUser, node, settings)
 		if e != nil {
+			row.booting = settings.Startup && retryClockConnection(row.Result, e)
 			row.Error, row.Reason = e.Error(), failureReason(e)
 			if row.Action == "" {
 				row.Action = "failed"
@@ -433,8 +474,7 @@ func (m Manager) exchangeTime(parent context.Context, deployment deploymentInfo,
 		return timesync.Result{}, errors.New("invalid management SSH arguments")
 	}
 	result, err := timesync.Run(ctx, m.runner(), sshPath, args, expected, options)
-	var transport *execx.CommandError
-	if options.Automatic && result.Before == nil && errors.As(err, &transport) && transport.ExitCode == 255 && ctx.Err() == nil {
+	if options.Automatic && !options.Startup && retryClockConnection(result, err) && ctx.Err() == nil {
 		select {
 		case <-time.After(time.Second):
 			return timesync.Run(ctx, m.runner(), sshPath, args, expected, options)
@@ -443,6 +483,11 @@ func (m Manager) exchangeTime(parent context.Context, deployment deploymentInfo,
 		}
 	}
 	return result, err
+}
+
+func retryClockConnection(result timesync.Result, err error) bool {
+	var transport *execx.CommandError
+	return result.Transport == "ssh" && result.Before == nil && errors.As(err, &transport) && transport.ExitCode == 255
 }
 
 // The restore marker is instance-specific. A failed RTC check must keep it

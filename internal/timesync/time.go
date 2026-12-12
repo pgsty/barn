@@ -53,6 +53,7 @@ type Result struct {
 }
 
 type Options struct {
+	Startup          bool
 	IfDue            bool
 	Sync             bool
 	Automatic        bool

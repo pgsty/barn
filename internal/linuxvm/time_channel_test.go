@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
@@ -193,5 +195,82 @@ func TestClockPublicationRejectsConcurrentRestart(t *testing.T) {
 	r, err := readClockRecords(store.Root)
 	if err != nil || len(r) != 0 {
 		t.Fatal("result crossed a VM restart")
+	}
+}
+
+func TestClockRetryRequiresUnmeasuredSSHConnectionFailure(t *testing.T) {
+	ssh := &execx.CommandError{Binary: "ssh", ExitCode: 255}
+	if !retryClockConnection(timesync.Result{Transport: "ssh"}, fmt.Errorf("clock: %w", ssh)) {
+		t.Fatal("missed a connection failure before the guest became ready")
+	}
+	for _, sample := range []timesync.Result{
+		{Transport: "virtio"},
+		{Transport: "ssh", Before: &timesync.Measurement{}},
+		{Transport: "ssh", Before: &timesync.Measurement{}, Action: "adjusted"},
+	} {
+		if retryClockConnection(sample, ssh) {
+			t.Fatalf("unsafe retry after %+v", sample)
+		}
+	}
+	if retryClockConnection(timesync.Result{Transport: "ssh"}, &execx.CommandError{ExitCode: 1}) {
+		t.Fatal("retried a guest command error")
+	}
+}
+
+func TestBootClockBackoff(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		wantCalls int
+	}{{"ready", 2}, {"disabled", 2}, {"still booting", 4}, {"different failure", 1}, {"cancelled", 1}} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				manager := Manager{Nodes: []string{"ready", "slow"}}
+				calls := 0
+				start := time.Now()
+				opts := timesync.Options{Automatic: true, Sync: true, Startup: true}
+				report, err := manager.checkBootClocks(ctx, opts, func(m Manager, _ context.Context, o timesync.Options) (TimeReport, error) {
+					calls++
+					if calls > 1 {
+						if len(m.Nodes) != 1 || m.Nodes[0] != "slow" || !o.IfDue || !o.Automatic {
+							t.Fatalf("retry scope %v, options %+v", m.Nodes, o)
+						}
+						if test.name == "ready" || test.name == "disabled" {
+							return TimeReport{Nodes: []TimeNode{{Name: "slow", Result: timesync.Result{Action: test.name}}}}, nil
+						}
+					}
+					if test.name == "cancelled" {
+						cancel()
+					}
+					rows := []TimeNode{{Name: "ready"}, {Name: "slow", booting: true}}
+					failed := []NodeFailure{{Node: "slow", Stage: "time-sync"}}
+					if test.name == "different failure" {
+						failed = append(failed, NodeFailure{Node: "ready", Stage: "time-sync"})
+					}
+					return TimeReport{Nodes: rows}, newPartialError(failed, len(rows))
+				})
+				if calls != test.wantCalls {
+					t.Fatalf("clock checks = %d, want %d", calls, test.wantCalls)
+				}
+				switch test.name {
+				case "cancelled":
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("cancelled: %v", err)
+					}
+				case "disabled", "ready":
+					if err != nil || report.Nodes[0].Action != test.name {
+						t.Fatalf("result %+v, %v", report, err)
+					}
+				default:
+					if IsolatedPartial(err) == nil {
+						t.Fatalf("lost guest error: %v", err)
+					}
+				}
+				if test.name == "still booting" && time.Since(start) != 19*time.Second {
+					t.Fatalf("retry backoff = %v", time.Since(start))
+				}
+			})
+		})
 	}
 }
