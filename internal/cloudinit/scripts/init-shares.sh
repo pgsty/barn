@@ -52,6 +52,13 @@ has_mount_option() {
   [[ ",${options}," == *,"${wanted}",* ]]
 }
 
+has_share_flags() {
+  local options="$1" mode="$2"
+  has_mount_option "$options" nodev &&
+    has_mount_option "$options" nosuid &&
+    has_mount_option "$options" "$mode"
+}
+
 verify_mount() {
   local tag="$1" mountpoint="$2" readonly="$3"
   local mounted_source mounted_type mounted_options
@@ -61,13 +68,9 @@ verify_mount() {
   mounted_options=$(findmnt -n -o OPTIONS --target "${mountpoint}")
   [[ "${mounted_source}" == "${tag}" && "${mounted_type}" == 9p ]]
   has_mount_option "${mounted_options}" access=client
-  has_mount_option "${mounted_options}" nodev
-  has_mount_option "${mounted_options}" nosuid
-  if [[ "${readonly}" == true ]]; then
-    has_mount_option "${mounted_options}" ro
-  else
-    has_mount_option "${mounted_options}" rw
-  fi
+  local mode=rw
+  if [[ "${readonly}" == true ]]; then mode=ro; fi
+  has_share_flags "${mounted_options}" "${mode}"
 }
 
 check_share() {
@@ -242,9 +245,12 @@ init_share() {
     if ! has_mount_option "${mounted_options}" access=client; then
       umount "${mountpoint}"
       mount "${mountpoint}"
-    fi
-    if [[ "${readonly}" == false ]]; then
-      mount -o remount,rw "${mountpoint}"
+    else
+      local mode=rw
+      if [[ "${readonly}" == true ]]; then mode=ro; fi
+      if ! has_share_flags "${mounted_options}" "${mode}"; then
+        mount -o "remount,${mode},nodev,nosuid" "${mountpoint}"
+      fi
     fi
     verify_mount "${tag}" "${mountpoint}" "${readonly}"
     check_share_access "${tag}" "${mountpoint}" "${readonly}"

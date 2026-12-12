@@ -137,3 +137,45 @@ mount(){ touch "$FIXTURE/changed"; exit 1; }
 		}
 	}
 }
+
+func TestShareRepairRestoresRequestedMountOptions(t *testing.T) {
+	// Exercise the real mount selection and verification against an existing
+	// share without editing fstab, probing files or mounting anything.
+	preamble, _, ok := strings.Cut(initSharesScript, "for required in ")
+	if !ok {
+		t.Fatal("missing fstab setup")
+	}
+	_, body, ok := strings.Cut(initSharesScript, "init_share() {")
+	if !ok {
+		t.Fatal("missing init_share")
+	}
+	script := preamble + "init_share() {" + body + `
+share_user=dba
+realpath(){ echo "$3"; }
+readlink(){ echo "$3"; }
+mountpoint(){ return 0; }
+findmnt(){ case "$3" in SOURCE) echo "$SOURCE";; FSTYPE) echo 9p;; OPTIONS) echo "$OPTIONS";; esac; }
+mount(){
+  [[ "$1" == -o && "$3" == "$FIXTURE" ]] || exit 82
+  echo "$2"
+  OPTIONS="access=client,${2#remount,}"
+}
+umount(){ exit 83; }
+check_share_access(){ :; }
+init_share barn-test "$FIXTURE" "$READONLY"
+`
+	for _, tc := range []struct{ options, readonly, source, want string }{
+		{"rw,nodev,nosuid,access=client", "true", "barn-test", "remount,ro,nodev,nosuid"},
+		{"ro,nodev,nosuid,access=client", "false", "barn-test", "remount,rw,nodev,nosuid"},
+		{"ro,access=client", "true", "barn-test", "remount,ro,nodev,nosuid"},
+		{"rw,nodev,nosuid,access=client", "false", "barn-test", ""},
+		{"rw,access=client", "true", "different", ""},
+	} {
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = append(os.Environ(), "FIXTURE="+t.TempDir(), "SOURCE="+tc.source, "OPTIONS="+tc.options, "READONLY="+tc.readonly)
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != (tc.source != "barn-test") || strings.TrimSpace(string(out)) != tc.want {
+			t.Errorf("%+v: %s %v", tc, out, err)
+		}
+	}
+}

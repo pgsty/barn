@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const SetupVersion = "20261212.1"
+const SetupVersion = "20261212.2"
 
 // RetryScript updates only Barn's guest setup helpers. This lets existing
 // VMs use current recovery behavior without cloud-init reset or recreation.
