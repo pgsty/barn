@@ -17,7 +17,7 @@ import (
 	"github.com/pgsty/barn/internal/qmp"
 )
 
-func acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Profile) (string, error) {
+func acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Profile, observe func(Check)) (string, error) {
 	parent := "/tmp"
 	if runtime.GOOS == "darwin" {
 		parent = "/private/tmp"
@@ -92,6 +92,13 @@ func acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Pro
 	}
 	if identityErr != nil {
 		return "", fmt.Errorf("accelerator QMP identity timeout: %w", identityErr)
+	}
+	// Reuse the diskless, paused smoke process. Its schema proves whether
+	// guest writes can be protected when a live backup target fails.
+	if observe != nil {
+		schemaClient := qmp.Client{Timeout: 3 * time.Second, MaxRead: 16 << 20}
+		_, err := schemaClient.BackupSources(smokeCtx, qmpPath)
+		observe(backupCheck(err))
 	}
 	if err := client.Quit(smokeCtx, qmpPath); err != nil {
 		return "", err

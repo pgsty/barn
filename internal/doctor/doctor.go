@@ -81,11 +81,11 @@ type Probe struct {
 	AcceleratorSmoke func(context.Context, string, platform.Profile) (string, error)
 }
 
-func (p Probe) acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Profile) (string, error) {
+func (p Probe) acceleratorSmoke(ctx context.Context, qemuPath string, profile platform.Profile, observe func(Check)) (string, error) {
 	if p.AcceleratorSmoke != nil {
 		return p.AcceleratorSmoke(ctx, qemuPath, profile)
 	}
-	return acceleratorSmoke(ctx, qemuPath, profile)
+	return acceleratorSmoke(ctx, qemuPath, profile, observe)
 }
 
 func (p Probe) runner() execx.Runner {
@@ -113,14 +113,16 @@ func combined(result execx.Result) string {
 	return strings.TrimSpace(string(result.Stdout) + "\n" + string(result.Stderr))
 }
 
-func (p Probe) capability(ctx context.Context, binary, name string, args []string, needles ...string) (check Check) {
+func (p Probe) capability(ctx context.Context, binary, name string, args []string, needles ...string) Check {
 	p.checking(name, "checking QEMU "+name)
-	defer func() { p.reportCheck(check) }()
 	result, err := p.runner().Run(ctx, binary, args...)
 	if err != nil {
 		return Check{Name: name, Status: Error, Evidence: err.Error(), Fix: "inspect the exact QEMU binary and its help output"}
 	}
-	output := combined(result)
+	return checkHelp(name, combined(result), needles...)
+}
+
+func checkHelp(name, output string, needles ...string) Check {
 	missing := make([]string, 0)
 	for _, needle := range needles {
 		if !strings.Contains(output, needle) {
@@ -174,12 +176,14 @@ func (p Probe) Run(ctx context.Context) Report {
 			p.capability(ctx, qemuPath, "accelerator", []string{"-accel", "help"}, profile.Accelerator),
 			p.capability(ctx, qemuPath, "machine", []string{"-machine", "help"}, profile.Machine),
 			p.capability(ctx, qemuPath, "cpu", []string{"-cpu", "help"}, profile.CPU),
-			p.capability(ctx, qemuPath, "devices", []string{"-device", "help"}, "virtio-blk-pci", "virtio-net-pci", "virtio-scsi-pci"),
 			p.capability(ctx, qemuPath, "netdev", []string{"-machine", "none", "-netdev", "help"}, "user"),
 		}
 		add(staticChecks...)
+		p.checking("devices", "checking QEMU devices")
+		devices, deviceErr := p.runner().Run(ctx, qemuPath, "-device", "help")
+		add(deviceChecks(combined(devices), deviceErr)...)
 		p.checking(profile.Accelerator+"-real-smoke", "testing native accelerator")
-		if evidence, smokeErr := p.acceleratorSmoke(ctx, qemuPath, profile); smokeErr != nil {
+		if evidence, smokeErr := p.acceleratorSmoke(ctx, qemuPath, profile, func(c Check) { add(c) }); smokeErr != nil {
 			add(Check{Name: profile.Accelerator + "-real-smoke", Status: Error, Evidence: smokeErr.Error(), Fix: "verify the native accelerator entitlement/device and retry doctor"})
 		} else {
 			add(Check{Name: profile.Accelerator + "-real-smoke", Status: OK, Evidence: evidence})
@@ -223,6 +227,7 @@ func (p Probe) Run(ctx context.Context) Report {
 	p.Progress.Report(activity.Event{Phase: "doctor", Message: "checking deployment state"})
 	deployment := p.deploymentChecks()
 	add(deployment...)
+	add(p.schedulerCheck(ctx))
 	p.Progress.Report(activity.Event{Phase: "doctor", Message: "checking host network"})
 	if profile.OS == "darwin" {
 		add(markClass(networkPreflightChecks(ctx, profile, netpreflight.Probe{Runner: p.runner()}), ClassNetwork)...)
