@@ -1,4 +1,4 @@
-// Package timesync compares guest wall clocks with the host over management SSH.
+// Package timesync compares guest clocks with the host over VirtIO or SSH.
 package timesync
 
 import (
@@ -13,14 +13,16 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/spec"
 )
 
 const (
-	Threshold    = 2 * time.Second
-	MaxRoundTrip = 250 * time.Millisecond
-	Timeout      = 15 * time.Second
+	Threshold      = 2 * time.Second
+	verifiedOffset = 500 * time.Millisecond
+	MaxRoundTrip   = 250 * time.Millisecond
+	Timeout        = 15 * time.Second
 )
 
 //go:embed guest.py
@@ -39,18 +41,22 @@ type Measurement struct {
 	HostTime      time.Time `json:"host_time"`
 	GuestTime     time.Time `json:"guest_time"`
 	MonotonicNS   int64     `json:"-"`
+	RTCUnix       int64     `json:"rtc_unix,omitempty"`
 }
 
 type Result struct {
-	Action string       `json:"action"`
-	Before *Measurement `json:"before,omitempty"`
-	After  *Measurement `json:"after,omitempty"`
-	NTP    NTP          `json:"ntp"`
+	Transport string       `json:"transport,omitempty"`
+	Action    string       `json:"action"`
+	Before    *Measurement `json:"before,omitempty"`
+	After     *Measurement `json:"after,omitempty"`
+	NTP       NTP          `json:"ntp"`
 }
 
 type Options struct {
+	IfDue            bool
 	Sync             bool
 	Automatic        bool
+	AfterRestore     bool
 	SkipBusy         bool
 	RecentlyAdjusted bool
 	LastAdjustedAt   time.Time
@@ -59,9 +65,12 @@ type Options struct {
 }
 
 type message struct {
+	Nonce       string `json:"nonce"`
+	Protocol    int    `json:"protocol"`
 	Ready       bool   `json:"ready"`
 	Adjusted    bool   `json:"adjusted"`
 	UnixNS      int64  `json:"unix_ns"`
+	RTCUnix     int64  `json:"rtc_unix"`
 	MonotonicNS int64  `json:"monotonic_ns"`
 	NTP         NTP    `json:"ntp"`
 	Error       string `json:"error"`
@@ -100,6 +109,7 @@ func Run(parent context.Context, runner execx.Runner, sshPath string, args []str
 		_ = requests.Close()
 	})
 	result, sessionErr := session(responses, requests, options)
+	result.Transport = "ssh"
 	_ = requests.Close()
 	if sessionErr != nil {
 		cancel()
@@ -114,6 +124,21 @@ func Run(parent context.Context, runner execx.Runner, sshPath string, args []str
 	stopClose()
 	if sessionErr != nil || runErr != nil {
 		return result, fmt.Errorf("synchronize guest clock: %w", errors.Join(sessionErr, runErr))
+	}
+	// RTC verification is local. Report it only after SSH has exited normally
+	// so a mismatched clock never cancels a healthy transport.
+	return verifyResult(result, options)
+}
+
+func verifyResult(result Result, options Options) (Result, error) {
+	if options.AfterRestore && options.Sync {
+		last := result.Before
+		if result.After != nil {
+			last = result.After
+		}
+		if err := verifyRTC(*last); err != nil {
+			return result, err
+		}
 	}
 	return result, nil
 }
@@ -133,14 +158,18 @@ func session(reader io.Reader, writer io.Writer, options Options) (Result, error
 	decoder := json.NewDecoder(io.LimitReader(reader, 64<<10))
 	encoder := json.NewEncoder(writer)
 	hello, err := receive(decoder)
-	result := Result{Action: "checked", NTP: hello.NTP}
 	if err != nil {
-		return result, err
+		return Result{}, err
 	}
 	if !hello.Ready {
-		return result, errors.New("guest clock helper did not confirm identity")
+		return Result{}, errors.New("guest clock helper did not confirm identity")
 	}
-	before, err := measure(encoder, decoder)
+	return exchange(encoder, decoder, hello.NTP, options)
+}
+
+func exchange(encoder *json.Encoder, decoder *json.Decoder, ntp NTP, options Options) (Result, error) {
+	result := Result{Action: "checked", NTP: ntp}
+	before, err := measure(encoder, decoder, options.AfterRestore)
 	if err != nil {
 		return result, err
 	}
@@ -148,11 +177,15 @@ func session(reader io.Reader, writer io.Writer, options Options) (Result, error
 	if !options.Sync {
 		return result, nil
 	}
-	if options.Automatic && math.Abs(before.OffsetMS) <= float64(Threshold/time.Millisecond) {
+	tolerance := Threshold
+	if options.AfterRestore {
+		tolerance = verifiedOffset
+	}
+	if options.Automatic && math.Abs(before.OffsetMS) <= float64(tolerance/time.Millisecond) {
 		result.Action = "within-threshold"
 		return result, nil
 	}
-	if hasSourceConflict(before, hello.NTP, options) {
+	if hasSourceConflict(before, ntp, options) {
 		result.Action = "source-conflict"
 		return result, errors.New("clock drift returned after a recent correction while guest NTP is synchronized; align the NTP source with the host or run barn time sync explicitly")
 	}
@@ -167,23 +200,37 @@ func session(reader io.Reader, writer io.Writer, options Options) (Result, error
 		return result, errors.New("guest did not confirm clock adjustment")
 	}
 	result.Action = "adjusted"
-	after, err := measure(encoder, decoder)
+	after, err := measure(encoder, decoder, options.AfterRestore)
 	if err != nil {
 		return result, err
 	}
 	result.After = &after
-	if math.Abs(after.OffsetMS) > 500 {
+	if math.Abs(after.OffsetMS) > float64(verifiedOffset/time.Millisecond) {
 		return result, errors.New("guest clock remains more than 500ms from the host after adjustment")
 	}
 	return result, nil
 }
 
-func measure(encoder *json.Encoder, decoder *json.Decoder) (Measurement, error) {
+// Linux exposes the RTC in whole UTC seconds. Allow a second for quantization
+// plus the uncertainty of the SSH sample. Never set the RTC from a stale guest.
+func verifyRTC(sample Measurement) error {
+	if sample.RTCUnix <= 0 {
+		return errors.New("cannot verify the guest RTC after snapshot restore")
+	}
+	offset := time.Unix(sample.RTCUnix, 0).Sub(sample.HostTime)
+	if offset.Abs() > time.Second+time.Duration(sample.UncertaintyMS*float64(time.Millisecond)) {
+		err := fmt.Errorf("guest RTC differs from host by %s after snapshot restore, restart the VM to reload host time", offset.Round(time.Millisecond))
+		return failure.New(failure.Runtime, err).Because("restore_rtc_drift")
+	}
+	return nil
+}
+
+func measure(encoder *json.Encoder, decoder *json.Decoder, rtc bool) (Measurement, error) {
 	var best Measurement
 	best.RoundTripMS = math.Inf(1)
 	for range 3 {
 		start := time.Now()
-		if err := encoder.Encode(map[string]string{"op": "sample"}); err != nil {
+		if err := encoder.Encode(map[string]any{"op": "sample", "rtc": rtc}); err != nil {
 			return best, err
 		}
 		value, err := receive(decoder)
@@ -204,7 +251,12 @@ func measure(encoder *json.Encoder, decoder *json.Decoder) (Measurement, error) 
 		}
 		if float64(elapsed)/float64(time.Millisecond) < best.RoundTripMS {
 			middle := start.Add(elapsed / 2)
-			best = Measurement{OffsetMS: float64(value.UnixNS-middle.UnixNano()) / 1e6, RoundTripMS: float64(elapsed) / 1e6, UncertaintyMS: float64(elapsed) / 2e6, HostTime: middle.UTC(), GuestTime: time.Unix(0, value.UnixNS).UTC(), MonotonicNS: value.MonotonicNS}
+			best = Measurement{
+				OffsetMS:    float64(value.UnixNS-middle.UnixNano()) / 1e6,
+				RoundTripMS: float64(elapsed) / 1e6, UncertaintyMS: float64(elapsed) / 2e6,
+				HostTime: middle.UTC(), GuestTime: time.Unix(0, value.UnixNS).UTC(),
+				MonotonicNS: value.MonotonicNS, RTCUnix: value.RTCUnix,
+			}
 		}
 	}
 	if math.IsInf(best.RoundTripMS, 1) {

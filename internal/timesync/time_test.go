@@ -19,6 +19,8 @@ import (
 type guestFixture struct {
 	python        string
 	offset        time.Duration
+	rtcOffset     time.Duration
+	missingRTC    bool
 	monotonicBase int64
 	synchronized  bool
 	wrongIdentity bool
@@ -63,6 +65,8 @@ func (f guestFixture) RunWithIO(ctx context.Context, _ string, stdin io.Reader, 
 	// identity file and NTP probes. The test process never sets the host clock.
 	wrapper := fmt.Sprintf(`import base64, builtins, io, subprocess, time
 offset = %d
+rtc_offset = %d
+missing_rtc = %s
 mono_base = %d
 missing_ready = %s
 real_time = time.time
@@ -79,6 +83,9 @@ for name in ('time_ns', 'monotonic_ns', 'clock_settime_ns'):
     if hasattr(time, name): delattr(time, name)
 real_open = builtins.open
 def open_file(path, *args, **kwargs):
+    if path == '/sys/class/rtc/rtc0/since_epoch':
+        if missing_rtc: raise FileNotFoundError()
+        return io.StringIO(str(int(real_time() + rtc_offset / 1_000_000_000)))
     if path == '/var/lib/barn/ready.json':
         if missing_ready: raise FileNotFoundError(2, 'No such file or directory', path)
         return io.StringIO(base64.b64decode('%s').decode())
@@ -91,7 +98,7 @@ def run(args, **kwargs):
     return subprocess.CompletedProcess(args, 0, text, '')
 subprocess.run = run
 exec(base64.b64decode('%s').decode())
-`, int64(f.offset), f.monotonicBase, map[bool]string{true: "True", false: "False"}[f.missingReady], base64.StdEncoding.EncodeToString(identity), syncValue, leap, base64.StdEncoding.EncodeToString([]byte(script)))
+`, int64(f.offset), int64(f.rtcOffset), map[bool]string{true: "True", false: "False"}[f.missingRTC], f.monotonicBase, map[bool]string{true: "True", false: "False"}[f.missingReady], base64.StdEncoding.EncodeToString(identity), syncValue, leap, base64.StdEncoding.EncodeToString([]byte(script)))
 	return (execx.OSRunner{WaitDelay: time.Second}).RunWithIO(ctx, f.python, stdin, stdout, "-u", "-c", wrapper, string(expected))
 }
 
@@ -246,5 +253,73 @@ func TestClockTransportFailureDoesNotWaitForUnreadStdin(t *testing.T) {
 	_, err := Run(ctx, guest, "ssh", nil, spec.ReadyMarker{}, Options{})
 	if err == nil || ctx.Err() != nil {
 		t.Fatalf("SSH failure waited for the entire deadline: %v", err)
+	}
+}
+
+func TestRestoreClockVerification(t *testing.T) {
+	const week = 7 * 24 * time.Hour
+	for _, tc := range []struct {
+		name              string
+		offset, rtcOffset time.Duration
+		missing           bool
+		wantAction        string
+		wantErr           bool
+	}{
+		{"a week behind", -week, 0, false, "adjusted", false},
+		{"a week ahead", week, 0, false, "adjusted", false},
+		{"inside normal startup threshold", time.Second, 0, false, "adjusted", false},
+		{"aligned", 0, 0, false, "within-threshold", false},
+		{"stale RTC", 0, -week, false, "within-threshold", true},
+		{"future RTC after wall correction", week, week, false, "adjusted", true},
+		{"unavailable RTC still corrects system clock", -week, 0, true, "adjusted", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guest := fixture(t)
+			guest.offset, guest.rtcOffset, guest.missingRTC = tc.offset, tc.rtcOffset, tc.missing
+			result, err := Run(t.Context(), guest, "ssh", nil, spec.ReadyMarker{}, Options{Sync: true, Automatic: true, AfterRestore: true})
+			if (err != nil) != tc.wantErr || err != nil && (!strings.Contains(err.Error(), "RTC") || strings.Contains(err.Error(), "synchronize guest clock:")) || result.Action != tc.wantAction {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			last := result.Before
+			if result.Action == "adjusted" {
+				last = result.After
+			}
+			if last == nil || math.Abs(last.OffsetMS) > 500 || (last.RTCUnix == 0) != tc.missing {
+				t.Fatalf("missing or uncorrected final reading: %+v", last)
+			}
+		})
+	}
+}
+
+func TestVirtIOGuestRetriesOnlyTheReplyOnPortOpen(t *testing.T) {
+	f := fixture(t)
+	// Simulate Linux delivering data before HOST_OPEN, then an abandoned
+	// connection. Stub the only clock write and count calls, including retries.
+	code, _, ok := strings.Cut(guestScript, "port, nonce = None, None")
+	if !ok {
+		t.Fatal("agent entry point missing")
+	}
+	code += `
+port, nonce = 3, "test"
+attempts = []
+adjustments = []
+time.clock_settime = lambda *args: adjustments.append(args)
+def delayed(fd, data):
+    attempts.append(data)
+    if len(attempts) < 3:
+        raise BlockingIOError()
+    return len(data)
+os.write = delayed
+anchor = monotonic_ns()
+exchange({"op":"set", "monotonic_ns":anchor, "unix_ns":realtime_ns()}, {anchor:realtime_ns()})
+assert len(adjustments) == 1 and len(attempts) == 3
+assert json.loads(attempts[-1]) == {"adjusted":True, "nonce":"test"}
+def closed(fd, data):
+    raise BrokenPipeError()
+os.write = closed
+assert reply({"ready":True}) is False
+`
+	if out, err := exec.CommandContext(t.Context(), f.python, "-c", code).CombinedOutput(); err != nil {
+		t.Fatalf("guest port: %v: %s", err, out)
 	}
 }
