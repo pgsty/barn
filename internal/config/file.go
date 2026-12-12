@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	maxVirtualCPUs = 256
+	maxVirtualCPUs = spec.MaxVirtualCPUs
 	// minMemory is the smallest guest memory Barn boots.
-	minMemory = 512 << 20
+	minMemory = spec.MinMemory
 )
 
 // FormatSize renders a byte size using the largest exact binary unit.
@@ -310,13 +310,11 @@ func (f *File) validateNodes(layout subnet.Layout) error {
 		if node.Control {
 			controls++
 		}
-		switch {
-		case node.CPUs < 1 || node.CPUs > maxVirtualCPUs:
-			return fmt.Errorf("%s: %d vCPUs is out of range; use 1 to %d", where, node.CPUs, maxVirtualCPUs)
-		case node.Memory < minMemory:
-			return fmt.Errorf("%s: %d MiB memory is below the %d MiB minimum", where, node.Memory>>20, minMemory>>20)
-		case node.RootDisk <= 0:
-			return fmt.Errorf("%s: root disk size must be positive", where)
+		if err := spec.ValidateCompute(node.CPUs, node.Memory); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		if err := spec.ValidateDiskSize(node.RootDisk); err != nil {
+			return fmt.Errorf("%s: root %w", where, err)
 		}
 		if !layout.IsStatic(node.Address) {
 			return fmt.Errorf("%s: address must be in %s-%s; %s-%s are reserved for the host and DHCP", where, layout.StaticStart(), layout.StaticEnd(), layout.HostAddress(), layout.DHCPEnd())
@@ -328,7 +326,7 @@ func (f *File) validateNodes(layout subnet.Layout) error {
 		if err := validateNodeAliases(node, where, allAliases); err != nil {
 			return err
 		}
-		mounts, err := validateNodeDisks(node, where)
+		mounts, err := validateNodeDisks(node, where, f.SSH.User)
 		if err != nil {
 			return err
 		}
@@ -366,7 +364,7 @@ func validateNodeAliases(node *NodeConfig, where string, allAliases map[string]s
 	return nil
 }
 
-func validateNodeDisks(node *NodeConfig, where string) (map[string]struct{}, error) {
+func validateNodeDisks(node *NodeConfig, where, user string) (map[string]struct{}, error) {
 	diskNames := make(map[string]struct{}, len(node.Disks))
 	mounts := make(map[string]struct{}, len(node.Disks))
 	for diskIndex := range node.Disks {
@@ -379,18 +377,17 @@ func validateNodeDisks(node *NodeConfig, where string) (map[string]struct{}, err
 		switch {
 		case !naming.ValidDiskName(disk.Name):
 			return nil, fmt.Errorf("%s: invalid disk name %q", where, disk.Name)
-		case disk.Size <= 0:
-			return nil, fmt.Errorf("%s: disk %s size must be positive", where, disk.Mount)
-		case !spec.SafeDiskMount(disk.Mount):
-			return nil, fmt.Errorf("%s: disk mount %q %s", where, disk.Mount, spec.UnsafeGuestPathReason(disk.Mount))
 		case !spec.ValidFilesystem(disk.Filesystem):
 			return nil, fmt.Errorf("%s: disk %s fs %q must be auto, xfs, or ext4", where, disk.Mount, disk.Filesystem)
 		}
 		if _, exists := diskNames[disk.Name]; exists {
 			return nil, fmt.Errorf("%s: duplicate disk name %q", where, disk.Name)
 		}
-		if _, exists := mounts[disk.Mount]; exists {
-			return nil, fmt.Errorf("%s: duplicate disk mount %q", where, disk.Mount)
+		if err := spec.ValidateDiskSize(disk.Size); err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", where, disk.Mount, err)
+		}
+		if err := spec.ValidateDiskMount(disk.Mount, user, mounts); err != nil {
+			return nil, fmt.Errorf("%s: %w", where, err)
 		}
 		diskNames[disk.Name] = struct{}{}
 		mounts[disk.Mount] = struct{}{}

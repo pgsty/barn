@@ -14,6 +14,7 @@ import (
 
 	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/platform"
+	"github.com/pgsty/barn/internal/spec"
 )
 
 const MiB int64 = 1024 * 1024
@@ -21,7 +22,7 @@ const MiB int64 = 1024 * 1024
 const (
 	defaultMemorySlots = 8
 	minimumMaxCPUs     = 8
-	maximumMaxCPUs     = 256
+	maximumMaxCPUs     = spec.MaxVirtualCPUs
 )
 
 type Firmware struct {
@@ -294,11 +295,8 @@ func setNamedOption(parts []string, name, value string) []string {
 // adds conservative hotplug capacity when an older invocation did not have
 // any, which makes an offline resize a one-time upgrade for future changes.
 func ConfigureResources(inv Invocation, cpus int, memory int64) (Invocation, error) {
-	if cpus < 1 || cpus > maximumMaxCPUs {
-		return Invocation{}, fmt.Errorf("CPU count %d is outside 1..%d", cpus, maximumMaxCPUs)
-	}
-	if memory < 512*MiB || memory%MiB != 0 {
-		return Invocation{}, fmt.Errorf("memory %d must be at least 512 MiB and MiB-aligned", memory)
+	if err := spec.ValidateCompute(cpus, memory); err != nil {
+		return Invocation{}, err
 	}
 	current, err := InvocationResources(inv)
 	if err != nil {
@@ -403,11 +401,8 @@ func validate(config Config) error {
 	if !uuidPattern.MatchString(config.UUID) {
 		return fmt.Errorf("invalid QEMU UUID %q", config.UUID)
 	}
-	if config.CPUs < 1 || config.CPUs > 256 {
-		return fmt.Errorf("CPU count %d is outside 1..256", config.CPUs)
-	}
-	if config.Memory < 512*MiB || config.Memory%MiB != 0 {
-		return fmt.Errorf("memory %d must be at least 512 MiB and MiB-aligned", config.Memory)
+	if err := spec.ValidateCompute(config.CPUs, config.Memory); err != nil {
+		return err
 	}
 	if config.Profile.Machine == "" || config.Profile.Accelerator == "" || config.Profile.CPU == "" {
 		return errors.New("QEMU platform profile is incomplete")

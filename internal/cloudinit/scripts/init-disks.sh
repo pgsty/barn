@@ -79,6 +79,7 @@ filesystem_unusable() {
 }
 init_disk() {
   local serial="$1" mountpoint="$2" requested="$3" fresh="$4" dev="/dev/disk/by-id/$5" fstab_mountpoint="$6"
+  [[ "$(realpath -m -- "${mountpoint}")" == "${mountpoint}" ]] || { echo "unsafe data mountpoint ${mountpoint}" >&2; return 1; }
   local uuid= fstype= metadata= mounted_id= expected_id= attempt probe_error
   probe_error=$(mktemp /var/lib/barn/probe.err.XXXXXX)
   trap "rm -f -- '${probe_error}'" EXIT

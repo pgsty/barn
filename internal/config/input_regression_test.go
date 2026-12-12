@@ -44,3 +44,24 @@ func TestInventoryDiskSizeStringRequiresUnit(t *testing.T) {
 		}
 	}
 }
+
+func TestInventoryValidatesEffectiveResourcesAndMounts(t *testing.T) {
+	for _, tc := range []struct{ fragment, want string }{
+		{"vm_mem: 4GB", "MiB-aligned"},
+		{"vm_disk: 65001MB", "512 bytes"},
+		{"vm_disks: [{path: /data, size: 65001MB}]", "512 bytes"},
+		{"vm_disks: [{path: /home, size: 1}]", "SSH directory"},
+		{"vm_disks: [{path: /home/dba/.ssh, size: 1}]", "SSH directory"},
+		{"vm_disks: [{path: /data, size: 1}, {path: /data/pg, size: 2}]", "overlap"},
+		{"vm_disks: [{path: /data/pg, size: 1}, {path: /data, size: 2}]", "overlap"},
+		{"vm_mem: 4GiB, vm_disk: 64GB, vm_disks: [{path: /data, size: 1}, {path: /data2, size: 2}]", ""},
+	} {
+		t.Run(tc.fragment, func(t *testing.T) {
+			data := "all:\n  hosts:\n    10.10.10.10: {nodename: meta, " + tc.fragment + "}\n"
+			_, err := ParseInventory([]byte(data))
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("parse = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

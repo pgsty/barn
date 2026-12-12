@@ -52,8 +52,24 @@ func validateResolved(value spec.Resolved) error {
 	names := make(map[string]struct{})
 	addresses := make(map[string]struct{})
 	for _, node := range value.Nodes {
-		if !naming.ValidNodeName(node.Name) || !layout.IsStatic(node.Address) || node.CPUs < 1 || node.Memory < 512<<20 || node.RootDisk <= 0 {
+		if !naming.ValidNodeName(node.Name) || !layout.IsStatic(node.Address) {
 			return fmt.Errorf("node %q identity, address, or resources are invalid", node.Name)
+		}
+		if err := spec.ValidateCompute(node.CPUs, node.Memory); err != nil {
+			return fmt.Errorf("node %s: %w", node.Name, err)
+		}
+		if err := spec.ValidateDiskSize(node.RootDisk); err != nil {
+			return fmt.Errorf("node %s root: %w", node.Name, err)
+		}
+		mounts := make(map[string]struct{}, len(node.Disks))
+		for _, disk := range node.Disks {
+			if err := spec.ValidateDiskSize(disk.Size); err != nil {
+				return fmt.Errorf("node %s disk %s: %w", node.Name, disk.Name, err)
+			}
+			if err := spec.ValidateDiskMount(disk.Mount, value.SSHUser, mounts); err != nil {
+				return fmt.Errorf("node %s: %w", node.Name, err)
+			}
+			mounts[disk.Mount] = struct{}{}
 		}
 		if _, duplicate := names[node.Name]; duplicate {
 			return fmt.Errorf("duplicate private node %q", node.Name)

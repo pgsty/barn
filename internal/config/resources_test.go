@@ -37,6 +37,7 @@ func TestResourceOverridesResolveBeforeMultiplicationAndPreservePeers(t *testing
 
 func TestResourceOverrideBounds(t *testing.T) {
 	cpu, scale, memory := int64(256), int64(2), int64(1<<62)
+	unalignedRAM, unalignedDisk := int64(4_000_000_000), int64(65_001_000_000)
 	base := ResourceResolution{Node: "meta", CPU: 1, Memory: 2 * spec.GiB, Scale: 1, Disk: 64 * spec.GiB}
 	for _, test := range []struct {
 		overrides ResourceOverrides
@@ -44,6 +45,8 @@ func TestResourceOverrideBounds(t *testing.T) {
 	}{
 		{ResourceOverrides{CPU: &cpu, Scale: &scale}, "effective vm_cpu"},
 		{ResourceOverrides{Memory: &memory, Scale: &scale}, "overflows"},
+		{ResourceOverrides{Memory: &unalignedRAM}, "MiB-aligned"},
+		{ResourceOverrides{Disk: &unalignedDisk}, "512 bytes"},
 	} {
 		if _, err := ResolveResources(base, test.overrides); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("bounds: %v", err)

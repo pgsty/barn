@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"fmt"
 	"path"
 	"strings"
 )
@@ -10,6 +11,24 @@ import (
 var ReservedGuestMounts = []string{
 	"/bin", "/boot", "/dev", "/etc", "/lib", "/lib64",
 	"/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var/lib/barn",
+}
+
+// ValidateDiskMount protects the login user's SSH directory and keeps every
+// disk independently accessible regardless of mount order.
+func ValidateDiskMount(mount, user string, existing map[string]struct{}) error {
+	cleaned, ok := NormalizeGuestPath(mount)
+	if !ok || cleaned != mount || !SafeDiskMount(mount) {
+		return fmt.Errorf("disk mount %q %s", mount, UnsafeGuestPathReason(mount))
+	}
+	if ssh := path.Join("/home", user, ".ssh"); MountPathsOverlap(mount, ssh) {
+		return fmt.Errorf("disk mount %q overlaps the SSH directory %q", mount, ssh)
+	}
+	for other := range existing {
+		if MountPathsOverlap(mount, other) {
+			return fmt.Errorf("disk mounts %q and %q overlap", mount, other)
+		}
+	}
+	return nil
 }
 
 // NormalizeGuestPath cleans an absolute non-root POSIX guest path and rejects

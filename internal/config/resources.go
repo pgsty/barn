@@ -5,6 +5,8 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+
+	"github.com/pgsty/barn/internal/spec"
 )
 
 // ResourceOverrides are applied to inventory bases before scaling. Nil means
@@ -76,6 +78,12 @@ func ResolveResources(base ResourceResolution, overrides ResourceOverrides) (Res
 	memory, err := scaleSize(base.Memory, base.Scale)
 	if err != nil {
 		return base, fmt.Errorf("node %s effective vm_mem overflows; reduce vm_mem or vm_scale", base.Node)
+	}
+	if err := spec.ValidateCompute(int(base.CPU*base.Scale), memory); err != nil {
+		return base, fmt.Errorf("node %s vm_mem: %w", base.Node, err)
+	}
+	if err := spec.ValidateDiskSize(base.Disk); err != nil {
+		return base, fmt.Errorf("node %s vm_disk: %w", base.Node, err)
 	}
 	base.EffectiveCPU, base.EffectiveMemory = base.CPU*base.Scale, memory
 	return base, nil

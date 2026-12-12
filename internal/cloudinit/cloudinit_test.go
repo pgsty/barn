@@ -555,3 +555,13 @@ func TestFinalizeRetryKeepsUnselectedStagesAndWarnings(t *testing.T) {
 		t.Fatalf("lost unrelated limitation or retained resolved warning: %s %v", marker, err)
 	}
 }
+
+func TestRenderRejectsSSHAndNestedDiskMounts(t *testing.T) {
+	for _, mount := range []string{"/home", "/home/dba/.ssh", "/home/dba/.ssh/keys", "/data/pg"} {
+		input := testInput()
+		input.Disks = append(input.Disks, Disk{Serial: "abcde234567abcde2346", Mount: mount, Filesystem: "auto"})
+		if _, err := Render(input); err == nil || !strings.Contains(err.Error(), "overlap") {
+			t.Errorf("mount %q: %v", mount, err)
+		}
+	}
+}

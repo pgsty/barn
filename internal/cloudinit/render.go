@@ -195,14 +195,11 @@ func validateInput(input Input) error {
 		if !serialPattern.MatchString(disk.Serial) {
 			return fmt.Errorf("invalid data disk serial %q", disk.Serial)
 		}
-		if !spec.SafeDiskMount(disk.Mount) {
-			return fmt.Errorf("unsafe data disk mount %q", disk.Mount)
+		if err := spec.ValidateDiskMount(disk.Mount, input.SSHUser, seenMount); err != nil {
+			return err
 		}
 		if !spec.ValidFilesystem(disk.Filesystem) {
 			return fmt.Errorf("unsupported filesystem %q", disk.Filesystem)
-		}
-		if _, exists := seenMount[disk.Mount]; exists {
-			return fmt.Errorf("duplicate mount %q", disk.Mount)
 		}
 		if _, exists := seenSerial[disk.Serial]; exists {
 			return fmt.Errorf("duplicate disk serial %q", disk.Serial)

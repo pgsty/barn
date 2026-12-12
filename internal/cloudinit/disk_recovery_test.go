@@ -15,7 +15,7 @@ func TestDiskRecoveryOutcomes(t *testing.T) {
 		name                   string
 		fresh, format, warning bool
 	}{
-		{"healthy", false, false, false}, {"unmounted", false, false, false},
+		{"symlink-parent", true, false, true}, {"healthy", false, false, false}, {"unmounted", false, false, false},
 		{"new", true, true, false}, {"unrecognized", false, true, true},
 		{"corrupt", false, true, true}, {"xfs-corrupt", false, true, true},
 		{"corrupt-abort", false, true, true}, {"check-io-error", false, false, true},
@@ -52,6 +52,7 @@ func TestDiskRecoveryOutcomes(t *testing.T) {
 			stub := `#!/bin/bash
 set -eu
 case "$(basename "$0")" in
+ realpath) if [[ "$CASE" == symlink-parent ]]; then echo /home/dba/.ssh; else echo "$3"; fi ;;
  sleep) exit 0 ;;
  timeout) shift 2; exec "$@" ;;
  blkid)
@@ -94,7 +95,7 @@ case "$(basename "$0")" in
  *) exit 97 ;;
 esac
 `
-			for _, name := range []string{"sleep", "timeout", "blkid", "lsblk", "mountpoint", "findmnt", "umount", "blockdev", "dd", "mount", "e2fsck", "xfs_repair", "mkfs.ext4", "mkfs.xfs", "barn-warning"} {
+			for _, name := range []string{"realpath", "sleep", "timeout", "blkid", "lsblk", "mountpoint", "findmnt", "umount", "blockdev", "dd", "mount", "e2fsck", "xfs_repair", "mkfs.ext4", "mkfs.xfs", "barn-warning"} {
 				if err := os.WriteFile(filepath.Join(bin, name), []byte(stub), 0700); err != nil {
 					t.Fatal(err)
 				}
