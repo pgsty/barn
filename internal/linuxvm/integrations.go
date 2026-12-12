@@ -167,7 +167,11 @@ func (m Manager) RemoveSSHConfig(name, home string) (sshconfig.Result, error) {
 	if err != nil {
 		return sshconfig.Result{}, err
 	}
-	return sshconfig.Remove(home, name)
+	deployment, err := m.openDeployment(false)
+	if err != nil {
+		return sshconfig.Result{}, err
+	}
+	return sshconfig.RemoveForRoot(home, name, deployment.Root)
 }
 
 // HostEntries returns the fixed private address, node name, and declared

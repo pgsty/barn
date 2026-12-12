@@ -361,7 +361,11 @@ func runSSHConfig(parent context.Context, options sshConfigOptions, nodes []stri
 	// marker-owned fragment and Include. This keeps rollback available
 	// after resolved state or node artifacts are gone.
 	if options.Remove {
-		result, err := (linuxvm.Manager{BarnVersion: version.Version}).RemoveSSHConfig(options.Name, "")
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return commandOutcome{}, newRuntimeError(err)
+		}
+		result, err := sshconfig.Remove(home, options.Name)
 		if err != nil {
 			return commandOutcome{}, classifySSHConfigFailure(result, err)
 		}

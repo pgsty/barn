@@ -2,6 +2,7 @@
 package sshconfig
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,9 +11,11 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
+	"github.com/pgsty/barn/internal/lock"
 	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/openssh"
 )
@@ -347,6 +350,10 @@ func InspectLinuxFragment(home, name string) (LinuxFragmentStatus, error) {
 	if !markerOwned(data, linuxMarks) {
 		return LinuxFragmentStatus{Installed: false, Fragment: fragment}, nil
 	}
+	return LinuxFragmentStatus{Installed: true, Fragment: fragment, OwnerHome: linuxFragmentOwner(data)}, nil
+}
+
+func linuxFragmentOwner(data []byte) string {
 	owner := ""
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, linuxRootPrefix) {
@@ -370,16 +377,51 @@ func InspectLinuxFragment(home, name string) (LinuxFragmentStatus, error) {
 			}
 		}
 	}
-	return LinuxFragmentStatus{Installed: true, Fragment: fragment, OwnerHome: owner}, nil
+	return owner
+}
+
+var errForeignLinuxFragment = errors.New("the SSH fragment belongs to another Barn home or its owner is unknown")
+
+func linuxOwner(root string) func([]byte) error {
+	return func(data []byte) error {
+		if root == "" || linuxFragmentOwner(data) != root {
+			return errForeignLinuxFragment
+		}
+		return nil
+	}
+}
+
+// RemoveForRoot leaves other deployments' SSH configuration intact.
+func RemoveForRoot(home, name, root string) (Result, error) {
+	if !ValidName(name) {
+		return Result{}, errors.New("SSH remove name is invalid")
+	}
+	result, err := remove(home, name, linuxMarks, linuxOwner(root))
+	if errors.Is(err, errForeignLinuxFragment) {
+		return Result{Action: "remove"}, nil
+	}
+	return result, err
+}
+
+// The same ~/.ssh/config is shared by all Barn homes and both VM backends.
+func lockSSHDirectory(directory string) (*lock.File, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return lock.AcquireDirectory(ctx, directory)
 }
 
 // install publishes content as the named fragment and one Include block.
 // owned, when set, must accept an existing fragment before it is replaced.
-func install(home, name, content string, m marks, owned func([]byte) error) (Result, error) {
+func install(home, name, content string, m marks, owned func([]byte) error) (_ Result, returnErr error) {
 	directory, err := ensureSSHDir(home)
 	if err != nil {
 		return Result{}, err
 	}
+	held, err := lockSSHDirectory(directory)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { returnErr = lock.JoinRelease(returnErr, held, "SSH configuration lock") }()
 	fragment := filepath.Join(directory, name+"_config")
 	configPath := filepath.Join(directory, "config")
 	existingFragment, fragmentExists, err := readOptionalRegular(fragment)
@@ -456,11 +498,16 @@ func Remove(home, name string) (Result, error) {
 	return remove(home, name, linuxMarks, nil)
 }
 
-func remove(home, name string, m marks, owned func([]byte) error) (Result, error) {
+func remove(home, name string, m marks, owned func([]byte) error) (_ Result, returnErr error) {
 	directory, err := ensureSSHDir(home)
 	if err != nil {
 		return Result{}, err
 	}
+	held, err := lockSSHDirectory(directory)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { returnErr = lock.JoinRelease(returnErr, held, "SSH configuration lock") }()
 	fragment := filepath.Join(directory, name+"_config")
 	configPath := filepath.Join(directory, "config")
 	quotedFragment, err := openssh.QuoteConfigValue(fragment)

@@ -164,3 +164,44 @@ func TestConnectionsLockedRequiresAndReusesExclusiveDeploymentLock(t *testing.T)
 		t.Fatalf("locked helper attempted to reacquire its own deployment lock: %v", ctx.Err())
 	}
 }
+
+func TestLifecycleSSHConfigRespectsOtherDeployment(t *testing.T) {
+	home := t.TempDir()
+	newManager := func() Manager {
+		f, _ := preparedStartFixture(t)
+		writeRecoveryKeys(t, f.Deployment.Root)
+		return Manager{DataRoot: f.Deployment.Root, BarnVersion: "test"}
+	}
+	first, second := newManager(), newManager()
+	ctx := context.Background()
+	result, err := first.InstallSSHConfig(ctx, "barn", home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.ReadFile(result.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fragment, err := os.ReadFile(result.Fragment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := second.RemoveSSHConfig("barn", home); err != nil || removed.Changed {
+		t.Fatalf("foreign removal: %+v %v", removed, err)
+	}
+	for path, want := range map[string][]byte{result.Config: config, result.Fragment: fragment} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != string(want) {
+			t.Fatalf("foreign SSH file changed: %s %v", path, err)
+		}
+	}
+	if _, err := second.InstallSSHConfig(ctx, "barn", home); err != nil {
+		t.Fatal(err)
+	}
+	// A subsequent up still switches the active aliases to its deployment.
+	if removed, err := first.RemoveSSHConfig("barn", home); err != nil || removed.Changed {
+		t.Fatalf("previous owner removal: %+v %v", removed, err)
+	}
+	if removed, err := second.RemoveSSHConfig("barn", home); err != nil || !removed.Changed {
+		t.Fatalf("owner removal: %+v %v", removed, err)
+	}
+}
