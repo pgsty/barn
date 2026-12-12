@@ -10,6 +10,8 @@ import (
 	"github.com/pgsty/barn/internal/lock"
 )
 
+const recreateBackupPrefix = ".recreate-"
+
 type recreateJournal struct {
 	Schema int     `json:"schema"`
 	Name   string  `json:"name"`
@@ -33,7 +35,7 @@ func (s *Store) recreateBackupPath(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(slots, ".recreate-"+name), nil
+	return filepath.Join(slots, recreateBackupPrefix+name), nil
 }
 
 func (s *Store) readRecreateJournal(name string) (recreateJournal, string, error) {
@@ -72,16 +74,10 @@ func (s *Store) removeMachineDirectory(path string) error {
 // retained backup always wins until the new machine has been fully cloned and
 // the journal has been removed.
 func (s *Store) recoverRecreate(name string) (_ *Machine, returnErr error) {
-	journalPath, err := s.recreateJournalPath(name)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Lstat(journalPath); errors.Is(err, os.ErrNotExist) {
+	journal, journalPath, err := s.readRecreateJournal(name)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
-	} else if err != nil {
-		return nil, err
 	}
-	journal, _, err := s.readRecreateJournal(name)
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +92,9 @@ func (s *Store) recoverRecreate(name string) (_ *Machine, returnErr error) {
 	}
 	recoveryLock, err := lock.TryAcquire(lockPath, false)
 	if errors.Is(err, lock.ErrBusy) {
+		if publicErr == nil {
+			_, publicErr = os.Lstat(filepath.Join(public, "state.json"))
+		}
 		if errors.Is(publicErr, os.ErrNotExist) {
 			old := journal.Old
 			return &old, nil

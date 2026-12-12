@@ -544,12 +544,21 @@ func (s *Store) listMachines(skipStateless bool) ([]Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	machines := make([]Machine, 0, len(entries))
+	// BeginRecreate moves the public slot aside. Its logical name must
+	// remain discoverable for recovery and subnet reservation until commit.
+	names := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() || !ValidName(entry.Name()) {
+		if !entry.IsDir() {
 			continue
 		}
-		machine, err := s.LoadMachine(entry.Name())
+		name := strings.TrimPrefix(entry.Name(), recreateBackupPrefix)
+		if ValidName(name) {
+			names[name] = struct{}{}
+		}
+	}
+	machines := make([]Machine, 0, len(names))
+	for name := range names {
+		machine, err := s.LoadMachine(name)
 		if errors.Is(err, os.ErrNotExist) || skipStateless && errors.Is(err, errStateless) {
 			continue
 		}
