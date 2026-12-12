@@ -114,7 +114,7 @@ func (m Manager) Time(ctx context.Context, options timesync.Options) (_ TimeRepo
 	root := deployment.Root
 	store := state.Store{Root: root}
 	if _, err := store.ReadDeployment(); err != nil {
-		if options.SkipBusy && errors.Is(err, os.ErrNotExist) {
+		if options.Automatic && errors.Is(err, os.ErrNotExist) {
 			report.Message = "no deployment"
 			return report, nil
 		}
@@ -143,9 +143,9 @@ func (m Manager) Time(ctx context.Context, options timesync.Options) (_ TimeRepo
 		return report, err
 	}
 	var worker, held *lock.File
-	if options.SkipBusy {
-		worker, err = lock.TryAcquire(path, false)
-		if errors.Is(err, lock.ErrBusy) {
+	if options.Automatic {
+		worker, err = backgroundClockLock(ctx, path, options.SkipBusy)
+		if err == nil && worker == nil {
 			report.Message = "skipped: another clock check is running"
 			return report, nil
 		}
@@ -156,8 +156,8 @@ func (m Manager) Time(ctx context.Context, options timesync.Options) (_ TimeRepo
 		return report, err
 	}
 	defer func() { returnErr = lock.JoinRelease(returnErr, worker, "clock worker") }()
-	if options.SkipBusy {
-		held, err = tryClockLock(root)
+	if options.Automatic {
+		held, err = clockDeploymentLock(ctx, root, options.SkipBusy)
 		if err == nil && held == nil {
 			report.Message = "skipped: another barn command holds the deployment"
 			return report, nil
@@ -206,7 +206,7 @@ func (m Manager) Time(ctx context.Context, options timesync.Options) (_ TimeRepo
 			return report, nil
 		}
 		// Never publish a result over a concurrent restore, restart or removal.
-		held, err = tryClockLock(root)
+		held, err = clockDeploymentLock(ctx, root, options.SkipBusy)
 		if err != nil {
 			return report, err
 		}
@@ -533,12 +533,29 @@ func ClockCheckDue(root string, names []string) bool {
 
 // A periodic check must never initiate recovery of an interrupted snapshot
 // or rebuild a deleted deployment. Only foreground lifecycle commands do that.
-func tryClockLock(root string) (*lock.File, error) {
-	held, err := lock.TryAcquire(deploymentLockPath(root), false)
-	if errors.Is(err, lock.ErrBusy) {
+// A startup or re-enable worker can race the user's first foreground
+// command. Give that worker a short grace period at both the read and
+// commit boundaries. Periodic and on-access workers still skip busy roots.
+func backgroundClockLock(ctx context.Context, path string, skipBusy bool) (*lock.File, error) {
+	if skipBusy {
+		held, err := lock.TryAcquire(path, false)
+		if errors.Is(err, lock.ErrBusy) {
+			return nil, nil
+		}
+		return held, err
+	}
+	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	held, err := lock.Acquire(wait, path, false)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		return nil, nil
 	}
-	if err != nil {
+	return held, err
+}
+
+func clockDeploymentLock(ctx context.Context, root string, skipBusy bool) (*lock.File, error) {
+	held, err := backgroundClockLock(ctx, deploymentLockPath(root), skipBusy)
+	if err != nil || held == nil {
 		return nil, err
 	}
 	if e := checkSnapshotPending(root); e != nil {

@@ -2,6 +2,7 @@ package linuxvm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/lock"
 	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/timesync"
 )
@@ -121,6 +123,42 @@ func TestAutomaticTimeDoesNotQueueBehindLifecycleOrCreateDeployment(t *testing.T
 		t.Fatalf("foreground SyncGuestTime did not wait for lock release: %v", err)
 	}
 	<-released
+}
+
+func TestStartupClockWaitsForBriefContentionWithoutBlockingOtherWorkers(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	config, _ := preparedStartFixture(t)
+	root := config.Deployment.Root
+	t.Setenv("BARN_HOME", root)
+	manager := Manager{Nodes: []string{"meta"}}
+	if err := os.MkdirAll(filepath.Join(root, "locks"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{deploymentLockPath(root), filepath.Join(root, "locks", "time.lock")} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			held, err := lock.TryAcquire(path, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if _, err := backgroundClockLock(ctx, path, false); !errors.Is(err, context.Canceled) {
+				t.Errorf("canceled startup: %v", err)
+			}
+			if other, err := backgroundClockLock(context.Background(), path, true); other != nil || err != nil {
+				t.Errorf("on-access worker should skip the held lock: %+v %v", other, err)
+			}
+			released := make(chan error, 1)
+			time.AfterFunc(50*time.Millisecond, func() { released <- held.Release() })
+			report, err := manager.Time(context.Background(), timesync.Options{Automatic: true, Sync: true})
+			if releaseErr := <-released; releaseErr != nil {
+				t.Fatal(releaseErr)
+			}
+			if err != nil || len(report.Nodes) != 1 || report.Nodes[0].Action != "skipped-stopped" {
+				t.Fatalf("startup dropped its check: %+v %v", report, err)
+			}
+		})
+	}
 }
 
 func TestPruneClockRecordsRemovesSelectedAndWholeDeploymentHistory(t *testing.T) {

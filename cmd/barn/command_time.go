@@ -74,7 +74,7 @@ and host time services unchanged.`, Example: `  barn time status
 				go func() { installed <- ensureClockTimer(ctx) }()
 			}
 			manager := linuxvm.Manager{Nodes: nodes, Progress: deferredProgressReporter(&progressItem)}
-			report, err := manager.Time(ctx, timesync.Options{Sync: name == "sync", Automatic: automatic, SkipBusy: automatic, IfDue: ifDue})
+			report, err := manager.Time(ctx, timesync.Options{Sync: name == "sync", Automatic: automatic, SkipBusy: ifDue, IfDue: ifDue})
 			if startup {
 				err = errors.Join(err, <-installed)
 			}
