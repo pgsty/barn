@@ -49,6 +49,9 @@ func (m Manager) Plan(ctx context.Context, requested spec.Resolved) (LifecyclePl
 	var deploymentState state.DeploymentState
 	var blocked string
 	if err == nil {
+		if e := checkSnapshotPending(deploymentValue.Root); e != nil {
+			return LifecyclePlan{}, e
+		}
 		deploymentState, err = (state.Store{Root: deploymentValue.Root}).ReadDeployment()
 		if err != nil && !missingPath(err) {
 			return LifecyclePlan{}, err
@@ -117,7 +120,28 @@ func (m Manager) Plan(ctx context.Context, requested spec.Resolved) (LifecyclePl
 	if err != nil {
 		return LifecyclePlan{}, err
 	}
-	return m.finalizeLifecyclePlanAction(ctx, store, deploymentState.Resolved, selected, selectedSet, hasState, diff, runtimeDrift, result)
+	result, err = m.finalizeLifecyclePlanAction(ctx, store, deploymentState.Resolved, selected, selectedSet, hasState, diff, runtimeDrift, result)
+	if err != nil || result.Blocked != "" {
+		return result, err
+	}
+	if err := guardSnapshotCreate(store.Root, requested, result.Create); err != nil {
+		result.Action, result.Blocked = "blocked-snapshot", err.Error()
+		return result, nil
+	}
+	affected := nodeNameSet(result.Recreate)
+	for _, name := range result.Resize {
+		before, _ := nodeSpec(deploymentState.Resolved, name)
+		after, _ := nodeSpec(requested, name)
+		if before.RootDisk != after.RootDisk {
+			affected[name] = struct{}{}
+		}
+	}
+	if len(affected) > 0 {
+		if err := guardSnapshotNodes(store.Root, affected); err != nil {
+			result.Action, result.Blocked = "blocked-snapshot", err.Error()
+		}
+	}
+	return result, nil
 }
 
 func buildBaseLifecyclePlan(selectedRequested spec.Resolved, selected []string, images map[string]image.Entry, hash, blocked string) LifecyclePlan {

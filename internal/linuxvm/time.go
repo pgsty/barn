@@ -531,6 +531,8 @@ func ClockCheckDue(root string, names []string) bool {
 	return false
 }
 
+// A periodic check must never initiate recovery of an interrupted snapshot
+// or rebuild a deleted deployment. Only foreground lifecycle commands do that.
 func tryClockLock(root string) (*lock.File, error) {
 	held, err := lock.TryAcquire(deploymentLockPath(root), false)
 	if errors.Is(err, lock.ErrBusy) {
@@ -538,6 +540,9 @@ func tryClockLock(root string) (*lock.File, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if e := checkSnapshotPending(root); e != nil {
+		return nil, lock.JoinRelease(e, held, "clock snapshot check")
 	}
 	return held, nil
 }

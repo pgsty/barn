@@ -564,6 +564,19 @@ func (m Manager) Resize(ctx context.Context, requested spec.Resolved) (Status, e
 	if len(selected) != 0 {
 		selectedNames = selected
 	}
+	var growing []string
+	for _, name := range selectedNames {
+		before, _ := nodeSpec(current.Resolved, name)
+		after, _ := nodeSpec(merged, name)
+		if after.RootDisk > before.RootDisk {
+			growing = append(growing, name)
+		}
+	}
+	if len(growing) > 0 {
+		if err := guardSnapshotNodes(deploymentValue.Root, nodeNameSet(growing)); err != nil {
+			return Status{}, err
+		}
+	}
 	addresses := resolvedNodeAddresses(merged)
 	reportNode := func(name, phase, message string, done bool) {
 		m.Progress.Report(activity.Event{Phase: "resize", Node: name, Address: addresses[name], State: phase, Message: message, Done: done})

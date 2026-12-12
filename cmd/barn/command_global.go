@@ -52,7 +52,7 @@ func newNukeCommand(stdout, stderr io.Writer) *cobra.Command {
 		Use:   "nuke",
 		Short: "Discard all Linux deployments and orphaned VMs across every BARN_HOME",
 		Long: `Power off and delete every Linux virtual machine, root disk, persistent data
-disk, SSH key, deployment state file, orphaned Barn Linux QEMU process, default
+disk, snapshot, SSH key, deployment state file, orphaned Barn Linux QEMU process, default
 Linux SSH client configuration (~/.ssh/barn_config), and automatic clock check
 timer across all BARN_HOME directories owned by the current Unix user.
 
@@ -149,6 +149,9 @@ func nukeScope(status linuxvm.GlobalStatus, userHome string) string {
 		}
 		display := displayHomePath(home.Root, userHome)
 		extra := home.State
+		if home.Snapshots > 0 {
+			extra += fmt.Sprintf(", %d snapshot(s)", home.Snapshots)
+		}
 		if home.PersistentDisks > 0 {
 			extra += fmt.Sprintf(", %d persistent data disk(s)", home.PersistentDisks)
 		} else if home.State == "residual" && home.HasKeys {
@@ -292,6 +295,8 @@ func homeAddressSummary(home linuxvm.GlobalHomeStatus) string {
 		return addresses[0] + ", " + addresses[1]
 	case len(addresses) > 2:
 		return addresses[0] + ".." + addresses[len(addresses)-1]
+	case home.Snapshots > 0:
+		return fmt.Sprintf("(%d snapshots, %d persistent disks)", home.Snapshots, home.PersistentDisks)
 	case home.PersistentDisks > 0:
 		return fmt.Sprintf("(%d persistent disk(s))", home.PersistentDisks)
 	case home.CIDR != "":

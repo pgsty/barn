@@ -168,7 +168,7 @@ func (m Manager) destroy(ctx context.Context, options destroyOptions) (_ Status,
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment destroy lock")
 	}()
-	status, err := m.destroyLocked(ctx, deploymentValue, options.check)
+	status, err := m.destroyLocked(ctx, deploymentValue, options.check, options.purge)
 	if err != nil || !options.deletePersistent {
 		return status, err
 	}
@@ -188,7 +188,7 @@ func (m Manager) destroy(ctx context.Context, options destroyOptions) (_ Status,
 		if err := m.purgeDeploymentLocked(ctx, deploymentValue); err != nil {
 			return status, fmt.Errorf("destroy succeeded but purge failed: %w", err)
 		}
-		status.Message = "destroyed node artifacts and persistent data disks; purged deployment keys and state; images remain cached"
+		status.Message = "destroyed node artifacts and persistent data disks; purged snapshots, deployment keys and state; images remain cached"
 		report("purge", "purged", "node, disks, keys and state removed", true)
 	} else {
 		report("destroy", "removed", "node and persistent disks removed", true)
@@ -196,7 +196,7 @@ func (m Manager) destroy(ctx context.Context, options destroyOptions) (_ Status,
 	return status, nil
 }
 
-func (m Manager) destroyLocked(ctx context.Context, deploymentValue deploymentInfo, check func(deploymentInfo, state.DeploymentState) error) (_ Status, returnErr error) {
+func (m Manager) destroyLocked(ctx context.Context, deploymentValue deploymentInfo, check func(deploymentInfo, state.DeploymentState) error, purge bool) (_ Status, returnErr error) {
 	store := state.Store{Root: deploymentValue.Root}
 	deploymentState, err := store.ReadDeployment()
 	if err != nil {
@@ -216,6 +216,21 @@ func (m Manager) destroyLocked(ctx context.Context, deploymentValue deploymentIn
 		return Status{}, errors.New("destroy currently requires selecting the complete deployment")
 	}
 	selectedSet := nodeNameSet(selected)
+	if purge {
+		if _, err := snapshotInventory(deploymentValue.Root); err != nil {
+			return Status{}, err
+		}
+	} else {
+		affected := nodeNameSet(selected)
+		if partial && m.dropFromSpec {
+			if successor := controlSuccessor(deploymentState.Resolved, selectedSet); successor != "" {
+				affected[successor] = struct{}{}
+			}
+		}
+		if err := guardSnapshotNodes(deploymentValue.Root, affected); err != nil {
+			return Status{}, err
+		}
+	}
 	addresses := resolvedNodeAddresses(deploymentState.Resolved)
 	reportNode := func(name, phase, message string, done bool) {
 		m.Progress.Report(activity.Event{

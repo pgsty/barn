@@ -29,8 +29,10 @@ func newTimeCommand(stdout, stderr io.Writer) *cobra.Command {
 Automatic checks are enabled by default. Use barn time auto disable before
 running experiments that change guest time.
 Time sync immediately sets selected running guests to the host clock, forwards
-or backwards. Automatic checks correct offsets above two seconds. Barn leaves
-guest NTP configuration and host time services unchanged.`, Example: `  barn time status
+or backwards. Automatic checks correct offsets above two seconds. After a
+snapshot restore the first sync also verifies the virtual hardware clock and
+corrects system clock offsets above 500 ms. Barn leaves guest NTP configuration
+and host time services unchanged.`, Example: `  barn time status
   barn time sync
   barn time auto enable`}
 	configureHelpOnly(command, "time requires status, sync, or auto", stdout, stderr)
@@ -123,7 +125,7 @@ task checks for resume every minute and checks running guests every five
 minutes. One timer covers the user's registered Linux deployments.
 
 Without node names, enable and disable change the user-wide policy. Named
-exceptions apply to this BARN_HOME and survive restarts.
+exceptions apply to this BARN_HOME and survive restart and snapshot restore.
 Global disable takes precedence. Guest NTP settings are independent.`,
 		Example: "  barn time auto status\n  barn time auto disable meta\n  barn time auto enable meta\n  barn time auto disable"}
 	configureHelpOnly(auto, "time auto requires enable, disable, or status", stdout, stderr)

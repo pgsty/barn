@@ -339,6 +339,9 @@ func (m Manager) Status(ctx context.Context) (Status, error) {
 // statusReadOnly never queues behind another barn command: while one holds
 // the deployment, it reports the recorded state without converging it.
 func (m Manager) statusReadOnly(ctx context.Context, deploymentValue deploymentInfo) (_ Status, returnErr error) {
+	if err := checkSnapshotPending(deploymentValue.Root); err != nil {
+		return Status{}, err
+	}
 	deploymentLock, holder, err := tryDeploymentLock(deploymentValue.Root, false)
 	if err != nil {
 		return Status{}, err

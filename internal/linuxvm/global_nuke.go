@@ -37,6 +37,7 @@ type nukeScope struct {
 	exists    bool
 	entries   []scopeEntry
 	processes []process.Identity
+	snapshots []string
 }
 
 func (s *nukeScope) matches(other *nukeScope) bool {
@@ -44,7 +45,7 @@ func (s *nukeScope) matches(other *nukeScope) bool {
 }
 
 func captureNukeScope(root string, live []OrphanedQEMU) (*nukeScope, error) {
-	return captureRemovalScope(root, live, nil, []string{".barn-home-id", "state.json", "nodes", "disks", "keys", "guest-warnings", "events.jsonl", "time-sync.json", "time-last.json"})
+	return captureRemovalScope(root, live, nil, []string{".barn-home-id", "state.json", "nodes", "disks", "keys", "snapshots", "guest-warnings", "events.jsonl", "time-sync.json", "time-last.json"})
 }
 
 func captureRemovalScope(root string, live []OrphanedQEMU, selected, paths []string) (*nukeScope, error) {
@@ -176,6 +177,14 @@ func nukeHome(ctx context.Context, home GlobalHomeStatus, opts GlobalNukeOptions
 	if !home.scope.matches(current) {
 		return outcome, "scope", conflict
 	}
+	if current.exists && !home.processOnly {
+		if err := recoverSnapshots(ctx, home.Root); err != nil {
+			return outcome, "snapshot", err
+		}
+		if _, err := snapshotInventory(home.Root); err != nil {
+			return outcome, "snapshot", err
+		}
+	}
 	stopOrphan := opts.StopOrphan
 	if stopOrphan == nil {
 		stopOrphan = defaultStopOrphan
@@ -196,7 +205,7 @@ func nukeHome(ctx context.Context, home GlobalHomeStatus, opts GlobalNukeOptions
 		if err := reconcileControlHashes(home.Root); err != nil {
 			return outcome, "destroy", err
 		}
-		status, err := manager.destroyLocked(ctx, deployment, nil)
+		status, err := manager.destroyLocked(ctx, deployment, nil, true)
 		if err != nil {
 			return outcome, "destroy", err
 		}

@@ -1,0 +1,35 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSnapshotReadOnlyCommandsDoNotInitializeDeployment(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "unused")
+	t.Setenv("BARN_HOME", root)
+	for _, test := range []struct {
+		args []string
+		exit int
+	}{
+		{[]string{"list"}, exitOK},
+		{[]string{"save", "baseline", "--dry-run"}, exitConflict},
+		{[]string{"restore", "baseline", "--dry-run"}, exitConflict},
+		{[]string{"restore", "baseline", "node-1"}, exitUsage},
+		{[]string{"save", "../escape", "--dry-run"}, exitUsage},
+		{[]string{"save", "with_underscore", "--dry-run"}, exitUsage},
+		{[]string{"delete", "baseline", "--expect-plan="}, exitUsage},
+	} {
+		var out, stderr bytes.Buffer
+		code := run(append([]string{"--json", "snapshot"}, test.args...), &out, &stderr)
+		if code != test.exit || !json.Valid(out.Bytes()) {
+			t.Errorf("snapshot %v exit %d, stdout %s stderr %s", test.args, code, out.String(), stderr.String())
+		}
+		if _, err := os.Lstat(root); !os.IsNotExist(err) {
+			t.Fatal("read-only operation created deployment files")
+		}
+	}
+}

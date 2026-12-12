@@ -118,7 +118,8 @@ every BARN_HOME owned by the current user (equivalent to barn ps).`,
 Destroy never infers deletion from a missing inventory entry. On a terminal it
 asks you to type destroy; automation must pass --yes (or --force). Persistent
 disks and keys are preserved unless their wider deletion flags are explicit.
-Destroying the control node makes the first remaining node the control node;
+Snapshots block ordinary removal of their VMs. Explicit --purge also removes
+all snapshots in this home. Destroying the control node makes the first remaining node the control node;
 update the inventory control role, then run up to install its control SSH
 access. Removing nodes refreshes the SSH client configuration for the
 remaining deployment; destroying the whole deployment also removes the SSH
@@ -184,7 +185,7 @@ func newLifecycleCommand(name, short string, stdout, stderr io.Writer) *cobra.Co
 		command.Flags().BoolVar(&options.Force, "force", false, "destroy without the interactive confirmation (required without a terminal)")
 		command.Flags().BoolVar(&options.Force, "yes", false, "same as --force")
 		command.Flags().BoolVar(&options.DeletePersistent, "delete-persistent", false, "also delete owned persistent data disks")
-		command.Flags().BoolVar(&options.Purge, "purge", false, "terminal disposal: also delete persistent disks, keys, and deployment state")
+		command.Flags().BoolVar(&options.Purge, "purge", false, "terminal disposal: also delete persistent disks, snapshots, keys, and deployment state")
 		noFileCompletions(command, "force", "yes", "delete-persistent", "purge")
 	}
 	if lifecycleReadsConfig(name) {
@@ -233,7 +234,7 @@ func newPurgeCommand(stdout, stderr io.Writer) *cobra.Command {
 		Use:   "purge",
 		Short: "Discard the entire deployment, including persistent data",
 		Long: `Destroy every virtual machine in the applied deployment and delete its
-root disks, persistent data disks, SSH keys, state, and default SSH client
+root disks, persistent data disks, snapshots, SSH keys, state, and default SSH client
 configuration. The verified image cache and host-global network remain
 installed.
 

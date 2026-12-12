@@ -168,6 +168,9 @@ func (controller vmController) CreateAndStart(ctx context.Context) (_ createOutc
 	if err != nil {
 		return result, err
 	}
+	if err := guardSnapshotCreate(controller.Deployment.Root, controller.Prepare.Resolved, createNames); err != nil {
+		return result, err
+	}
 	addresses := resolvedNodeAddresses(controller.Prepare.Resolved)
 	progressNames := controller.StartNodes
 	if len(progressNames) == 0 {

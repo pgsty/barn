@@ -311,7 +311,7 @@ inventory; validate always requires an inventory file.`,
 	purge.GroupID = "lifecycle"
 	nuke := newNukeCommand(stdout, stderr)
 	nuke.GroupID = "lifecycle"
-	root.AddCommand(ps, destroy, purge, nuke)
+	root.AddCommand(ps, destroy, purge, nuke, newSnapshotCommand(stdout, stderr))
 	ssh := remoteOperation(
 		"ssh [node] [-- command...]",
 		"Open SSH or run a command in a guest",

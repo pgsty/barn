@@ -207,6 +207,9 @@ func (m Manager) prepareRootResize(ctx context.Context, deployment deploymentInf
 	if node.RootResize == nil && target.RootDisk == before.RootDisk {
 		return preparedRootResize{unchanged: true}, nil
 	}
+	if err := guardSnapshotNodes(deployment.Root, nodeNameSet([]string{node.Node})); err != nil {
+		return preparedRootResize{}, err
+	}
 	if target.RootDisk < before.RootDisk || target.RootDisk%512 != 0 {
 		return preparedRootResize{}, errors.New("root resize only supports growth to a 512-byte-aligned absolute size")
 	}

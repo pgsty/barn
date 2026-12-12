@@ -118,6 +118,7 @@ type GlobalHomeStatus struct {
 	RunningNodes    int                `json:"running_nodes"`
 	TotalNodes      int                `json:"total_nodes"`
 	PersistentDisks int                `json:"persistent_disks"`
+	Snapshots       int                `json:"snapshots,omitempty"`
 	HasKeys         bool               `json:"has_keys,omitempty"`
 	Note            string             `json:"note,omitempty"`
 	Error           string             `json:"error,omitempty"`
@@ -560,6 +561,13 @@ func inspectGlobalHome(ctx context.Context, root string, current bool, barnVersi
 		return home, false, fmt.Errorf("inventory persistent disks in %s: %w", root, err)
 	}
 	home.PersistentDisks = diskCount
+	refs, snapshotErr := snapshotInventory(root)
+	if snapshotErr != nil {
+		home.State = "broken"
+		home.Error = snapshotErr.Error()
+		return home, true, nil
+	}
+	home.Snapshots = len(refs)
 	home.HasKeys = hasLinuxKeys(root)
 	statePath := filepath.Join(root, "state.json")
 	if _, stateErr := os.Lstat(statePath); stateErr == nil {
@@ -636,7 +644,7 @@ func inspectGlobalHome(ctx context.Context, root string, current bool, barnVersi
 		home.State = "orphaned"
 	case home.RunningNodes > 0:
 		home.State = "running"
-	case home.TotalNodes > 0 || home.PersistentDisks > 0 || hasResidualLinuxFiles(root):
+	case home.TotalNodes > 0 || home.PersistentDisks > 0 || home.Snapshots > 0 || hasResidualLinuxFiles(root):
 		home.State = "residual"
 	default:
 		home.State = "empty"
@@ -882,10 +890,10 @@ func DiscoverGlobal(ctx context.Context, opts GlobalDiscoverOptions) (GlobalStat
 		// Loose filenames do not prove this directory still belongs to Barn.
 		// A process may outlive its root and an SSH fragment may outlive both.
 		_, deploymentErr := os.Lstat(filepath.Join(root, "state.json"))
-		if errors.Is(deploymentErr, os.ErrNotExist) && len(home.orphans) > 0 && home.TotalNodes == len(home.orphans) && home.PersistentDisks == 0 && registered[key].RootID == "" {
+		if errors.Is(deploymentErr, os.ErrNotExist) && len(home.orphans) > 0 && home.TotalNodes == len(home.orphans) && home.PersistentDisks == 0 && home.Snapshots == 0 && registered[key].RootID == "" {
 			home.processOnly = true
 		}
-		if home.State == "residual" && home.TotalNodes == 0 && home.PersistentDisks == 0 {
+		if home.State == "residual" && home.TotalNodes == 0 && home.PersistentDisks == 0 && home.Snapshots == 0 {
 			record, exists := registered[key]
 			if !exists || record.RootID == "" {
 				continue

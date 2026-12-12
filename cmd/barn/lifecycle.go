@@ -395,6 +395,9 @@ func renderPlanText(stdout io.Writer, plan linuxvm.LifecyclePlan, resolved spec.
 	}
 	if plan.Blocked != "" {
 		textField(stdout, 12, "blocked", plan.Blocked)
+		if plan.Action == "blocked-snapshot" {
+			return
+		}
 	}
 	switch plan.Action {
 	case "none":
@@ -499,7 +502,7 @@ func buildLifecycleOperation(
 			if len(nodes) != 0 {
 				return 0, nil, newUsageError(errors.New("purge does not accept node selectors"))
 			}
-			if err := confirmPurge(options.Ask, purgeScope(resolved), os.Stdin, stderr); err != nil {
+			if err := confirmPurge(options.Ask, purgeScope(resolved)+manager.SnapshotRemovalNote(), os.Stdin, stderr); err != nil {
 				return 0, nil, err
 			}
 			deletePersistent, purge = true, true
@@ -508,7 +511,11 @@ func buildLifecycleOperation(
 				return 0, nil, newUsageError(errors.New("--delete-persistent and --purge apply to whole-deployment destroy only"))
 			}
 			if !options.Force && term.IsTerminal(int(os.Stdin.Fd())) {
-				bestEffortln(stderr, destroyScope(resolved, nodes, deletePersistent, purge))
+				scope := destroyScope(resolved, nodes, deletePersistent, purge)
+				if purge {
+					scope += manager.SnapshotRemovalNote()
+				}
+				bestEffortln(stderr, scope)
 			}
 			if err := confirmCLIAction(options.Force, "destroy", stderr); err != nil {
 				if errors.Is(err, ErrCancelled) {
@@ -765,7 +772,7 @@ func runPurgeCommand(parent context.Context, ask bool, parallelism *int, stderr 
 			return commandOutcome{}, classifyPrivateLifecycleError(err, "")
 		}
 	}
-	if err := confirmPurge(ask, fmt.Sprintf("purge scope: residual deployment data under %s, including retained persistent data disks and the deployment keys (images stay cached)", root), os.Stdin, stderr); err != nil {
+	if err := confirmPurge(ask, fmt.Sprintf("purge scope: residual deployment data under %s, including retained persistent data disks and the deployment keys (images stay cached)", root)+manager.SnapshotRemovalNote(), os.Stdin, stderr); err != nil {
 		return commandOutcome{}, err
 	}
 

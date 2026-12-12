@@ -77,6 +77,9 @@ func (m Manager) purgeKeys(ctx context.Context, apply bool) (_ sshkeys.PurgeRepo
 }
 
 func (m Manager) purgeKeysLocked(ctx context.Context, deploymentValue deploymentInfo, apply bool) (sshkeys.PurgeReport, error) {
+	if err := guardSnapshotNodes(deploymentValue.Root, nil); err != nil {
+		return sshkeys.PurgeReport{}, err
+	}
 	if err := ensureNoRetainedNodes(ctx, deploymentValue); err != nil {
 		return sshkeys.PurgeReport{}, err
 	}

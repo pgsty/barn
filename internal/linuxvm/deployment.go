@@ -17,6 +17,7 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/snapshot"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/sshconfig"
 	"github.com/pgsty/barn/internal/state"
@@ -67,8 +68,13 @@ var deploymentLockWait = 10 * time.Minute
 // one global deployment. flock releases automatically on process exit.
 func acquireDeploymentLock(ctx context.Context, root string, shared bool, progress activity.Reporter) (*lock.File, error) {
 	held, err := waitForLock(ctx, deploymentLockPath(root), shared, progress)
+	if err == nil && shared {
+		if pendingErr := checkSnapshotPending(root); pendingErr != nil {
+			return nil, lock.JoinRelease(pendingErr, held, "snapshot read lock")
+		}
+	}
 	if err == nil && !shared {
-		if err := reconcileControlHashes(root); err != nil {
+		if err := beforeDeploymentWrite(ctx, root); err != nil {
 			return nil, lock.JoinRelease(err, held, "deployment recovery lock")
 		}
 	}
@@ -115,7 +121,7 @@ func tryDeploymentLock(root string, shared bool) (*lock.File, string, error) {
 		return nil, lockHolder(path), nil
 	}
 	if err == nil && !shared {
-		if err := reconcileControlHashes(root); err != nil {
+		if err := beforeDeploymentWrite(context.Background(), root); err != nil {
 			return nil, "", lock.JoinRelease(err, held, "deployment recovery lock")
 		}
 		_ = held.Record(currentHolder())
@@ -176,6 +182,15 @@ func (m Manager) PurgeDeployment(ctx context.Context) (returnErr error) {
 }
 
 func (m Manager) purgeDeploymentLocked(ctx context.Context, deploymentValue deploymentInfo) error {
+	if err := ensureNoRetainedNodes(ctx, deploymentValue); err != nil {
+		return err
+	}
+	if _, err := snapshotInventory(deploymentValue.Root); err != nil {
+		return err
+	}
+	if err := (snapshot.Store{Root: deploymentValue.Root}).Purge(); err != nil {
+		return err
+	}
 	if _, err := m.purgeKeysLocked(ctx, deploymentValue, true); err != nil {
 		return err
 	}
@@ -270,6 +285,9 @@ func (m Manager) purgeResidualLocked(ctx context.Context) (_ int, returnErr erro
 		return 0, failure.New(failure.Conflict, errors.New("deployment state appeared before residual purge; run barn destroy --purge instead")).Then("run barn destroy --purge")
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return 0, failure.Fallback(failure.Integrity, fmt.Errorf("inspect deployment state before residual purge: %w", statErr))
+	}
+	if _, err := snapshotInventory(deploymentValue.Root); err != nil {
+		return 0, err
 	}
 	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing retained persistent disks"})
 	deleted, err := m.deletePersistentLocked(ctx, deploymentValue)
@@ -367,7 +385,10 @@ func validImageDigest(value string) bool {
 // NodeImageReferences protects each node's backing filename as well as its
 // recorded digest, including bases retired from the current catalog.
 func NodeImageReferences(dataRoot string) ([]image.Entry, error) {
-	var references []image.Entry
+	references, err := snapshotReferences(dataRoot)
+	if err != nil {
+		return nil, err
+	}
 	store := state.Store{Root: dataRoot}
 	names, readErr := store.ListNodes()
 	if readErr != nil {
@@ -405,6 +426,15 @@ func NodeImageReferences(dataRoot string) ([]image.Entry, error) {
 // qcow2 backing path.
 func CheckImageCacheInUse(dataRoot string) image.CacheReferenceCheck {
 	return func(ctx context.Context, entry image.Entry, cachePath string, inspect func(context.Context, string) (disk.Info, error)) error {
+		refs, err := snapshotReferences(dataRoot)
+		if err != nil {
+			return err
+		}
+		for _, r := range refs {
+			if r.SHA256 == entry.SHA256 || r.CacheFile == entry.CacheFile || filepath.Join(dataRoot, "images", r.CacheFile) == cachePath {
+				return fmt.Errorf("cached image is still referenced by a snapshot")
+			}
+		}
 		store := state.Store{Root: dataRoot}
 		names, err := store.ListNodes()
 		if err != nil {
@@ -436,7 +466,7 @@ func CheckImageCacheInUse(dataRoot string) image.CacheReferenceCheck {
 }
 
 func (m Manager) localRemovalScope(root string) (*nukeScope, error) {
-	paths := []string{".barn-home-id", "state.json", "nodes"}
+	paths := []string{".barn-home-id", "state.json", "nodes", "snapshots"}
 	if len(m.Nodes) == 0 {
 		paths = append(paths, "disks", "keys")
 	}
@@ -480,6 +510,13 @@ func (m *Manager) PreviewRemoval(ctx context.Context, expected *spec.Resolved) (
 	if err != nil {
 		return err
 	}
+	all, err := snapshotInventory(deployment.Root)
+	if err != nil {
+		return err
+	}
+	for _, item := range all {
+		scope.snapshots = append(scope.snapshots, item.Name)
+	}
 	m.confirmedScope = scope
 	return nil
 }
@@ -497,7 +534,7 @@ func (m Manager) acquireRemovalLock(ctx context.Context, root string) (*lock.Fil
 		err = removalScopeChanged()
 	}
 	if err == nil {
-		err = reconcileControlHashes(root)
+		err = beforeDeploymentWrite(ctx, root)
 	}
 	if err != nil {
 		return nil, lock.JoinRelease(err, held, "removal lock")

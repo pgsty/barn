@@ -43,6 +43,9 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 		return Status{}, err
 	}
 	requested = preserveCommittedDefinitions(store, persisted.Resolved, requested)
+	if err := guardSnapshotCreate(store.Root, requested, nil); err != nil {
+		return Status{}, err
+	}
 	runtimeRequested, err := selectedOperationResolved(store, requested, selected, len(m.Nodes) != 0)
 	if err != nil {
 		return Status{}, err
