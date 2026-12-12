@@ -59,16 +59,16 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 			creating = append(creating, name)
 		}
 	}
-	runtime, qemuPath, backend, err := m.preflightBoot(ctx, runtimeRequested, creating)
+	boot, err := m.preflightBoot(ctx, runtimeRequested, creating)
 	if err != nil {
 		return Status{}, err
 	}
-	if drifted, err := runtimeDriftNodes(store, resolvedNodeSelection(requested, selected), runtime.Profile); err != nil {
+	if drifted, err := runtimeDriftNodes(store, resolvedNodeSelection(requested, selected), boot.Profile); err != nil {
 		return Status{}, err
 	} else if len(drifted) != 0 {
 		return Status{}, fmt.Errorf("%w: existing node runtime differs for %s", ErrRecreateRequired, strings.Join(drifted, ", "))
 	}
-	if err := m.preflightShares(ctx, deploymentValue, store, persisted.Resolved, requested, selected, qemuPath); err != nil {
+	if err := m.preflightShares(ctx, deploymentValue, store, persisted.Resolved, requested, selected, boot.QEMUBinary); err != nil {
 		return Status{}, err
 	}
 	if err := validatePrivatePersistentDesired(deploymentValue, requested); err != nil {
@@ -91,7 +91,7 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 			return Status{}, err
 		}
 	}
-	return m.upWithBackend(ctx, requested, &backend)
+	return m.upWithBackend(ctx, requested, &boot.Backend)
 }
 
 type existingUpPlan struct {

@@ -123,11 +123,12 @@ func (resizeGuestRunner) Run(_ context.Context, _ string, args ...string) (execx
 	return execx.Result{Stdout: []byte("2147483648\n")}, nil
 }
 
-func startResizeProcess(t *testing.T, node *state.NodeState) {
+func startResizeProcess(t *testing.T, node *state.NodeState, extra ...string) {
 	t.Helper()
 	node.Invocation = qemu.Invocation{Binary: os.Args[0], Args: []string{
 		"-test.run=^TestResizeProcessHelper$", "--", "-smp", "1,maxcpus=4", "-m", "2048M,slots=2,maxmem=8192M",
 	}}
+	node.Invocation.Args = append(node.Invocation.Args, extra...)
 	child := exec.Command(node.Invocation.Binary, node.Invocation.Args...)
 	child.Env = append(os.Environ(), "BARN_RESIZE_TEST_PROCESS=1")
 	stdout, err := child.StdoutPipe()

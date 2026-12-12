@@ -20,6 +20,7 @@ import (
 	"github.com/pgsty/barn/internal/platform"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/spec"
+	"github.com/pgsty/barn/internal/state"
 )
 
 type diskOps interface {
@@ -210,6 +211,74 @@ func privateBackend(config prepareOptions, node plannedNode) *qemu.PrivateNetwor
 	return &qemu.PrivateNetwork{MAC: node.PrivateMAC, Bridge: "barn0", BridgeHelper: config.Backend.LinuxBridgeHelper}
 }
 
+func plannedArtifacts(nodeDir, name string) (nodeArtifacts, error) {
+	artifacts := nodeArtifacts{Name: name, NodeDir: nodeDir, Journal: filepath.Join(nodeDir, "private-prepare.json"), Root: filepath.Join(nodeDir, "root.qcow2"), Seed: filepath.Join(nodeDir, "seed.iso"), SerialLog: filepath.Join(nodeDir, "serial.log")}
+	var err error
+	artifacts.RootSerial, err = identity.DiskSerial(name, "root")
+	return artifacts, err
+}
+
+func buildNodeInvocation(config prepareOptions, nodePlan plannedNode, definition spec.Node, artifacts nodeArtifacts) (qemu.Invocation, error) {
+	var firmware *qemu.Firmware
+	if artifacts.NVRAM != "" {
+		firmware = &qemu.Firmware{Code: config.Firmware.Code, Vars: artifacts.NVRAM}
+	}
+	qemuData := make([]qemu.Disk, 0, len(artifacts.Data))
+	for _, data := range artifacts.Data {
+		qemuData = append(qemuData, qemu.Disk{Path: data.Path, Serial: data.Serial})
+	}
+	forwards := []qemu.Forward{{Bind: "127.0.0.1", Host: config.SSHPorts[definition.Name], Guest: 22}}
+	for _, forward := range definition.Forwards {
+		forwards = append(forwards, qemu.Forward{Bind: forward.Bind, Host: forward.Host, Guest: forward.Guest})
+	}
+	return qemu.Build(qemu.Config{
+		Profile: config.Profile, Binary: config.QEMUBinary, Name: definition.Name, UUID: nodePlan.VMUUID,
+		CPUs: definition.CPUs, Memory: definition.Memory, Firmware: firmware,
+		Root: qemu.Disk{Path: artifacts.Root, Serial: artifacts.RootSerial}, Data: qemuData, Seed: artifacts.Seed,
+		QMP: nodePlan.Runtime.QMP, PIDFile: nodePlan.Runtime.PIDFile, SerialLog: artifacts.SerialLog,
+		MgmtMAC: nodePlan.ManagementMAC, Forwards: forwards, Private: privateBackend(config, nodePlan), Shares: hostshare.QEMU(definition.Shares), Detach: true,
+	})
+}
+
+// Validate the actual QEMU argument builder without creating a disk. Retained
+// disks may be reattached from the persistent store instead of the node slot.
+func (config prepareOptions) checkReplacementInvocations(deployment deploymentInfo, requested spec.Resolved, creating []string) error {
+	plan, err := buildPlanForRoot(canonicalOrClean(deployment.Root), requested, os.Getuid(), nil, nil)
+	if err != nil {
+		return err
+	}
+	config.SSHPorts, err = allocateMissingSSHPorts(requested, creating, make(map[uint16]struct{}), state.Store{Root: deployment.Root})
+	if err != nil {
+		return err
+	}
+	for _, name := range creating {
+		definition, _ := nodeSpec(requested, name)
+		nodePlan, _ := plan.Node(name)
+		dir, err := deployment.NodeDir(name)
+		if err != nil {
+			return err
+		}
+		artifacts, err := plannedArtifacts(dir, name)
+		if err != nil {
+			return err
+		}
+		if config.UseUEFI || config.Profile.RequiresUEFI {
+			artifacts.NVRAM = filepath.Join(dir, "nvram.fd")
+		}
+		for _, diskSpec := range definition.Disks {
+			serial, err := identity.DiskSerial(name, diskSpec.Name)
+			if err != nil {
+				return err
+			}
+			artifacts.Data = append(artifacts.Data, dataArtifact{Serial: serial, Path: filepath.Join(dir, diskSpec.Name+".qcow2")})
+		}
+		if _, err := buildNodeInvocation(config, nodePlan, definition, artifacts); err != nil {
+			return fmt.Errorf("node %s QEMU preflight: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func prepareNode(ctx context.Context, config prepareOptions, name string) (nodeArtifacts, error) {
 	if err := validatePrepareConfig(config); err != nil {
 		return nodeArtifacts{}, err
@@ -322,8 +391,8 @@ func prepareNode(ctx context.Context, config prepareOptions, name string) (nodeA
 	if err := writePrepareJournal(journalPath, journal); err != nil {
 		return nodeArtifacts{}, err
 	}
-	artifacts := nodeArtifacts{Name: name, NodeDir: nodeDir, Journal: journalPath, Root: filepath.Join(nodeDir, "root.qcow2"), Seed: filepath.Join(nodeDir, "seed.iso"), SerialLog: filepath.Join(nodeDir, "serial.log"), ImageDigest: base.Digest}
-	artifacts.RootSerial, err = identity.DiskSerial(name, "root")
+	artifacts, err := plannedArtifacts(nodeDir, name)
+	artifacts.ImageDigest = base.Digest
 	if err != nil {
 		return artifacts, err
 	}
@@ -333,7 +402,6 @@ func prepareNode(ctx context.Context, config prepareOptions, name string) (nodeA
 	if err := appendCompleted(journalPath, &journal, ownedArtifact{Kind: "root-overlay", Path: artifacts.Root}, config.now()); err != nil {
 		return artifacts, err
 	}
-	qemuData := make([]qemu.Disk, 0, len(definition.Disks))
 	freshDisks := make(map[string]bool)
 	for _, diskSpec := range definition.Disks {
 		serial, err := identity.DiskSerial(name, diskSpec.Name)
@@ -345,7 +413,6 @@ func prepareNode(ctx context.Context, config prepareOptions, name string) (nodeA
 			return artifacts, err
 		}
 		artifacts.Data = append(artifacts.Data, dataArtifact{Name: diskSpec.Name, Path: path, Serial: serial, Size: diskSpec.Size, Mount: diskSpec.Mount})
-		qemuData = append(qemuData, qemu.Disk{Path: path, Serial: serial})
 		freshDisks[serial] = created
 		if created {
 			if err := appendCompleted(journalPath, &journal, ownedArtifact{Kind: "data-disk", Path: path}, config.now()); err != nil {
@@ -365,7 +432,6 @@ func prepareNode(ctx context.Context, config prepareOptions, name string) (nodeA
 	if err := appendCompleted(journalPath, &journal, ownedArtifact{Kind: "seed", Path: artifacts.Seed}, config.now()); err != nil {
 		return artifacts, err
 	}
-	var firmware *qemu.Firmware
 	if config.UseUEFI || config.Profile.RequiresUEFI {
 		artifacts.NVRAM = filepath.Join(nodeDir, "nvram.fd")
 		if err := copyFirmwareVars(config.Firmware.Vars, artifacts.NVRAM); err != nil {
@@ -374,19 +440,8 @@ func prepareNode(ctx context.Context, config prepareOptions, name string) (nodeA
 		if err := appendCompleted(journalPath, &journal, ownedArtifact{Kind: "nvram", Path: artifacts.NVRAM}, config.now()); err != nil {
 			return artifacts, err
 		}
-		firmware = &qemu.Firmware{Code: config.Firmware.Code, Vars: artifacts.NVRAM}
 	}
-	forwards := []qemu.Forward{{Bind: "127.0.0.1", Host: sshPort, Guest: 22}}
-	for _, forward := range definition.Forwards {
-		forwards = append(forwards, qemu.Forward{Bind: forward.Bind, Host: forward.Host, Guest: forward.Guest})
-	}
-	artifacts.Invocation, err = qemu.Build(qemu.Config{
-		Profile: config.Profile, Binary: config.QEMUBinary, Name: name, UUID: nodePlan.VMUUID,
-		CPUs: definition.CPUs, Memory: definition.Memory, Firmware: firmware,
-		Root: qemu.Disk{Path: artifacts.Root, Serial: artifacts.RootSerial}, Data: qemuData, Seed: artifacts.Seed,
-		QMP: nodePlan.Runtime.QMP, PIDFile: nodePlan.Runtime.PIDFile, SerialLog: artifacts.SerialLog,
-		MgmtMAC: nodePlan.ManagementMAC, Forwards: forwards, Private: privateBackend(config, nodePlan), Shares: hostshare.QEMU(definition.Shares), Detach: true,
-	})
+	artifacts.Invocation, err = buildNodeInvocation(config, nodePlan, definition, artifacts)
 	if err != nil {
 		return artifacts, err
 	}

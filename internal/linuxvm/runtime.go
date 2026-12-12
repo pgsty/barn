@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/failure"
-	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/network/portalloc"
 	"github.com/pgsty/barn/internal/platform"
+	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
 )
@@ -39,9 +39,21 @@ func nodesWithoutCommittedStateForRoot(root string, nodes []spec.Node) []spec.No
 		}
 	}
 	store := state.Store{Root: root}
+	applied, err := store.ReadDeployment()
+	if err != nil {
+		return nodes
+	}
+	addresses := resolvedNodeAddresses(applied.Resolved)
+	hashes, err := spec.NodeHashes(applied.Resolved)
+	if err != nil {
+		return nodes
+	}
 	result := make([]spec.Node, 0, len(nodes))
 	for _, node := range nodes {
-		if recorded, readErr := store.ReadNode(node.Name); readErr == nil && (recorded.Phase == state.Running || recorded.Phase == state.Starting || recorded.Phase == state.Stopping) {
+		recorded, readErr := store.ReadNode(node.Name)
+		if readErr == nil && addresses[node.Name] == node.Address && hashes[node.Name] == recorded.SpecHash &&
+			(recorded.Phase == state.Running || recorded.Phase == state.Starting || recorded.Phase == state.Stopping) &&
+			process.MatchesLive(processIdentity(recorded.Process), recorded.Invocation) {
 			continue
 		}
 		result = append(result, node)
@@ -277,10 +289,9 @@ func (m Manager) ensureSSHAddressesUnused(nodes []spec.Node) error {
 		for _, node := range nodes {
 			if owner, exists := owners[node.Address]; exists {
 				actor := "running Barn node"
-				fix := fmt.Sprintf("BARN_HOME=%s barn stop %s, or barn nuke", fsutil.ShellQuote(owner.Root), owner.Node)
+				fix := foreignAddressFix(owner)
 				if owner.Orphaned {
 					actor = "orphaned Barn node"
-					fix = "barn nuke"
 				}
 				pidPart := ""
 				if owner.PID > 0 {
@@ -451,43 +462,44 @@ func committedNodeUUIDs(store state.Store, resolved spec.Resolved, creating []st
 
 // preflightBoot resolves startup dependencies before reload/recreate stops a VM.
 // Only new/replaced nodes need image downloads; existing disks remain usable offline.
-func (m *Manager) preflightBoot(ctx context.Context, requested spec.Resolved, creating []string) (runtimeDecision, string, networkBackend, error) {
+func (m *Manager) preflightBoot(ctx context.Context, requested spec.Resolved, creating []string) (prepareOptions, error) {
 	selected, err := selectedNodeNames(requested, m.Nodes)
 	if err != nil {
-		return runtimeDecision{}, "", networkBackend{}, err
+		return prepareOptions{}, err
 	}
 	profile, err := m.nativeProfile()
 	if err != nil {
-		return runtimeDecision{}, "", networkBackend{}, err
+		return prepareOptions{}, err
 	}
 	backend, err := m.preflight(ctx, profile, resolvedNodeSelection(requested, selected))
 	if err != nil {
-		return runtimeDecision{}, "", networkBackend{}, err
+		return prepareOptions{}, err
 	}
 	runtime, err := selectRuntime(profile, requested)
 	if err != nil {
-		return runtimeDecision{}, "", networkBackend{}, err
+		return prepareOptions{}, err
 	}
-	qemuPath, _, err := m.resolveRuntimeQEMU(ctx, runtime.Profile, backend)
+	qemuPath, backend, err := m.resolveRuntimeQEMU(ctx, runtime.Profile, backend)
 	if err != nil {
-		return runtimeDecision{}, "", networkBackend{}, err
+		return prepareOptions{}, err
 	}
 	_, boot, err := m.resolveBootImages(ctx, runtime.Profile, requested, creating)
 	if err != nil {
-		return runtimeDecision{}, "", networkBackend{}, err
+		return prepareOptions{}, err
 	}
 	if len(creating) != 0 {
 		if _, _, err := m.resolveBases(ctx, runtime.Profile, resolvedNodeSelection(requested, creating)); err != nil {
-			return runtimeDecision{}, "", networkBackend{}, err
+			return prepareOptions{}, err
 		}
 	}
-	if _, err := m.firmwareForBoot(runtime.Profile, boot); err != nil {
-		return runtimeDecision{}, "", networkBackend{}, err
+	firmware, err := m.firmwareForBoot(runtime.Profile, boot)
+	if err != nil {
+		return prepareOptions{}, err
 	}
 	for _, binary := range []string{"qemu-img", "ssh"} {
 		if _, err := m.lookPath(binary); err != nil {
-			return runtimeDecision{}, "", networkBackend{}, err
+			return prepareOptions{}, err
 		}
 	}
-	return runtime, qemuPath, backend, nil
+	return prepareOptions{Profile: runtime.Profile, QEMUBinary: qemuPath, Backend: backend, Firmware: firmware, UseUEFI: boot == "uefi"}, nil
 }

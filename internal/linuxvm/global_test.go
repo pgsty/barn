@@ -134,10 +134,10 @@ func TestAnnotateForeignAddressesWithOwnersEnrichesAndInsertsFindings(t *testing
 	if report.Ready || report.ExitCode != 6 || len(report.Findings) != 2 {
 		t.Fatalf("annotated report = %+v", report)
 	}
-	if !strings.Contains(report.Findings[0].Evidence, "BARN_HOME=/tmp/barn-a") || !strings.Contains(report.Findings[0].Evidence, "pid 48210") || !strings.Contains(report.Findings[0].Fix, "barn nuke") {
+	if !strings.Contains(report.Findings[0].Evidence, "BARN_HOME=/tmp/barn-a") || !strings.Contains(report.Findings[0].Evidence, "pid 48210") || !strings.Contains(report.Findings[0].Fix, "barn stop") || strings.Contains(report.Findings[0].Fix, "barn nuke") {
 		t.Fatalf("finding[0] = %+v", report.Findings[0])
 	}
-	if !strings.Contains(report.Findings[1].Evidence, "orphaned Barn node node-1") || !strings.Contains(report.Findings[1].Evidence, "BARN_HOME=/tmp/deleted-lab") {
+	if !strings.Contains(report.Findings[1].Evidence, "orphaned Barn node node-1") || !strings.Contains(report.Findings[1].Evidence, "BARN_HOME=/tmp/deleted-lab") || !strings.Contains(report.Findings[1].Fix, "barn ps") || strings.Contains(report.Findings[1].Fix, "barn nuke") {
 		t.Fatalf("finding[1] = %+v", report.Findings[1])
 	}
 }

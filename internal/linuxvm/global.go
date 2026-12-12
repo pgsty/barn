@@ -527,7 +527,7 @@ func inspectGlobalHome(ctx context.Context, root string, current bool, barnVersi
 		home.State = "orphaned"
 		home.orphans = append(home.orphans, liveProcs...)
 		for _, proc := range liveProcs {
-			home.Nodes = append(home.Nodes, orphanNodeView(proc, "BARN_HOME was deleted; run barn nuke"))
+			home.Nodes = append(home.Nodes, orphanNodeView(proc, "BARN_HOME was deleted; inspect with barn ps"))
 			home.RunningNodes++
 			home.TotalNodes++
 			if home.Arch == "" {
@@ -543,7 +543,7 @@ func inspectGlobalHome(ctx context.Context, root string, current bool, barnVersi
 		home.State = "orphaned"
 		home.orphans = append(home.orphans, liveProcs...)
 		for _, proc := range liveProcs {
-			home.Nodes = append(home.Nodes, orphanNodeView(proc, "BARN_HOME is unreadable; run barn nuke"))
+			home.Nodes = append(home.Nodes, orphanNodeView(proc, "BARN_HOME is unreadable; inspect with barn ps"))
 			home.RunningNodes++
 			home.TotalNodes++
 		}
@@ -611,7 +611,7 @@ func inspectGlobalHome(ctx context.Context, root string, current bool, barnVersi
 			if proc.Node == nodeName {
 				matchedLive[proc.Identity.PID] = true
 				home.orphans = append(home.orphans, proc)
-				home.Nodes = append(home.Nodes, orphanNodeView(proc, "node state is missing; run barn nuke"))
+				home.Nodes = append(home.Nodes, orphanNodeView(proc, "node state is missing; inspect with barn ps"))
 				home.RunningNodes++
 				home.TotalNodes++
 			}
@@ -622,7 +622,7 @@ func inspectGlobalHome(ctx context.Context, root string, current bool, barnVersi
 			continue
 		}
 		home.orphans = append(home.orphans, proc)
-		home.Nodes = append(home.Nodes, orphanNodeView(proc, "node state is missing; run barn nuke"))
+		home.Nodes = append(home.Nodes, orphanNodeView(proc, "node state is missing; inspect with barn ps"))
 		home.RunningNodes++
 		home.TotalNodes++
 	}
@@ -726,7 +726,7 @@ func inspectAppliedGlobalHome(ctx context.Context, home GlobalHomeStatus, barnVe
 			continue
 		}
 		home.orphans = append(home.orphans, proc)
-		home.Nodes = append(home.Nodes, orphanNodeView(proc, "untracked live QEMU; run barn nuke"))
+		home.Nodes = append(home.Nodes, orphanNodeView(proc, "untracked live QEMU; inspect with barn ps"))
 		home.RunningNodes++
 		home.TotalNodes++
 	}
@@ -981,10 +981,7 @@ func AnnotateForeignAddressesWithOwners(requestedAddresses []string, owners map[
 			evidence += fmt.Sprintf(" (pid %d)", owner.PID)
 		}
 		evidence += fmt.Sprintf(" in BARN_HOME=%s", owner.Root)
-		fix := fmt.Sprintf("stop it with BARN_HOME=%s barn stop %s, or discard all Linux VMs with barn nuke", fsutil.ShellQuote(owner.Root), owner.Node)
-		if owner.Orphaned {
-			fix = "discard orphaned Linux VMs with barn nuke"
-		}
+		fix := foreignAddressFix(owner)
 		updated := false
 		for index := range report.Findings {
 			if report.Findings[index].Code == "address.in_use" && report.Findings[index].Subject == address {
@@ -1040,7 +1037,7 @@ func GlobalDeploymentInUse(ctx context.Context) error {
 	}
 	for _, proc := range processes {
 		if matched, ok := parseBarnQEMUProcess(proc, uid); ok {
-			return fmt.Errorf("node %s (pid %d) is running in BARN_HOME=%s; stop it or run barn nuke first", matched.Node, matched.Identity.PID, matched.DataRoot)
+			return fmt.Errorf("node %s (pid %d) is running in BARN_HOME=%s; inspect with barn ps and stop it first", matched.Node, matched.Identity.PID, matched.DataRoot)
 		}
 	}
 	checked := map[string]bool{canonicalCurrent: true}
@@ -1243,4 +1240,11 @@ func classifyGlobalNukeError(err error) error {
 		return failure.New(failure.Integrity, err)
 	}
 	return err
+}
+
+func foreignAddressFix(owner ForeignAddressOwner) string {
+	if owner.Orphaned {
+		return "inspect the orphaned process with barn ps and resolve the address conflict before retrying"
+	}
+	return fmt.Sprintf("BARN_HOME=%s barn stop %s", fsutil.ShellQuote(owner.Root), owner.Node)
 }

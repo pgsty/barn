@@ -614,18 +614,21 @@ func (m Manager) RecreateResolved(ctx context.Context, requested spec.Resolved) 
 	if err != nil {
 		return Status{}, err
 	}
-	_, qemuPath, _, err := m.preflightBoot(ctx, runtimeRequested, requestedSelection)
+	boot, err := m.preflightBoot(ctx, runtimeRequested, requestedSelection)
 	if err != nil {
 		return Status{}, err
 	}
+	if err := m.ensureSSHAddressesUnused(nodesWithoutCommittedStateForRoot(deploymentValue.Root, resolvedNodeSelection(runtimeRequested, requestedSelection).Nodes)); err != nil {
+		return Status{}, err
+	}
 	destroyManager := m
-	if err := m.preflightShares(ctx, deploymentValue, state.Store{Root: deploymentValue.Root}, deploymentState.Resolved, requested, requestedSelection, qemuPath); err != nil {
+	if err := m.preflightShares(ctx, deploymentValue, state.Store{Root: deploymentValue.Root}, deploymentState.Resolved, requested, requestedSelection, boot.QEMUBinary); err != nil {
 		return Status{}, err
 	}
 	if len(selected) != len(deploymentState.Resolved.Nodes) {
 		destroyManager.allowPartialDestroy = true
 	}
-	if _, err := destroyManager.destroy(ctx, func(latestDeployment deploymentInfo, latest state.DeploymentState) error {
+	check := func(latestDeployment deploymentInfo, latest state.DeploymentState) error {
 		if latest.SpecHash != deploymentState.SpecHash {
 			return failure.New(failure.Conflict, errors.New("deployment changed while preparing recreate")).Because("deployment_changed").Then("review the inventory and retry recreate")
 		}
@@ -634,8 +637,12 @@ func (m Manager) RecreateResolved(ctx context.Context, requested spec.Resolved) 
 		if _, err := recreateScope(latestDeployment.Root, latest.Resolved, requested, m.Nodes); err != nil {
 			return err
 		}
-		return validatePrivateRecreatePersistent(latestDeployment, latest.Resolved, requested)
-	}); err != nil {
+		if err := validatePrivateRecreatePersistent(latestDeployment, latest.Resolved, requested); err != nil {
+			return err
+		}
+		return boot.checkReplacementInvocations(latestDeployment, requested, requestedSelection)
+	}
+	if _, err := destroyManager.destroy(ctx, check); err != nil {
 		return Status{}, err
 	}
 	return m.Up(ctx, requested)

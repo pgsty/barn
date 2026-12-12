@@ -461,13 +461,14 @@ func privateShareCapabilityManager(t *testing.T, fixture startOptions, runner ex
 		t.Fatal(err)
 	}
 	return Manager{
-		execRunner:      runner,
-		nativeProfileFn: func() (platform.Profile, error) { return profile, nil },
+		execRunner:       runner,
+		dialSSHAddressFn: planFixtureManager(t).dialSSHAddressFn,
+		nativeProfileFn:  func() (platform.Profile, error) { return profile, nil },
 		networkPreflightFn: func(context.Context, platform.Profile, netpreflight.Request, execx.Runner) netpreflight.Report {
 			return netpreflight.Report{Ready: true}
 		},
 		hostPreflightFn: func(context.Context, platform.Profile, *spec.PrivateNetwork, execx.Runner) (networkBackend, error) {
-			return networkBackend{DarwinSocket: "/fixture/vmnet.sock"}, nil
+			return networkBackend{DarwinSocket: "/fixture/vmnet.sock", ReconnectMS: 1000}, nil
 		},
 		lookPathFn: func(name string) (string, error) { return "/fixture/" + name, nil },
 		firmwareLookupFn: func(platform.Profile, string) (platform.Firmware, error) {
@@ -623,6 +624,15 @@ func TestPrivateRecreateSelectedRuntimeInputsPrecedeDestroy(t *testing.T) {
 				}
 			},
 			match: "foreign emulator absent",
+		},
+		{
+			name: "firmware path rejected by QEMU",
+			mutate: func(manager *Manager, _ *spec.Resolved) {
+				manager.firmwareLookupFn = func(platform.Profile, string) (platform.Firmware, error) {
+					return platform.Firmware{Code: "/fixture/code,bad.fd", Vars: "/fixture/vars.fd"}, nil
+				}
+			},
+			match: "firmware path containing comma",
 		},
 		{
 			name: "firmware missing",

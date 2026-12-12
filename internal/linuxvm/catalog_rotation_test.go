@@ -126,7 +126,7 @@ func TestPlanAndReloadUseCommittedImagesAfterCatalogRotation(t *testing.T) {
 				if err != nil || plan.Action != "start" || len(plan.Create) != 0 || strings.Join(plan.Images, ",") != "u24@test/arm64" {
 					t.Fatalf("selected=%v: plan=%#v, %v", selected, plan, err)
 				}
-				if _, _, _, err := manager.preflightBoot(context.Background(), resolved, nil); err != nil {
+				if _, err := manager.preflightBoot(context.Background(), resolved, nil); err != nil {
 					t.Fatalf("existing-node preflight: %v", err)
 				}
 			}

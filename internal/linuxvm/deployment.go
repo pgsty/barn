@@ -315,7 +315,7 @@ func deploymentInUseForRoot(ctx context.Context, root string, labelRoot bool) er
 		}
 		if observation.Live {
 			if labelRoot {
-				return fmt.Errorf("node %s is running in BARN_HOME=%s; stop it or run barn nuke first", node.Node, root)
+				return fmt.Errorf("node %s is running in BARN_HOME=%s; inspect with barn ps and stop it first", node.Node, root)
 			}
 			return fmt.Errorf("node %s is running; stop the deployment first", node.Node)
 		}
