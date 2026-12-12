@@ -607,6 +607,64 @@ func appendBlockdev(args []string, path, id, format string, readOnly bool) ([]st
 	return append(args, "-blockdev", string(fileJSON), "-blockdev", string(formatJSON)), nil
 }
 
+func appendDiskDevices(args []string, root Disk, data []Disk, seed string) ([]string, error) {
+	var err error
+	args, err = appendBlockdev(args, root.Path, "root", "qcow2", false)
+	if err != nil {
+		return nil, fmt.Errorf("encode root blockdev: %w", err)
+	}
+	args = append(args, "-device", "virtio-blk-pci,drive=root,serial="+root.Serial+",bootindex=1")
+	for i, disk := range data {
+		id := "data" + strconv.Itoa(i)
+		args, err = appendBlockdev(args, disk.Path, id, "qcow2", false)
+		if err != nil {
+			return nil, fmt.Errorf("encode data blockdev %d: %w", i, err)
+		}
+		args = append(args, "-device", "virtio-blk-pci,drive="+id+",serial="+disk.Serial)
+	}
+
+	args = append(args, "-device", "virtio-scsi-pci,id=seed-scsi")
+	args, err = appendBlockdev(args, seed, "seed", "raw", true)
+	if err != nil {
+		return nil, fmt.Errorf("encode seed blockdev: %w", err)
+	}
+	args = append(args, "-device", "scsi-cd,drive=seed,bus=seed-scsi.0")
+	return args, nil
+}
+
+// ValidateStorage compares only Barn's disk arguments. CPU and memory can
+// legitimately differ between the running and next-boot invocations.
+func (inv Invocation) ValidateStorage(root Disk, data []Disk, seed, nvram string) error {
+	want, err := appendDiskDevices(nil, root, data, seed)
+	if err != nil {
+		return err
+	}
+	var got, drives []string
+	for i := 0; i+1 < len(inv.Args); i++ {
+		key, value := inv.Args[i], inv.Args[i+1]
+		switch key {
+		case "-blockdev":
+			got = append(got, key, value)
+		case "-device":
+			if strings.Contains(value, ",drive=") || value == "virtio-scsi-pci,id=seed-scsi" {
+				got = append(got, key, value)
+			}
+		case "-drive":
+			drives = append(drives, value)
+		}
+	}
+	if !slices.Equal(got, want) {
+		return errors.New("recorded QEMU disk attachments differ from node state")
+	}
+	if nvram == "" && len(drives) == 0 {
+		return nil
+	}
+	if nvram == "" || len(drives) != 2 || !strings.HasPrefix(drives[0], "if=pflash,format=raw,readonly=on,file=") || drives[1] != "if=pflash,format=raw,file="+nvram {
+		return errors.New("recorded QEMU firmware drives differ from node state")
+	}
+	return nil
+}
+
 // Build constructs a complete headless user-network invocation. It has no
 // arbitrary user-supplied QEMU argv field.
 func Build(config Config) (Invocation, error) {
@@ -652,26 +710,10 @@ func Build(config Config) (Invocation, error) {
 	}
 
 	var err error
-	args, err = appendBlockdev(args, config.Root.Path, "root", "qcow2", false)
+	args, err = appendDiskDevices(args, config.Root, config.Data, config.Seed)
 	if err != nil {
-		return Invocation{}, fmt.Errorf("encode root blockdev: %w", err)
+		return Invocation{}, err
 	}
-	args = append(args, "-device", "virtio-blk-pci,drive=root,serial="+config.Root.Serial+",bootindex=1")
-	for i, disk := range config.Data {
-		id := "data" + strconv.Itoa(i)
-		args, err = appendBlockdev(args, disk.Path, id, "qcow2", false)
-		if err != nil {
-			return Invocation{}, fmt.Errorf("encode data blockdev %d: %w", i, err)
-		}
-		args = append(args, "-device", "virtio-blk-pci,drive="+id+",serial="+disk.Serial)
-	}
-
-	args = append(args, "-device", "virtio-scsi-pci,id=seed-scsi")
-	args, err = appendBlockdev(args, config.Seed, "seed", "raw", true)
-	if err != nil {
-		return Invocation{}, fmt.Errorf("encode seed blockdev: %w", err)
-	}
-	args = append(args, "-device", "scsi-cd,drive=seed,bus=seed-scsi.0")
 
 	netdev := []string{"user", "id=mgmt"}
 	for _, forward := range config.Forwards {
