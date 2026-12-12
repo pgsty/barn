@@ -211,15 +211,17 @@ func exchange(encoder *json.Encoder, decoder *json.Decoder, ntp NTP, options Opt
 	return result, nil
 }
 
-// Linux exposes the RTC in whole UTC seconds. Allow a second for quantization
-// plus the uncertainty of the SSH sample. Never set the RTC from a stale guest.
+// Linux reports only the whole-second RTC register. Compare it with the
+// representable seconds in the host tolerance window. Comparing a truncated
+// reading to a fractional timestamp can add almost a second of apparent lag.
 func verifyRTC(sample Measurement) error {
 	if sample.RTCUnix <= 0 {
 		return errors.New("cannot verify the guest RTC after snapshot restore")
 	}
-	offset := time.Unix(sample.RTCUnix, 0).Sub(sample.HostTime)
-	if offset.Abs() > time.Second+time.Duration(sample.UncertaintyMS*float64(time.Millisecond)) {
-		err := fmt.Errorf("guest RTC differs from host by %s after snapshot restore, restart the VM to reload host time", offset.Round(time.Millisecond))
+	window := time.Second + time.Duration(sample.UncertaintyMS*float64(time.Millisecond))
+	if sample.RTCUnix < sample.HostTime.Add(-window).Unix() || sample.RTCUnix > sample.HostTime.Add(window).Unix() {
+		offset := time.Unix(sample.RTCUnix, 0).Sub(sample.HostTime.Truncate(time.Second))
+		err := fmt.Errorf("guest RTC differs from host by %s after snapshot restore, restart the VM to reload host time", offset)
 		return failure.New(failure.Runtime, err).Because("restore_rtc_drift")
 	}
 	return nil

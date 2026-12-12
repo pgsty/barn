@@ -323,3 +323,31 @@ assert reply({"ready":True}) is False
 		t.Fatalf("guest port: %v: %s", err, out)
 	}
 }
+
+func TestRestoreRTCUsesWholeSecondRegisterAndMeasurementWindow(t *testing.T) {
+	const epoch = 1797091306
+	for _, tc := range []struct {
+		name        string
+		ms          int
+		seconds     int64
+		uncertainty float64
+		ok          bool
+	}{
+		{"KVM register on previous second", 873, -1, 0.25, true},
+		{"just behind", 999, -1, 0, true},
+		{"two ticks behind", 999, -2, 0, false},
+		{"two ticks ahead", 1, 2, 0, false},
+		{"one tick ahead", 1, 1, 0, true},
+		{"uncertain lower boundary", 1, -2, 2, true},
+		{"uncertain upper boundary", 999, 2, 2, true},
+		{"last week", 873, -7 * 86400, 2, false},
+		{"next week", 873, 7 * 86400, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := Measurement{HostTime: time.Unix(epoch, int64(tc.ms)*int64(time.Millisecond)), RTCUnix: epoch + tc.seconds, UncertaintyMS: tc.uncertainty}
+			if err := verifyRTC(m); (err == nil) != tc.ok {
+				t.Fatalf("verifyRTC: %v", err)
+			}
+		})
+	}
+}
