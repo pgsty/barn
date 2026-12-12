@@ -483,6 +483,11 @@ func (m *Manager) preflightBoot(ctx context.Context, requested spec.Resolved, cr
 	if err != nil {
 		return prepareOptions{}, err
 	}
+	if len(creating) > 0 {
+		if err := m.checkBootDevices(ctx, qemuPath, selectedHasShares(requested, creating)); err != nil {
+			return prepareOptions{}, err
+		}
+	}
 	_, boot, err := m.resolveBootImages(ctx, runtime.Profile, requested, creating)
 	if err != nil {
 		return prepareOptions{}, err

@@ -504,6 +504,9 @@ func (m Manager) resizeOffline(ctx context.Context, desired spec.Node) (string, 
 		}
 		wasRunning = node.Phase == state.Running
 		if wasRunning {
+			if err := m.checkBootDevices(ctx, base.Binary, len(definition.Shares) > 0); err != nil {
+				return err
+			}
 			stopper := m
 			stopper.Nodes = []string{desired.Name}
 			if _, err := stopper.stopLocked(ctx, deploymentValue); err != nil {

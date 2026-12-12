@@ -17,3 +17,15 @@ func TestValidateShareDeviceHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateTimeDeviceHelp(t *testing.T) {
+	if err := ValidateTimeDeviceHelp(`name "virtio-serial-pci", bus PCI
+name "virtserialport", bus virtio-serial-bus`); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"virtio-serial-pci", "virtserialport", "virtio-serial-pci-non-transitional virtserialport", "virtio-serial-pci other-virtserialport"} {
+		if err := ValidateTimeDeviceHelp(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}

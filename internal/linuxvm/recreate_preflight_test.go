@@ -2,6 +2,8 @@ package linuxvm
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -100,6 +102,44 @@ func TestRecreateChecksChangedAddressBeforeRemoval(t *testing.T) {
 			}
 			if _, err := m.RecreateResolved(context.Background(), d); err == nil || !strings.Contains(err.Error(), "already accepts SSH") {
 				t.Fatalf("recreate: %v", err)
+			}
+		})
+	}
+}
+
+type missingTimePortRunner struct{ probed string }
+
+func (r *missingTimePortRunner) Run(_ context.Context, bin string, args ...string) (execx.Result, error) {
+	if len(args) == 2 && args[0] == "-device" && args[1] == "help" {
+		r.probed = bin
+		return execx.Result{Stdout: []byte("virtio-serial-pci virtserialport-extra virtio-9p-pci")}, nil
+	}
+	return execx.Result{}, fmt.Errorf("unexpected command %s %v", bin, args)
+}
+
+func TestTimeChannelProbePrecedesReplacementAndRestart(t *testing.T) {
+	for _, action := range []string{"recreate", "restart", "start"} {
+		t.Run(action, func(t *testing.T) {
+			f, d, nodes := retiredImageFixture(t, false)
+			defer assertCatalogOperationsPreserveFiles(t, f, nodes)()
+			m := deploymentTestManager(t, f)
+			runner := &missingTimePortRunner{}
+			m.execRunner = runner
+			want := nodes[0].Invocation.Binary
+			var err error
+			switch action {
+			case "recreate":
+				d.Nodes[0].Image = "d13"
+				want = "/fixture/qemu-system-aarch64"
+				_, err = m.RecreateResolved(t.Context(), d)
+			case "restart":
+				_, err = m.Restart(t.Context())
+			case "start":
+				_, err = m.Start(t.Context())
+			}
+			var capability *CapabilityError
+			if !errors.As(err, &capability) || !strings.Contains(err.Error(), "virtserialport") || runner.probed != want {
+				t.Fatalf("%s: probed %s, want %s: %v", action, runner.probed, want, err)
 			}
 		})
 	}

@@ -72,7 +72,7 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 	} else if len(drifted) != 0 {
 		return Status{}, fmt.Errorf("%w: existing node runtime differs for %s", ErrRecreateRequired, strings.Join(drifted, ", "))
 	}
-	if err := m.preflightShares(ctx, deploymentValue, store, persisted.Resolved, requested, selected, boot.QEMUBinary); err != nil {
+	if err := m.preflightShares(ctx, deploymentValue, store, persisted.Resolved, requested, selected); err != nil {
 		return Status{}, err
 	}
 	if err := validatePrivatePersistentDesired(deploymentValue, requested); err != nil {
@@ -268,6 +268,9 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 	if err != nil {
 		return Status{}, err
 	}
+	if err := m.checkBootDevices(ctx, qemuPath, selectedHasShares(requested, selected)); err != nil {
+		return Status{}, err
+	}
 	_, boot, err := m.resolveBootImages(ctx, runtime.Profile, upPlan.runtimeRequested, createNodes)
 	if err != nil {
 		return Status{}, err
@@ -276,11 +279,6 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 	bases, _, err := m.resolveBases(ctx, runtime.Profile, resolvedNodeSelection(requested, createNodes))
 	if err != nil {
 		return Status{}, err
-	}
-	if selectedHasShares(requested, selected) {
-		if err := validatePrivateShareDeviceHelp(ctx, m.runner(), []string{qemuPath}); err != nil {
-			return Status{}, err
-		}
 	}
 	qemuImg, err := m.lookPath("qemu-img")
 	if err != nil {

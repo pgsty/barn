@@ -37,11 +37,7 @@ func (m Manager) startExistingWithBackend(ctx context.Context, deploymentValue d
 	if selectionErr != nil {
 		return Status{}, selectionErr
 	}
-	shareBinaries, err := selectedShareInvocationBinaries(preStartStore, deploymentState.Resolved, selected)
-	if err != nil {
-		return Status{}, err
-	}
-	if err := validatePrivateShareDeviceHelp(ctx, m.runner(), shareBinaries); err != nil {
+	if err := m.checkCommittedDevices(ctx, preStartStore, deploymentState.Resolved, selected); err != nil {
 		return Status{}, err
 	}
 	selectedSet := nodeNameSet(selected)
@@ -244,7 +240,7 @@ func (m Manager) Restart(ctx context.Context) (Status, error) {
 	if selectionErr != nil {
 		return Status{}, selectionErr
 	}
-	if err := m.preflightShares(ctx, deploymentValue, store, deploymentState.Resolved, deploymentState.Resolved, selected, ""); err != nil {
+	if err := m.preflightShares(ctx, deploymentValue, store, deploymentState.Resolved, deploymentState.Resolved, selected); err != nil {
 		return Status{}, err
 	}
 	if _, err := m.Stop(ctx); err != nil {

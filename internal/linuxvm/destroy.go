@@ -677,7 +677,7 @@ func (m Manager) RecreateResolved(ctx context.Context, requested spec.Resolved) 
 		return Status{}, err
 	}
 	destroyManager := m
-	if err := m.preflightShares(ctx, deploymentValue, state.Store{Root: deploymentValue.Root}, deploymentState.Resolved, requested, requestedSelection, boot.QEMUBinary); err != nil {
+	if err := m.preflightShares(ctx, deploymentValue, state.Store{Root: deploymentValue.Root}, deploymentState.Resolved, requested, requestedSelection); err != nil {
 		return Status{}, err
 	}
 	if len(selected) != len(deploymentState.Resolved.Nodes) {

@@ -228,11 +228,7 @@ func (m Manager) prepareRootResize(ctx context.Context, deployment deploymentInf
 	if err != nil {
 		return preparedRootResize{}, err
 	}
-	shareBinaries, err := selectedShareInvocationBinaries(store, applied.Resolved, m.Nodes)
-	if err != nil {
-		return preparedRootResize{}, err
-	}
-	if err := validatePrivateShareDeviceHelp(ctx, m.runner(), shareBinaries); err != nil {
+	if err := m.checkCommittedDevices(ctx, store, applied.Resolved, m.Nodes); err != nil {
 		return preparedRootResize{}, err
 	}
 	if node.RootResize == nil {

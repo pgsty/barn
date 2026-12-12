@@ -49,7 +49,7 @@ type unavailableSharePeerRunner struct{}
 
 func (unavailableSharePeerRunner) Run(_ context.Context, _ string, args ...string) (execx.Result, error) {
 	if len(args) == 2 && args[0] == "-device" && args[1] == "help" {
-		return execx.Result{Stdout: []byte("virtio-9p-pci")}, nil
+		return execx.Result{Stdout: []byte("virtio-9p-pci virtio-serial-pci virtserialport")}, nil
 	}
 	return execx.Result{}, errors.New("independent peer reached its runner")
 }

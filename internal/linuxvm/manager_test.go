@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +106,10 @@ func TestCommittedNodeUUIDsSkipsDesiredNodesWithoutState(t *testing.T) {
 
 type failAfterSelectedImageRunner struct{}
 
-func (failAfterSelectedImageRunner) Run(context.Context, string, ...string) (execx.Result, error) {
+func (failAfterSelectedImageRunner) Run(_ context.Context, _ string, args ...string) (execx.Result, error) {
+	if len(args) == 2 && args[0] == "-device" && args[1] == "help" {
+		return execx.Result{Stdout: []byte("virtio-serial-pci virtserialport")}, nil
+	}
 	return execx.Result{}, errors.New("stop after selected image resolution")
 }
 
@@ -166,6 +170,7 @@ func planFixtureManager(t *testing.T) Manager {
 		t.Fatal(err)
 	}
 	return Manager{
+		execRunner:      &rejectingPrivateShareRunner{},
 		nativeProfileFn: func() (platform.Profile, error) { return profile, nil },
 		dialSSHAddressFn: func(string, string) (net.Conn, error) {
 			return nil, errors.New("fixture address unused")
@@ -413,7 +418,7 @@ func (runner *rejectingPrivateShareRunner) Run(_ context.Context, binary string,
 		return execx.Result{}, fmt.Errorf("unexpected command %s %v", binary, args)
 	}
 	runner.binaries = append(runner.binaries, binary)
-	return execx.Result{Stdout: []byte("virtio-net-pci\n")}, nil
+	return execx.Result{Stdout: []byte("virtio-net-pci virtio-serial-pci virtserialport\n")}, nil
 }
 
 func privateShareFixture(t *testing.T) spec.Share {
@@ -555,8 +560,12 @@ func TestPrivateRecreateShareCapabilityPrecedesDestroy(t *testing.T) {
 			if wantBinary == "" {
 				wantBinary = beforeNode.Invocation.Binary
 			}
-			if len(runner.binaries) != 1 || runner.binaries[0] != wantBinary {
-				t.Fatalf("share probes=%v, want %q", runner.binaries, wantBinary)
+			want := []string{wantBinary}
+			if test.currentShare {
+				want = []string{"/fixture/qemu-system-aarch64", wantBinary}
+			}
+			if !slices.Equal(runner.binaries, want) {
+				t.Fatalf("device probes=%v, want %v", runner.binaries, want)
 			}
 		})
 	}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/pgsty/barn/internal/cloudinit"
-	"github.com/pgsty/barn/internal/execx"
 	"github.com/pgsty/barn/internal/hostshare"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/spec"
@@ -112,59 +111,56 @@ func selectedHasShares(resolved spec.Resolved, names []string) bool {
 	return false
 }
 
-func selectedShareInvocationBinaries(store state.Store, resolved spec.Resolved, names []string) ([]string, error) {
+// The next-boot binary can differ from both PATH and the running binary.
+// Probe each one once, with all devices needed by its selected guests.
+func (m Manager) checkCommittedDevices(ctx context.Context, store state.Store, resolved spec.Resolved, names []string) error {
 	selected := nodeNameSet(names)
-	seen := make(map[string]struct{})
-	result := make([]string, 0)
+	needsShares := make(map[string]bool)
+	var binaries []string
 	for _, definition := range resolved.Nodes {
-		if len(selected) != 0 {
-			if _, include := selected[definition.Name]; !include {
-				continue
-			}
-		}
-		if len(definition.Shares) == 0 {
+		if _, include := selected[definition.Name]; len(selected) > 0 && !include {
 			continue
 		}
 		node, err := store.ReadNode(definition.Name)
+		if missingPath(err) {
+			continue
+		}
 		if err != nil {
-			return nil, fmt.Errorf("read private node %s for host-share capability: %w", definition.Name, err)
+			return fmt.Errorf("read node %s for QEMU device checks: %w", definition.Name, err)
 		}
 		binary := node.Invocation.Binary
-		if binary == "" {
-			return nil, fmt.Errorf("node %s host-share invocation has no QEMU binary", definition.Name)
+		if node.PendingInvocation.Binary != "" {
+			binary = node.PendingInvocation.Binary
 		}
-		if _, duplicate := seen[binary]; duplicate {
-			continue
+		if _, seen := needsShares[binary]; !seen {
+			binaries = append(binaries, binary)
 		}
-		seen[binary] = struct{}{}
-		result = append(result, binary)
+		needsShares[binary] = needsShares[binary] || len(definition.Shares) > 0
 	}
-	return result, nil
+	for _, binary := range binaries {
+		if err := m.checkBootDevices(ctx, binary, needsShares[binary]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func validatePrivateShareDeviceHelp(ctx context.Context, runner execx.Runner, binaries []string) error {
-	if len(binaries) == 0 {
-		return nil
+func (m Manager) checkBootDevices(ctx context.Context, binary string, shares bool) error {
+	if binary == "" {
+		return &CapabilityError{Reason: "cannot check devices without an exact QEMU binary"}
 	}
-	if runner == nil {
-		return &CapabilityError{Reason: "host-share capability requires a command runner"}
+	result, err := m.runner().Run(ctx, binary, "-device", "help")
+	if err != nil {
+		return &CapabilityError{Reason: fmt.Sprintf("device probe for QEMU %q failed: %v", binary, err)}
 	}
-	seen := make(map[string]struct{}, len(binaries))
-	for _, binary := range binaries {
-		if binary == "" {
-			return &CapabilityError{Reason: "host-share capability requires an exact QEMU binary"}
-		}
-		if _, duplicate := seen[binary]; duplicate {
-			continue
-		}
-		seen[binary] = struct{}{}
-		result, err := runner.Run(ctx, binary, "-device", "help")
-		if err != nil {
-			return &CapabilityError{Reason: fmt.Sprintf("host-share capability probe for QEMU %q failed: %v", binary, err)}
-		}
-		if err := qemu.ValidateShareDeviceHelp(string(result.Stdout) + "\n" + string(result.Stderr)); err != nil {
+	help := string(result.Stdout) + "\n" + string(result.Stderr)
+	if shares {
+		if err := qemu.ValidateShareDeviceHelp(help); err != nil {
 			return &CapabilityError{Reason: fmt.Sprintf("host-share capability unavailable for QEMU %q: %v", binary, err)}
 		}
+	}
+	if err := qemu.ValidateTimeDeviceHelp(help); err != nil {
+		return &CapabilityError{Reason: fmt.Sprintf("cannot boot with QEMU %q: %v", binary, err)}
 	}
 	return nil
 }
@@ -187,18 +183,11 @@ func privateCloudShares(shares []spec.Share) []cloudinit.Share {
 
 // preflightShares verifies host-share sources, QEMU 9p device support, and
 // real directory access before any lifecycle stop or destroy mutation.
-func (m Manager) preflightShares(ctx context.Context, deploymentValue deploymentInfo, store state.Store, persisted, requested spec.Resolved, selected []string, extraBinary string) error {
+func (m Manager) preflightShares(ctx context.Context, deploymentValue deploymentInfo, store state.Store, persisted, requested spec.Resolved, selected []string) error {
 	if err := selectedShareSources(deploymentValue, requested, selected); err != nil {
 		return err
 	}
-	shareBinaries, err := selectedShareInvocationBinaries(store, persisted, selected)
-	if err != nil {
-		return err
-	}
-	if extraBinary != "" && selectedHasShares(requested, selected) {
-		shareBinaries = append(shareBinaries, extraBinary)
-	}
-	if err := validatePrivateShareDeviceHelp(ctx, m.runner(), shareBinaries); err != nil {
+	if err := m.checkCommittedDevices(ctx, store, persisted, selected); err != nil {
 		return err
 	}
 	return selectedShareAccess(deploymentValue, requested, selected)
