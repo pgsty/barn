@@ -151,3 +151,18 @@ func TestRenderTimeFormatsTableWithNTPSourceAndPurgeCleansTimeFiles(t *testing.T
 		}
 	}
 }
+
+func TestTimeMessageUsesVerifiedRestoreTolerance(t *testing.T) {
+	node := linuxvm.TimeNode{Result: timesync.Result{Action: "within-threshold", Before: &timesync.Measurement{}}}
+	if got := formatTimeMessage(node); !strings.Contains(got, "±2s") {
+		t.Fatalf("ordinary clock check: %s", got)
+	}
+	node.Before.RTCUnix = 123
+	if got := formatTimeMessage(node); !strings.Contains(got, "±500ms") || !strings.Contains(got, "RTC verified") {
+		t.Fatalf("restore check: %s", got)
+	}
+	node.Error = "RTC mismatch"
+	if got := formatTimeMessage(node); got != node.Error {
+		t.Fatalf("verification error hidden: %s", got)
+	}
+}

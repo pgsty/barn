@@ -85,3 +85,33 @@ func TestDisableDrainsPendingClockWrite(t *testing.T) {
 		t.Fatal("worker queued before disable could still write")
 	}
 }
+
+func TestEnsureIsSharedAndRespectsPolicy(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, platform := range []string{"darwin", "linux"} {
+		home := t.TempDir()
+		exe := filepath.Join(home, "barn")
+		if err := os.WriteFile(exe, []byte("fixture"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		runner := &jobRunner{}
+		job := Manager{OS: platform, Home: home, Executable: exe, DataRoot: filepath.Join(home, "a"), Runner: runner}
+		if _, err := SetPolicy(t.Context(), job.DataRoot, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := job.Ensure(t.Context()); err != nil || len(runner.calls) != 0 {
+			t.Fatalf("registered disabled job: %v %v", runner.calls, err)
+		}
+		if _, err := SetPolicy(t.Context(), job.DataRoot, nil, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := job.Ensure(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		runner.calls = nil
+		job.DataRoot = filepath.Join(home, "b")
+		if err := job.Ensure(t.Context()); err != nil || len(runner.calls) != 1 {
+			t.Fatalf("second home reloaded job: %v %v", runner.calls, err)
+		}
+	}
+}

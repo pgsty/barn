@@ -57,10 +57,10 @@ func (f *integrationFixture) RecordEvent(ctx context.Context, _, level, message 
 	return nil
 }
 
-func (f *integrationFixture) SyncGuestTime(ctx context.Context, nodes []string) error {
-	f.checkDeadline(ctx, "time", lifecycleTimeBudget(len(nodes)))
+func (f *integrationFixture) QueueGuestTime(nodes []string) error {
+	f.calls = append(f.calls, "time")
 	if f.clock != nil {
-		return f.clock(ctx, nodes)
+		return f.clock(context.Background(), nodes)
 	}
 	return nil
 }
@@ -85,14 +85,7 @@ func TestClockIntegrationUsesOnlyReadySelectedNodesAndPreservesReadiness(t *test
 		t.Fatalf("integrations did not continue: %v", fixture.calls)
 	}
 
-	// Large deployments get a scaled clock budget and narrow Next to failed nodes.
-	many := linuxvm.Status{}
-	for _, name := range []string{"meta", "n1", "n2", "n3", "n4", "n5"} {
-		many.Nodes = append(many.Nodes, linuxvm.NodeStatus{Name: name, State: state.Running, Runtime: "running", Ready: true})
-	}
-	if got := lifecycleTimeBudget(len(many.Nodes)); got != 30*time.Second {
-		t.Fatalf("scaled time budget = %s, want 30s", got)
-	}
+	many := linuxvm.Status{Nodes: []linuxvm.NodeStatus{{Name: "n4", Ready: true, Runtime: "running"}}}
 	scaledFixture := &integrationFixture{t: t, clock: func(_ context.Context, _ []string) error {
 		return &linuxvm.PartialError{Total: 6, Failures: []linuxvm.NodeFailure{{Node: "n4", Stage: "time-sync", Error: "timeout"}}}
 	}}
@@ -126,7 +119,7 @@ func TestLifecycleIntegrationTimeoutKeepsReadyResultAndRecordsWarning(t *testing
 	if !allNodesReady(result.Status) || sshResult == nil || len(warnings) != 1 || warnings[0].Code != "guest_metadata" || !strings.Contains(warnings[0].Message, "timed out") || warnings[0].Next != "barn up -f 'my lab.yml'" {
 		t.Fatalf("lost ready result or actionable warning: %#v", result)
 	}
-	if strings.Join(fixture.calls, ",") != "ssh,time,guests,event" || fixture.level != "warn" || !strings.Contains(fixture.event, "timed out") {
+	if strings.Join(fixture.calls, ",") != "ssh,guests,time,event" || fixture.level != "warn" || !strings.Contains(fixture.event, "timed out") {
 		t.Fatalf("later event did not record degraded success: %#v", fixture)
 	}
 }
@@ -167,5 +160,16 @@ func TestLifecycleIntegrationsStopOnUserCancellation(t *testing.T) {
 	_, _ = finishLifecycleIntegrations(ctx, "up", true, false, "barn up", linuxvm.Status{}, nil, fixture, nil)
 	if ctx.Err() != context.Canceled || strings.Join(fixture.calls, ",") != "ssh,guests" {
 		t.Fatalf("ignored user cancellation: %#v", fixture)
+	}
+}
+
+func TestRestoredRTCWarningSeparatesClockSyncFromReboot(t *testing.T) {
+	partial := &linuxvm.PartialError{Total: 3, Failures: []linuxvm.NodeFailure{
+		{Node: "db", Stage: "time-sync", Reason: "restore_rtc_drift"},
+		{Node: "app", Stage: "time-sync", Error: "SSH unavailable"},
+	}}
+	got := clockWarningNext([]string{"db", "app", "healthy"}, partial)
+	if !strings.Contains(got, "barn restart db") || !strings.Contains(got, "barn time sync app") || strings.Contains(got, "healthy") || strings.Contains(got, "barn time sync db") {
+		t.Fatalf("wrong time recovery scope: %s", got)
 	}
 }

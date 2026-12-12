@@ -17,12 +17,16 @@ type jobRunner struct {
 	active   bool
 	calls    []string
 	failLoad bool
+	offline  bool
 }
 
 func (r *jobRunner) Run(_ context.Context, binary string, args ...string) (execx.Result, error) {
 	command := binary + " " + strings.Join(args, " ")
 	r.calls = append(r.calls, command)
 	if strings.Contains(command, " print ") || strings.Contains(command, " is-active ") {
+		if r.offline {
+			return execx.Result{ExitCode: 1}, errors.New("user service unavailable")
+		}
 		if r.active {
 			return execx.Result{}, nil
 		}
@@ -55,7 +59,7 @@ func TestScheduledJobsRoundTripAndDisable(t *testing.T) {
 			runner := &jobRunner{}
 			manager := Manager{OS: platform, Home: home, UID: 501, Executable: executable, DataRoot: filepath.Join(home, "lab $data %x &\""), Path: "/a path:/usr/bin", Runner: runner}
 			status, err := manager.Change(context.Background(), true)
-			if err != nil || !status.Installed || !status.Active || status.DataRoot != manager.DataRoot {
+			if err != nil || !status.Installed || !status.Active || !status.RegisteredHomes || status.DataRoot != manager.DataRoot || status.IntervalSeconds != 60 || status.CheckSeconds != 300 {
 				t.Fatalf("enable: %+v %v", status, err)
 			}
 			for _, path := range status.Files {
@@ -153,5 +157,15 @@ func TestSameExecutablePreservesSymlinkAndRejectsDifferentBinary(t *testing.T) {
 	}
 	if sameExecutable(otherBinary, realBinary) {
 		t.Fatal("unrelated binary was accepted as the running executable")
+	}
+}
+
+func TestMissingUserSessionIsReportedSeparatelyFromPolicy(t *testing.T) {
+	dir := t.TempDir()
+	runner := &jobRunner{offline: true}
+	m := Manager{OS: "linux", Home: dir, DataRoot: dir, Runner: runner}
+	s, err := m.Status(t.Context())
+	if err != nil || s.Active || !strings.Contains(s.SchedulerError, "user service unavailable") {
+		t.Fatalf("scheduler health: %+v %v", s, err)
 	}
 }

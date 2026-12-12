@@ -4,6 +4,16 @@ Notable user-visible changes.
 
 ## Unreleased
 
+- Check Linux guest clocks in the background by default at startup, after host
+  sleep and every five minutes. Barn uses a per-user launchd or systemd timer
+  and corrects drift over two seconds. Guests with the new VirtIO time agent
+  use a dedicated QEMU port. Older guests can still use management SSH.
+- Use `barn time auto disable` to stop automatic corrections across all Barn
+  homes or append node names to exclude them in the current home. The setting
+  survives restarts. Explicit `barn time sync` still works, and guest NTP
+  settings are unchanged. Scripts that require the clock to be correct before
+  continuing should run `barn time sync` after startup.
+
 ## 1.6.0 — 2026-12-09
 
 - Add `barn ps` (and `barn status -a` / `--all`) to list Linux deployments,

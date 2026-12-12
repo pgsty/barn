@@ -15,13 +15,12 @@ const (
 	lifecycleSSHTimeout   = 2 * time.Second
 	lifecycleGuestTimeout = 5 * time.Second
 	lifecycleEventTimeout = time.Second
-	lifecycleTimeTimeout  = 20 * time.Second
 )
 
 type lifecycleIntegrator interface {
 	sshConfigReconciler
 	RefreshGuestMetadata(context.Context) error
-	SyncGuestTime(context.Context, []string) error
+	QueueGuestTime([]string) error
 	RecordEvent(context.Context, string, string, string) error
 }
 
@@ -47,23 +46,6 @@ func finishLifecycleIntegrations(ctx context.Context, command string, deployment
 		}
 	}
 	refreshGuests := startupCommand(command) || command == "destroy" && deploymentHasNodes
-	if reconcileSSH && startupCommand(command) && !noWait && ctx.Err() == nil {
-		nodes := make([]string, 0)
-		for _, node := range status.Nodes {
-			if node.Ready && node.Runtime == "running" {
-				nodes = append(nodes, node.Name)
-			}
-		}
-		if len(nodes) > 0 {
-			report.Report(activity.Event{Phase: "time-sync", Message: "Checking guest clocks against the host"})
-			err := runOptionalIntegration(ctx, lifecycleTimeBudget(len(nodes)), func(step context.Context) error { return integrator.SyncGuestTime(step, nodes) })
-			if err != nil {
-				warnings = append(warnings, lifecycleWarning{Code: "time_sync", Message: "Guest clock synchronization incomplete", Detail: err.Error(), Next: clockWarningNext(nodes, err)})
-			} else {
-				report.Report(activity.Event{Phase: "time-sync", Message: "Guest clock check completed", Done: true})
-			}
-		}
-	}
 	if operationErr == nil && !noWait && refreshGuests && ctx.Err() == nil {
 		report.Report(activity.Event{Phase: "guest-metadata", Message: "Updating guest hostnames and control-node SSH configuration"})
 		err := runOptionalIntegration(ctx, lifecycleGuestTimeout, integrator.RefreshGuestMetadata)
@@ -75,6 +57,19 @@ func finishLifecycleIntegrations(ctx context.Context, command string, deployment
 			warnings = append(warnings, lifecycleWarning{Code: "guest_metadata", Message: message, Detail: err.Error(), Next: retry})
 		} else {
 			report.Report(activity.Event{Phase: "guest-metadata", Message: "Guest hostname and SSH configuration is up to date", Done: true})
+		}
+	}
+	if reconcileSSH && startupCommand(command) && ctx.Err() == nil {
+		var nodes []string
+		for _, node := range status.Nodes {
+			if node.Runtime == "running" && (node.Ready || noWait) {
+				nodes = append(nodes, node.Name)
+			}
+		}
+		if len(nodes) > 0 {
+			if err := integrator.QueueGuestTime(nodes); err != nil {
+				warnings = append(warnings, lifecycleWarning{Code: "time_sync", Message: "Could not queue guest clock check", Detail: err.Error(), Next: clockWarningNext(nodes, err)})
+			}
 		}
 	}
 	if command != "status" && (command != "purge" || operationErr != nil) && ctx.Err() == nil {
@@ -98,23 +93,29 @@ func finishLifecycleIntegrations(ctx context.Context, command string, deployment
 	return sshResult, warnings
 }
 
-func lifecycleTimeBudget(nodes int) time.Duration {
-	waves := (max(1, nodes) + 3) / 4
-	budget := max(lifecycleTimeTimeout, time.Duration(waves)*15*time.Second)
-	return min(budget, 2*time.Minute)
-}
-
 func clockWarningNext(nodes []string, err error) string {
 	var partial *linuxvm.PartialError
 	if errors.As(err, &partial) && len(partial.Failures) > 0 {
-		failed := make([]string, 0, len(partial.Failures))
+		var syncNodes, restartNodes []string
 		for _, failure := range partial.Failures {
-			if failure.Node != "" {
-				failed = append(failed, failure.Node)
+			if failure.Node == "" {
+				continue
+			}
+			if failure.Reason == "restore_rtc_drift" {
+				restartNodes = append(restartNodes, failure.Node)
+			} else {
+				syncNodes = append(syncNodes, failure.Node)
 			}
 		}
-		if len(failed) > 0 {
-			return "barn time sync " + strings.Join(failed, " ")
+		var steps []string
+		if len(syncNodes) > 0 {
+			steps = append(steps, "barn time sync "+strings.Join(syncNodes, " "))
+		}
+		if len(restartNodes) > 0 {
+			steps = append(steps, "when downtime is acceptable, run barn restart "+strings.Join(restartNodes, " "))
+		}
+		if len(steps) > 0 {
+			return strings.Join(steps, "\n")
 		}
 	}
 	return "barn time sync " + strings.Join(nodes, " ")

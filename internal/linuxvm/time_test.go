@@ -40,6 +40,7 @@ func TestTimeSkipsStoppedAndRejectsUnknownOrDuplicateNodes(t *testing.T) {
 }
 
 func TestTimeSettlesExitedRunningProcessToSkippedStopped(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	config, _ := preparedStartFixture(t)
 	t.Setenv("BARN_HOME", config.Deployment.Root)
 	store := state.Store{Root: config.Deployment.Root}
@@ -75,6 +76,7 @@ func TestTimeSettlesExitedRunningProcessToSkippedStopped(t *testing.T) {
 }
 
 func TestAutomaticTimeDoesNotQueueBehindLifecycleOrCreateDeployment(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root := filepath.Join(t.TempDir(), "absent")
 	t.Setenv("BARN_HOME", root)
 	manager := Manager{}
@@ -105,7 +107,7 @@ func TestAutomaticTimeDoesNotQueueBehindLifecycleOrCreateDeployment(t *testing.T
 		t.Fatalf("busy: %+v %v", report, err)
 	}
 
-	// Foreground lifecycle SyncGuestTime waits for a brief lock holder instead of
+	// An explicit foreground sync waits for a brief lock holder instead of
 	// spuriously reporting skipped.
 	released := make(chan struct{})
 	go func() {
@@ -114,7 +116,8 @@ func TestAutomaticTimeDoesNotQueueBehindLifecycleOrCreateDeployment(t *testing.T
 		release()
 	}()
 	manager.lookPathFn = func(string) (string, error) { return "ssh", nil }
-	if err := manager.SyncGuestTime(context.Background(), []string{"meta"}); err != nil {
+	manager.Nodes = []string{"meta"}
+	if _, err := manager.Time(context.Background(), timesync.Options{Sync: true}); err != nil {
 		t.Fatalf("foreground SyncGuestTime did not wait for lock release: %v", err)
 	}
 	<-released
@@ -138,5 +141,31 @@ func TestPruneClockRecordsRemovesSelectedAndWholeDeploymentHistory(t *testing.T)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("whole-deployment prune left time-sync.json: %v", err)
+	}
+}
+
+func TestRestoreClockPendingUntilBothClocksVerified(t *testing.T) {
+	const id = "restored"
+	for _, action := range []string{"within-threshold", "adjusted"} {
+		records := map[string]clockRecord{"meta": {UUID: id, RestorePending: true}}
+		row := TimeNode{Name: "meta", Result: timesync.Result{Action: action}, Error: "RTC unavailable"}
+		if updateClockRecord(records, "", row) || !records["meta"].RestorePending {
+			t.Fatal("a stopped guest consumed the restore check")
+		}
+		updateClockRecord(records, id, row)
+		if !records["meta"].RestorePending {
+			t.Fatalf("%s cleared an unverified restore", action)
+		}
+		if action == "adjusted" && records["meta"].AdjustedAt.IsZero() {
+			t.Fatal("lost NTP conflict detection after a wall-clock step")
+		}
+		row.Error = ""
+		if !updateClockRecord(records, id, row) || records["meta"].RestorePending {
+			t.Fatalf("%s did not clear a verified restore", action)
+		}
+	}
+	records := map[string]clockRecord{"meta": {UUID: id, RestorePending: true}}
+	if updateClockRecord(records, "another", TimeNode{Name: "meta", Result: timesync.Result{Action: "within-threshold"}}) || !records["meta"].RestorePending {
+		t.Fatal("unrelated VM consumed another instance's restore check")
 	}
 }

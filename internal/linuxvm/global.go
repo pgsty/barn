@@ -102,10 +102,11 @@ type GlobalSSHIntegration struct {
 }
 
 type GlobalTimeIntegration struct {
-	Installed bool   `json:"installed"`
-	Active    bool   `json:"active"`
-	Scheduler string `json:"scheduler,omitempty"`
-	OwnerHome string `json:"owner_home,omitempty"`
+	RegisteredHomes bool   `json:"registered_homes,omitempty"`
+	Installed       bool   `json:"installed"`
+	Active          bool   `json:"active"`
+	Scheduler       string `json:"scheduler,omitempty"`
+	OwnerHome       string `json:"owner_home,omitempty"`
 }
 
 type GlobalHomeStatus struct {
@@ -431,14 +432,18 @@ func resolveDiscoverDefaults(ctx context.Context, opts GlobalDiscoverOptions) (
 	}
 	if timeErr == nil && (timeStatus.Installed || timeStatus.Active) {
 		ownerHome := timeStatus.DataRoot
+		if timeStatus.RegisteredHomes {
+			ownerHome = ""
+		}
 		if ownerHome != "" {
 			ownerHome = filepath.Clean(ownerHome)
 		}
 		integrations.TimeAuto = GlobalTimeIntegration{
-			Installed: timeStatus.Installed,
-			Active:    timeStatus.Active,
-			Scheduler: timeStatus.Scheduler,
-			OwnerHome: ownerHome,
+			Installed:       timeStatus.Installed,
+			Active:          timeStatus.Active,
+			RegisteredHomes: timeStatus.RegisteredHomes,
+			Scheduler:       timeStatus.Scheduler,
+			OwnerHome:       ownerHome,
 		}
 	}
 	return uid, currentHome, defaultHome, userHome, registry, processes, integrations, nil

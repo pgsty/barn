@@ -600,7 +600,7 @@ func runPrivateCommand(parent context.Context, command string, resolved spec.Res
 		integrationCommand = "purge"
 	}
 	reconciledSSHConfig, warnings := finishLifecycleIntegrations(ctx, integrationCommand, deploymentHasNodes, options.NoWait,
-		metadataRetry, status, err, fullDeploymentSSHManager(manager), deferredProgressReporter(&progressItem))
+		metadataRetry, status, err, lifecycleServices{fullDeploymentSSHManager(manager)}, deferredProgressReporter(&progressItem))
 	if errors.Is(parent.Err(), context.Canceled) {
 		return handleCancelledLifecycle(parent, progressItem, manager, command, source, nodes, retryOptions, status, err, stderr)
 	}

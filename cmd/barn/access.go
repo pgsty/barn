@@ -182,6 +182,7 @@ func runSSH(parent context.Context, commandName string, args []string, stdout, s
 		sshArgs = append(sshArgs, remoteCommandText(commandName, command))
 	}
 	debugf(stderr, "ssh mode=private node=%s user=%s host=%s port=%d arguments=%d", connection.Node, connection.User, connection.Host, connection.Port, len(command))
+	_ = queueClockCheck([]string{connection.Node}, false)
 	result, runErr := executeSSHProcess(ctx, commandName, connection.Node, connection.User, connection.Host, connection.Port, sshPath, sshArgs, command, stdout, stderr)
 	if errors.Is(parent.Err(), context.Canceled) {
 		return commandOutcome{}, ErrCancelled
@@ -290,11 +291,13 @@ func runProvision(parent context.Context, options provisionOptions, nodes []stri
 		Nodes:       append([]string(nil), nodes...),
 		Progress:    deferredProgressReporter(&progressItem),
 	}
+	var clockTargets []string
 	report, err := manager.Provision(parent, script, linuxvm.ProvisionOptions{
 		Sudo:        options.Sudo,
 		Parallelism: options.Parallelism,
 		Timeout:     options.Timeout,
 		OnStart: func(selectedNames []string) {
+			clockTargets = selectedNames
 			debugf(stderr, "provision operation_id=%s targets=%s timeout=%s parallel=%d sudo=%t script_sha256=%s", operationID, strings.Join(selectedNames, ","), options.Timeout, options.Parallelism, options.Sudo, script.SHA256)
 			progressItem = startOperationProgress(parent, stderr, fmt.Sprintf("Provisioning %d node(s)", len(selectedNames)), "provision")
 		},
@@ -304,6 +307,11 @@ func runProvision(parent context.Context, options provisionOptions, nodes []stri
 	}
 	if err != nil {
 		return commandOutcome{}, newCommandError(exitRuntime, err).withOperation(operationID)
+	}
+	// Provision owns the deployment lock throughout the remote script.
+	// Request a due check after release so the worker can actually run.
+	if len(clockTargets) > 0 {
+		_ = queueClockCheck(clockTargets, false)
 	}
 	renderText := func(stdout, stderr io.Writer) error { printProvisionReport(stdout, stderr, report); return nil }
 	outcome := commandOutcome{payload: report, text: renderText}

@@ -173,3 +173,34 @@ func TestOSRunnerCancellationSendsSIGTERM(t *testing.T) {
 		t.Fatalf("child did not receive SIGTERM: %q %v", data, readErr)
 	}
 }
+
+func TestDetachedSelfDoesNotWaitForCompletion(t *testing.T) {
+	if dir := os.Getenv("BARN_TEST_DETACHED_DIR"); dir != "" {
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+				if err := os.WriteFile(filepath.Join(dir, "done"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("parent waited for worker")
+	}
+	dir := t.TempDir()
+	t.Setenv("BARN_TEST_DETACHED_DIR", dir)
+	if err := StartDetachedSelf([]string{"-test.run=^TestDetachedSelfDoesNotWaitForCompletion$"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		if _, e := os.Stat(filepath.Join(dir, "done")); e == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("worker did not outlive its launcher")
+}

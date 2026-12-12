@@ -343,3 +343,20 @@ func (b *LimitedBuffer) Truncated() bool {
 	defer b.mu.Unlock()
 	return b.truncated
 }
+
+// StartDetachedSelf starts a bounded CLI subcommand in a new session.
+// It inherits neither the terminal nor any of the parent’s output pipes.
+func StartDetachedSelf(args []string) error {
+	path, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	child := exec.Command(path, args...)
+	child.Args[0] = os.Args[0]
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err = child.Start(); err != nil {
+		return err
+	}
+	go func() { _ = child.Wait() }()
+	return nil
+}

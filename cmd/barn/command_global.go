@@ -188,7 +188,7 @@ func nukeScope(status linuxvm.GlobalStatus, userHome string) string {
 		integrationActions = append(integrationActions, "remove "+displayHomePath(status.Integrations.SSHConfig.Fragment, userHome))
 	}
 	if status.Integrations.TimeAuto.Installed || status.Integrations.TimeAuto.Active {
-		integrationActions = append(integrationActions, "disable barn time auto")
+		integrationActions = append(integrationActions, "remove the Barn time scheduler")
 	}
 	if len(integrationActions) > 0 {
 		fmt.Fprintf(&scope, "\n  integrations: %s", strings.Join(integrationActions, ", "))
@@ -444,7 +444,9 @@ func renderGlobalIntegrations(stdout io.Writer, integrations linuxvm.GlobalInteg
 			stateWord = "active"
 		}
 		target := stateWord
-		if integrations.TimeAuto.OwnerHome != "" {
+		if integrations.TimeAuto.RegisteredHomes {
+			target = "registered deployments (" + stateWord + ")"
+		} else if integrations.TimeAuto.OwnerHome != "" {
 			target = displayHomePath(integrations.TimeAuto.OwnerHome, userHome) + " (" + stateWord + ")"
 		}
 		textField(stdout, 8, "time", target)
@@ -485,7 +487,7 @@ func renderGlobalNuke(stdout io.Writer, result linuxvm.GlobalNukeResult, userHom
 		textField(stdout, 8, "ssh", fmt.Sprintf("%s %s", result.Integrations.SSHConfig.Action, displayHomePath(result.Integrations.SSHConfig.Fragment, userHome)))
 	}
 	if result.Integrations.TimeAuto != nil && result.Integrations.TimeAuto.Changed {
-		textField(stdout, 8, "time", "disabled barn time auto")
+		textField(stdout, 8, "time", "removed the Barn time scheduler")
 	}
 	for _, warning := range result.Warnings {
 		warningf(stdout, "%s", warning)

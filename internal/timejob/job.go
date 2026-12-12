@@ -1,14 +1,16 @@
-// Package timejob installs an opt-in, per-user OS timer for one-shot clock checks.
+// Package timejob installs a per-user OS timer for one-shot clock checks.
 package timejob
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -28,6 +30,8 @@ type Manager struct {
 	OS         string
 	Home       string
 	ConfigHome string
+	RuntimeDir string
+	suffix     string
 	UID        int
 	Executable string
 	DataRoot   string
@@ -42,6 +46,9 @@ type Status struct {
 	DataRoot        string   `json:"data_root,omitempty"`
 	Files           []string `json:"files"`
 	IntervalSeconds int      `json:"interval_seconds"`
+	CheckSeconds    int      `json:"check_seconds"`
+	SchedulerError  string   `json:"scheduler_error,omitempty"`
+	RegisteredHomes bool     `json:"registered_homes,omitempty"`
 }
 
 func Current(root string) (Manager, error) {
@@ -59,13 +66,19 @@ func Current(root string) (Manager, error) {
 	if candidate, err := execPath(os.Args[0]); err == nil && sameExecutable(candidate, executable) {
 		executable = candidate
 	}
-	return Manager{OS: runtime.GOOS, Home: home, ConfigHome: os.Getenv("XDG_CONFIG_HOME"), UID: os.Getuid(), Executable: executable, DataRoot: root, Path: os.Getenv("PATH"), Runner: execx.OSRunner{Timeout: 10 * time.Second}}, nil
+	// An isolated HOME must not unload or replace the login user's job.
+	suffix := ""
+	if login, e := user.LookupId(strconv.Itoa(os.Getuid())); e == nil && filepath.Clean(login.HomeDir) != filepath.Clean(home) {
+		sum := sha256.Sum256([]byte(home))
+		suffix = fmt.Sprintf("-%x", sum[:6])
+	}
+	return Manager{OS: runtime.GOOS, Home: home, ConfigHome: os.Getenv("XDG_CONFIG_HOME"), RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"), suffix: suffix, UID: os.Getuid(), Executable: executable, DataRoot: root, Path: os.Getenv("PATH"), Runner: execx.OSRunner{Timeout: 10 * time.Second}}, nil
 }
 
 func (m Manager) paths() ([]string, error) {
 	switch m.OS {
 	case "darwin":
-		return []string{filepath.Join(m.Home, "Library", "LaunchAgents", label+".plist")}, nil
+		return []string{filepath.Join(m.Home, "Library", "LaunchAgents", label+m.suffix+".plist")}, nil
 	case "linux":
 		config := m.ConfigHome
 		if config == "" {
@@ -74,7 +87,7 @@ func (m Manager) paths() ([]string, error) {
 		if !filepath.IsAbs(config) {
 			return nil, errors.New("XDG_CONFIG_HOME must be absolute for the time synchronization timer")
 		}
-		base := filepath.Join(config, "systemd", "user", unit)
+		base := filepath.Join(config, "systemd", "user", unit+m.suffix)
 		return []string{base + ".service", base + ".timer"}, nil
 	default:
 		return nil, fmt.Errorf("time synchronization timers are unavailable on %s", m.OS)
@@ -98,7 +111,7 @@ func systemdText(value string, command bool) string {
 }
 
 func (m Manager) render() ([][]byte, error) {
-	for _, value := range []string{m.Executable, m.DataRoot, m.Path} {
+	for _, value := range []string{m.Executable, m.Home, m.ConfigHome, m.RuntimeDir, m.DataRoot, m.Path} {
 		if !validValue(value) {
 			return nil, errors.New("time synchronization timer paths contain a control character")
 		}
@@ -107,21 +120,29 @@ func (m Manager) render() ([][]byte, error) {
 		return nil, errors.New("time synchronization timer requires absolute executable and data paths")
 	}
 	root := "BARN_HOME_BASE64=" + base64.StdEncoding.EncodeToString([]byte(m.DataRoot))
+	var darwinEnv, linuxEnv strings.Builder
+	for _, pair := range [][2]string{{"HOME", m.Home}, {"XDG_CONFIG_HOME", m.ConfigHome}, {"XDG_RUNTIME_DIR", m.RuntimeDir}} {
+		if pair[1] == "" && pair[0] == "XDG_RUNTIME_DIR" {
+			continue
+		}
+		fmt.Fprintf(&darwinEnv, "<key>%s</key><string>%s</string>", pair[0], xmlText(pair[1]))
+		fmt.Fprintf(&linuxEnv, "Environment=%s\n", systemdText(pair[0]+"="+pair[1], false))
+	}
 	if m.OS == "darwin" {
 		return [][]byte{fmt.Appendf(nil, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- %s; %s -->
 <plist version="1.0"><dict>
 <key>Label</key><string>%s</string>
-<key>ProgramArguments</key><array><string>%s</string><string>time</string><string>sync</string><string>--automatic</string><string>--timeout</string><string>45s</string></array>
-<key>EnvironmentVariables</key><dict><key>BARN_HOME</key><string>%s</string><key>PATH</key><string>%s</string></dict>
+<key>ProgramArguments</key><array><string>%s</string><string>time</string><string>sync</string><string>--automatic</string><string>--scheduled</string><string>--timeout</string><string>45s</string></array>
+<key>EnvironmentVariables</key><dict>%s<key>BARN_HOME</key><string>%s</string><key>PATH</key><string>%s</string></dict>
 <key>RunAtLoad</key><true/>
 <key>StartCalendarInterval</key><dict/>
 <key>ProcessType</key><string>Background</string>
 <key>StandardOutPath</key><string>/dev/null</string>
 <key>StandardErrorPath</key><string>/dev/null</string>
 </dict></plist>
-`, marker, root, label, xmlText(m.Executable), xmlText(m.DataRoot), xmlText(m.Path))}, nil
+`, marker, root, label+m.suffix, xmlText(m.Executable), darwinEnv.String(), xmlText(m.DataRoot), xmlText(m.Path))}, nil
 	}
 	return [][]byte{
 		fmt.Appendf(nil, `# %s; %s
@@ -131,9 +152,9 @@ Description=Check Barn guest clocks against the host
 Type=oneshot
 Environment=%s
 Environment=%s
-ExecStart=%s time sync --automatic --timeout 45s
+%sExecStart=%s time sync --automatic --scheduled --timeout 45s
 TimeoutStartSec=55s
-`, marker, root, systemdText("BARN_HOME="+m.DataRoot, false), systemdText("PATH="+m.Path, false), systemdText(m.Executable, true)),
+`, marker, root, systemdText("BARN_HOME="+m.DataRoot, false), systemdText("PATH="+m.Path, false), linuxEnv.String(), systemdText(m.Executable, true)),
 		fmt.Appendf(nil, `# %s; %s
 [Unit]
 Description=Check Barn guest clocks every minute and after resume
@@ -189,12 +210,12 @@ func (m Manager) active(ctx context.Context) (bool, error) {
 	var result execx.Result
 	var err error
 	if m.OS == "darwin" {
-		result, err = m.Runner.Run(ctx, "launchctl", "print", m.domain()+"/"+label)
+		result, err = m.Runner.Run(ctx, "launchctl", "print", m.domain()+"/"+label+m.suffix)
 		if err != nil && (result.ExitCode == 113 || result.ExitCode == 3) {
 			return false, nil
 		}
 	} else {
-		result, err = m.Runner.Run(ctx, "systemctl", "--user", "is-active", unit+".timer")
+		result, err = m.Runner.Run(ctx, "systemctl", "--user", "is-active", unit+m.suffix+".timer")
 		if err != nil && (result.ExitCode == 3 || result.ExitCode == 4) {
 			return false, nil
 		}
@@ -207,7 +228,7 @@ func (m Manager) active(ctx context.Context) (bool, error) {
 
 func (m Manager) Status(ctx context.Context) (Status, error) {
 	paths, err := m.paths()
-	result := Status{Files: paths, IntervalSeconds: 60, Scheduler: "systemd user timer"}
+	result := Status{Files: paths, IntervalSeconds: 60, CheckSeconds: int(CheckInterval / time.Second), Scheduler: "systemd user timer"}
 	if err != nil {
 		return result, err
 	}
@@ -224,9 +245,14 @@ func (m Manager) Status(ctx context.Context) (Status, error) {
 			result.Installed = false
 		} else if result.DataRoot == "" {
 			result.DataRoot = savedRoot(data)
+			result.RegisteredHomes = bytes.Contains(data, []byte("--scheduled"))
 		}
 	}
 	result.Active, err = m.active(ctx)
+	if err != nil && ctx.Err() == nil {
+		result.SchedulerError = err.Error()
+		return result, nil
+	}
 	return result, err
 }
 
@@ -270,7 +296,7 @@ func (m Manager) Change(ctx context.Context, enable bool) (_ Status, returnErr e
 			return Status{}, err
 		}
 		if active {
-			if _, err := m.Runner.Run(ctx, "launchctl", "bootout", m.domain()+"/"+label); err != nil {
+			if _, err := m.Runner.Run(ctx, "launchctl", "bootout", m.domain()+"/"+label+m.suffix); err != nil {
 				return Status{}, fmt.Errorf("unload time synchronization job: %w", err)
 			}
 		}
@@ -284,7 +310,7 @@ func (m Manager) Change(ctx context.Context, enable bool) (_ Status, returnErr e
 			if _, err := m.Runner.Run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 				return Status{}, fmt.Errorf("reload time synchronization units: %w", err)
 			}
-			if _, err := m.Runner.Run(ctx, "systemctl", "--user", "enable", "--now", unit+".timer"); err != nil {
+			if _, err := m.Runner.Run(ctx, "systemctl", "--user", "enable", "--now", unit+m.suffix+".timer"); err != nil {
 				return Status{}, fmt.Errorf("enable time synchronization timer: %w", err)
 			}
 		} else {
@@ -295,10 +321,10 @@ func (m Manager) Change(ctx context.Context, enable bool) (_ Status, returnErr e
 			_, statErr := os.Stat(paths[1])
 			// disable --now also removes the timer's enablement symlink.
 			if active || statErr == nil {
-				if _, err := m.Runner.Run(ctx, "systemctl", "--user", "disable", "--now", unit+".timer"); err != nil {
+				if _, err := m.Runner.Run(ctx, "systemctl", "--user", "disable", "--now", unit+m.suffix+".timer"); err != nil {
 					return Status{}, fmt.Errorf("disable time synchronization timer: %w", err)
 				}
-				if _, err := m.Runner.Run(ctx, "systemctl", "--user", "stop", unit+".service"); err != nil {
+				if _, err := m.Runner.Run(ctx, "systemctl", "--user", "stop", unit+m.suffix+".service"); err != nil {
 					return Status{}, fmt.Errorf("stop time synchronization check: %w", err)
 				}
 			}
@@ -317,4 +343,44 @@ func (m Manager) Change(ctx context.Context, enable bool) (_ Status, returnErr e
 		}
 	}
 	return m.Status(ctx)
+}
+
+// Ensure installs (or upgrades) one scheduler per account. The recorded home
+// is only a compatibility hint: scheduled workers enumerate the home registry.
+func (m Manager) Ensure(ctx context.Context) (returnErr error) {
+	gate, err := LockPolicy(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = lock.JoinRelease(returnErr, gate, "clock policy") }()
+	policy, err := ReadPolicy()
+	if err != nil || !policy.Enabled {
+		return err
+	}
+	status, err := m.Status(ctx)
+	if err == nil && status.Installed && status.Active {
+		// A second deployment must not keep bouncing a healthy scheduler.
+		previous := m
+		previous.DataRoot = status.DataRoot
+		want, e := previous.render()
+		if e != nil {
+			return e
+		}
+		same := true
+		for i, path := range status.Files {
+			actual, e := readOwned(path)
+			if e != nil {
+				return e
+			}
+			if !bytes.Equal(want[i], actual) {
+				same = false
+				break
+			}
+		}
+		if same {
+			return nil
+		}
+	}
+	_, err = m.Change(ctx, true)
+	return err
 }
