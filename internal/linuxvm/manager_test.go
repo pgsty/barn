@@ -104,11 +104,13 @@ func TestCommittedNodeUUIDsSkipsDesiredNodesWithoutState(t *testing.T) {
 	}
 }
 
+const bootDevicesHelp = "virtio-blk-pci virtio-scsi-pci scsi-cd virtio-net-pci virtio-serial-pci virtserialport"
+
 type failAfterSelectedImageRunner struct{}
 
 func (failAfterSelectedImageRunner) Run(_ context.Context, _ string, args ...string) (execx.Result, error) {
 	if len(args) == 2 && args[0] == "-device" && args[1] == "help" {
-		return execx.Result{Stdout: []byte("virtio-serial-pci virtserialport")}, nil
+		return execx.Result{Stdout: []byte(bootDevicesHelp)}, nil
 	}
 	return execx.Result{}, errors.New("stop after selected image resolution")
 }
@@ -418,7 +420,7 @@ func (runner *rejectingPrivateShareRunner) Run(_ context.Context, binary string,
 		return execx.Result{}, fmt.Errorf("unexpected command %s %v", binary, args)
 	}
 	runner.binaries = append(runner.binaries, binary)
-	return execx.Result{Stdout: []byte("virtio-net-pci virtio-serial-pci virtserialport\n")}, nil
+	return execx.Result{Stdout: []byte(bootDevicesHelp)}, nil
 }
 
 func privateShareFixture(t *testing.T) spec.Share {

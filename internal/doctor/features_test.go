@@ -13,7 +13,11 @@ import (
 )
 
 func TestDoctorDistinguishesRequiredAndOptionalDevices(t *testing.T) {
-	const core = "virtio-blk-pci virtio-net-pci virtio-scsi-pci "
+	const core = "virtio-blk-pci virtio-net-pci virtio-scsi-pci scsi-cd "
+	bad := deviceChecks(strings.Replace(core, "virtio-blk-pci", "virtio-blk-pci-transitional", 1)+"virtio-serial-pci virtserialport", nil)
+	if bad[0].Status != Error || !strings.Contains(bad[0].Evidence, "virtio-blk-pci") {
+		t.Fatalf("missing exact block device: %+v", bad)
+	}
 	for _, test := range []struct {
 		help         string
 		clock, share Status

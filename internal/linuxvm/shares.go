@@ -159,6 +159,9 @@ func (m Manager) checkBootDevices(ctx context.Context, binary string, shares boo
 			return &CapabilityError{Reason: fmt.Sprintf("host-share capability unavailable for QEMU %q: %v", binary, err)}
 		}
 	}
+	if err := qemu.ValidateBootDeviceHelp(help); err != nil {
+		return &CapabilityError{Reason: fmt.Sprintf("cannot boot with QEMU %q: %v", binary, err)}
+	}
 	if err := qemu.ValidateTimeDeviceHelp(help); err != nil {
 		return &CapabilityError{Reason: fmt.Sprintf("cannot boot with QEMU %q: %v", binary, err)}
 	}

@@ -16,7 +16,10 @@ func deviceChecks(help string, err error) []Check {
 	if err != nil {
 		return []Check{{Name: "devices", Status: Error, Evidence: err.Error(), Fix: "inspect the selected QEMU binary with -device help"}}
 	}
-	required := checkHelp("devices", help, "virtio-blk-pci", "virtio-net-pci", "virtio-scsi-pci")
+	required := Check{Name: "devices", Status: OK, Evidence: "virtio-blk-pci, virtio-net-pci, virtio-scsi-pci and scsi-cd available"}
+	if e := qemu.ValidateBootDeviceHelp(help); e != nil {
+		required.Status, required.Evidence, required.Fix = Error, e.Error(), "install QEMU with VirtIO block, network and SCSI CD support"
+	}
 	clock := Check{Name: "time-channel", Status: OK, Evidence: "virtio-serial-pci and virtserialport available"}
 	if e := qemu.ValidateTimeDeviceHelp(help); e != nil {
 		clock.Status, clock.Evidence, clock.Fix = Error, e.Error(), "install QEMU with VirtIO serial support before starting or recreating guests"
