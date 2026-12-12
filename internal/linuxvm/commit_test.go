@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/pgsty/barn/internal/state"
 )
@@ -87,5 +88,58 @@ func TestCommitPreparedPreservesSuccessfulNodeOnPeerFailure(t *testing.T) {
 	partial, err := readPrepareJournal(filepath.Join(deploymentValue.Root, "nodes", "node-1", "private-prepare.json"))
 	if err != nil || partial.Prepared || partial.StateCommitted {
 		t.Fatalf("failed peer journal = %#v, %v", partial, err)
+	}
+}
+
+func TestRecoverNodeCommitBeforeJournalRewrite(t *testing.T) {
+	d, c, o := commitFixture(t, &fakePrivateDisks{})
+	store := state.Store{Root: d.Root}
+	if err := store.WriteDeployment(desiredDeploymentState(c.Resolved, c.SpecHash, "test", time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	a := *o[0].Artifacts
+	j, err := readPrepareJournal(a.Journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := stateForArtifacts(c, d, a, j, "test", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteNode(n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rollbackPrepared(d, n.Node, true); err == nil {
+		t.Fatal("rolled back durable node")
+	}
+	// Even with a durable state file, ambiguous ownership must preserve both files.
+	changed := n
+	changed.RootDisk = filepath.Join(filepath.Dir(n.RootDisk), "other.qcow2")
+	if err := store.WriteNode(changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := finalizePrepared(d, n.Node); err == nil {
+		t.Fatal("accepted mismatched committed artifacts")
+	}
+	if _, err := os.Stat(a.Journal); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteNode(n); err != nil {
+		t.Fatal(err)
+	}
+	m := Manager{DataRoot: d.Root, BarnVersion: "test", Nodes: []string{n.Node}}
+	desired := cloneResolved(c.Resolved)
+	desired.Nodes[0].CPUs++
+	if _, err := m.Resize(context.Background(), desired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(a.Journal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("journal: %v", err)
+	}
+	if _, err := os.Stat(n.RootDisk); err != nil {
+		t.Fatal(err)
+	}
+	if err := finalizePrepared(d, n.Node); err != nil {
+		t.Fatal(err)
 	}
 }

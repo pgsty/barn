@@ -186,7 +186,7 @@ func (m Manager) prepareRootResize(ctx context.Context, deployment deploymentInf
 	if !found || !resourceOnlyNodeChange(applied.Resolved, before, applied.Resolved, target) {
 		return preparedRootResize{}, errors.New("node definition changed before root growth; retry with the current inventory")
 	}
-	node, err := store.ReadNode(target.Name)
+	node, err := readCommittedForUpdate(store, target.Name)
 	if err != nil {
 		return preparedRootResize{}, err
 	}

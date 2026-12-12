@@ -188,31 +188,41 @@ func commitPrepared(deploymentValue deploymentInfo, config prepareOptions, outco
 }
 
 func finalizePrepared(deploymentValue deploymentInfo, node string) error {
-	nodeDir, err := deploymentValue.NodeDir(node)
+	_, err := readCommittedForUpdate(state.Store{Root: deploymentValue.Root}, node)
+	return err
+}
+
+// The caller holds the deployment lock. Finish any interrupted commit before
+// start or resize can change the invocation or hash that proves its identity.
+func readCommittedForUpdate(store state.Store, name string) (state.NodeState, error) {
+	node, err := store.ReadNode(name)
+	if err != nil {
+		return state.NodeState{}, err
+	}
+	if err := finishPrepareJournal(store, node); err != nil {
+		return state.NodeState{}, err
+	}
+	return node, nil
+}
+
+func finishPrepareJournal(store state.Store, node state.NodeState) error {
+	nodeDir, err := store.NodeDir(node.Node)
 	if err != nil {
 		return err
 	}
 	journalPath := filepath.Join(nodeDir, "private-prepare.json")
 	journal, err := readPrepareJournal(journalPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			// A committed journal may already have been finalized by a retry
-			// after the process was interrupted. The durable node state is the
-			// commit record; absence of the cleanup journal is therefore safe.
-			if _, stateErr := (state.Store{Root: deploymentValue.Root}).ReadNode(node); stateErr == nil {
-				return nil
-			}
-		}
-		return err
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	if !journal.StateCommitted || journal.StatePath != filepath.Join(nodeDir, "state.json") {
-		return errors.New("prepare journal state is not committed")
-	}
-	nodeState, err := (state.Store{Root: deploymentValue.Root}).ReadNode(node)
 	if err != nil {
 		return err
 	}
-	if nodeState.VMUUID != journal.VMUUID || nodeState.SpecHash != journal.SpecHash || !reflect.DeepEqual(nodeState.Invocation, journal.Invocation) {
+	// WriteNode is the durable commit. A crash can leave the preceding
+	// prepared journal on disk before its StateCommitted rewrite.
+	if !journal.Prepared || node.Node != journal.Node || node.VMUUID != journal.VMUUID ||
+		node.SpecHash != journal.SpecHash || !node.CreatedAt.Equal(journal.StartedAt) ||
+		!reflect.DeepEqual(node.Invocation, journal.Invocation) || !preparedArtifactsMatch(nodeDir, node, journal) {
 		return errors.New("prepare journal and node state differ")
 	}
 	info, err := os.Lstat(journalPath)
@@ -231,4 +241,28 @@ func finalizePreparedNodes(deploymentValue deploymentInfo, nodes []state.NodeSta
 		returnErr = errors.Join(returnErr, finalizePrepared(deploymentValue, node.Node))
 	}
 	return returnErr
+}
+
+func preparedArtifactsMatch(dir string, node state.NodeState, journal prepareJournal) bool {
+	expected := map[string]string{node.RootDisk: "root-overlay", node.Seed: "seed"}
+	if node.NVRAM != "" {
+		expected[node.NVRAM] = "nvram"
+	}
+	for _, disk := range node.DataDisks {
+		// Reattached persistent disks are not created by this transaction.
+		if disk.Persistent && filepath.Dir(disk.Path) != dir {
+			continue
+		}
+		if _, found := expected[disk.Path]; found || disk.Path != filepath.Join(dir, disk.Name+".qcow2") {
+			return false
+		}
+		expected[disk.Path] = "data-disk"
+	}
+	for _, artifact := range journal.Completed {
+		if expected[artifact.Path] != artifact.Kind {
+			return false
+		}
+		delete(expected, artifact.Path)
+	}
+	return len(expected) == 0
 }

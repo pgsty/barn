@@ -364,7 +364,7 @@ func (m Manager) resizeOnline(ctx context.Context, desired spec.Node) (applied, 
 	if err != nil {
 		return false, false, err
 	}
-	node, err := store.ReadNode(desired.Name)
+	node, err := readCommittedForUpdate(store, desired.Name)
 	if err != nil {
 		return false, false, err
 	}
@@ -483,7 +483,7 @@ func (m Manager) resizeOffline(ctx context.Context, desired spec.Node) (string, 
 		if err != nil {
 			return err
 		}
-		node, err := store.ReadNode(desired.Name)
+		node, err := readCommittedForUpdate(store, desired.Name)
 		if err != nil {
 			return err
 		}

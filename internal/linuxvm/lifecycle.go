@@ -102,7 +102,7 @@ func (m Manager) startExistingLocked(ctx context.Context, deploymentValue deploy
 		if _, include := selectedSet[definition.Name]; !include {
 			continue
 		}
-		node, err := preStartStore.ReadNode(definition.Name)
+		node, err := readCommittedForUpdate(preStartStore, definition.Name)
 		if err != nil {
 			return Status{}, err
 		}

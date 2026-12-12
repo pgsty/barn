@@ -154,7 +154,7 @@ func TestDestroyingNodeWithLivePIDIsNotStoppable(t *testing.T) {
 // deployment definition stay intact, and the error names the successor.
 func TestControlDestroyRefusesUnfinishableSuccessorJournalBeforeDeleting(t *testing.T) {
 	for name, damage := range map[string]func(t *testing.T, store state.Store, deployment deploymentInfo){
-		"uncommitted journal": func(t *testing.T, _ state.Store, deployment deploymentInfo) {
+		"incomplete uncommitted journal": func(t *testing.T, _ state.Store, deployment deploymentInfo) {
 			dir, err := deployment.NodeDir("node-1")
 			if err != nil {
 				t.Fatal(err)
@@ -166,6 +166,7 @@ func TestControlDestroyRefusesUnfinishableSuccessorJournalBeforeDeleting(t *test
 			}
 			journal.StateCommitted = false
 			journal.StatePath = ""
+			journal.Completed = journal.Completed[1:]
 			if err := writePrepareJournal(path, journal); err != nil {
 				t.Fatal(err)
 			}
