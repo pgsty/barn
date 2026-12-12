@@ -351,6 +351,7 @@ func TestPlanAuditsDeadRuntimeWithoutUpdatingState(t *testing.T) {
 	m := deploymentTestManager(t, f)
 	n := nodes[0]
 	n.Phase = state.Running
+	n.ResizeIncomplete = true // Death clears a partial hotplug on the next start.
 	n.Process = state.ProcessIdentity{PID: 999999999, Executable: n.Invocation.Binary, Started: "kinfo:1.000000", ArgvHash: process.ExpectedArgvHash(n.Invocation)}
 	store := state.Store{Root: f.Deployment.Root}
 	if err := store.WriteNode(n); err != nil {
@@ -432,5 +433,28 @@ func TestExpansionKeepsEffectiveDiskFilesystemAndHash(t *testing.T) {
 	nHash, err := spec.NodeHash(up.requested, "meta")
 	if err != nil || nHash != nodes[0].SpecHash {
 		t.Fatalf("committed node hash changed: %s, %v", nHash, err)
+	}
+}
+
+func TestPlanIncludesInterruptedOnlineResize(t *testing.T) {
+	f, d, nodes := retiredImageFixture(t, false)
+	m := deploymentTestManager(t, f)
+	store := state.Store{Root: f.Deployment.Root}
+	n := nodes[0]
+	startResizeProcess(t, &n, "-machine", "virt", "-accel", "hvf")
+	n.Runtime.QMP = filepath.Join(shortRuntimeBase(t, "barn-plan-"), "q.sock")
+	serveResizeQMP(t, n, func(string) (any, bool) { return nil, true })
+	n.ResizeIncomplete = true
+	if err := store.WriteNode(n); err != nil {
+		t.Fatal(err)
+	}
+	defer assertCatalogOperationsPreserveFiles(t, f, nodes)()
+	p, err := m.Plan(context.Background(), d)
+	if err != nil || p.Action != "resize" || strings.Join(p.Resize, ",") != n.Node || !strings.Contains(strings.Join(p.Changes, " "), "incomplete") {
+		t.Fatalf("pending resize omitted: %+v %v", p, err)
+	}
+	m.Nodes = []string{nodes[1].Node}
+	if p, err := m.Plan(context.Background(), d); err != nil || len(p.Resize) != 0 {
+		t.Fatalf("included unselected node: %+v %v", p, err)
 	}
 }

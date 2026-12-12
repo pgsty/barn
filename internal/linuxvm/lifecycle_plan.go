@@ -3,6 +3,7 @@ package linuxvm
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/pgsty/barn/internal/image"
@@ -194,9 +195,6 @@ func (m Manager) finalizeLifecyclePlanAction(ctx context.Context, store state.St
 		result.Destructive = true
 		result.Recreate = append([]string(nil), runtimeDrift...)
 		return result, nil
-	case len(diff.Resize) != 0:
-		result.Action = "resize"
-		return result, nil
 	}
 	lifecycle := vm.Lifecycle{Runner: m.runner(), QMP: &qmp.Client{Timeout: 5 * time.Second}, SSHUser: applied.SSHUser}
 	allRunning, allStartable := true, true
@@ -220,6 +218,14 @@ func (m Manager) finalizeLifecyclePlanAction(ctx context.Context, store state.St
 				return result, nil
 			}
 		}
+		// An interrupted hotplug can leave the applied spec unchanged.
+		// The read-only death audit clears this marker for a dead runtime.
+		if node.ResizeIncomplete {
+			result.Changes = append(result.Changes, node.Node+" online resize incomplete")
+			if !slices.Contains(result.Resize, node.Node) {
+				result.Resize = append(result.Resize, node.Node)
+			}
+		}
 		allRunning = allRunning && node.Phase == state.Running
 		allStartable = allStartable && (node.Phase == state.Running || node.Phase == state.Prepared || node.Phase == state.Stopped)
 		if node.Phase == state.Prepared || node.Phase == state.Stopped {
@@ -227,6 +233,9 @@ func (m Manager) finalizeLifecyclePlanAction(ctx context.Context, store state.St
 		}
 	}
 	switch {
+	case len(result.Resize) != 0:
+		result.Action = "resize"
+		result.Start = nil // Resize leaves an already stopped VM stopped.
 	case len(result.Create) != 0:
 		result.Action = "converge"
 	case allRunning:
