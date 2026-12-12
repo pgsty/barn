@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/persistent"
@@ -399,5 +400,92 @@ func TestDestroyControlNodeRehashesElectedPeer(t *testing.T) {
 	desired := cloneResolved(after.Resolved)
 	if diff := diffResolved(after.Resolved, desired, func(string) bool { return true }); len(diff.Changed) != 0 || len(diff.Removed) != 0 {
 		t.Fatalf("diff after control election = %#v", diff)
+	}
+}
+
+func TestRemovalPreviewDetectsChangesBeforeCleanup(t *testing.T) {
+	for _, change := range []string{"added node", "replaced node", "retained disk"} {
+		t.Run(change, func(t *testing.T) {
+			d, c, outcomes := commitFixture(t, &fakePrivateDisks{})
+			initial := c
+			initial.Resolved = cloneResolved(c.Resolved)
+			initial.Resolved.Nodes = initial.Resolved.Nodes[:1]
+			var err error
+			initial.SpecHash, err = spec.Hash(initial.Resolved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := commitPrepared(d, initial, outcomes[:1], "test"); err != nil {
+				t.Fatal(err)
+			}
+			if err := finalizePrepared(d, "meta"); err != nil {
+				t.Fatal(err)
+			}
+			m := Manager{DataRoot: d.Root, BarnVersion: "test"}
+			ctx := context.Background()
+			if err := m.PreviewRemoval(ctx, &initial.Resolved); err != nil {
+				t.Fatal(err)
+			}
+			store := state.Store{Root: d.Root}
+			switch change {
+			case "added node":
+				if _, err := commitPrepared(d, c, outcomes[1:], "test"); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced node":
+				n, err := store.ReadNode("meta")
+				if err != nil {
+					t.Fatal(err)
+				}
+				n.VMUUID = "e0f21b74-87a6-4557-b4b2-402d310c0297"
+				if err := store.WriteNode(n); err != nil {
+					t.Fatal(err)
+				}
+			case "retained disk":
+				dir := filepath.Join(d.Root, "disks")
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "new.qcow2"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := m.DestroyWithDisks(ctx, true); err == nil || !strings.Contains(err.Error(), "deployment changed") {
+				t.Fatalf("purge: %v", err)
+			}
+			for _, o := range outcomes {
+				if _, err := os.Stat(o.Artifacts.Root); err != nil {
+					t.Fatalf("removed disk: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSelectedRemovalPreviewIgnoresUnrelatedNodeChanges(t *testing.T) {
+	f, d, nodes := retiredImageFixture(t, false)
+	m := Manager{DataRoot: f.Deployment.Root, Nodes: []string{"meta"}}
+	ctx := context.Background()
+	if err := m.PreviewRemoval(ctx, &d); err != nil {
+		t.Fatal(err)
+	}
+	store := state.Store{Root: f.Deployment.Root}
+	nodes[1].UpdatedAt = time.Now().UTC()
+	if err := store.WriteNode(nodes[1]); err != nil {
+		t.Fatal(err)
+	}
+	held, err := m.acquireRemovalLock(ctx, store.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	nodes[0].UpdatedAt = time.Now().UTC()
+	if err := store.WriteNode(nodes[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DestroyNodes(ctx); err == nil || !strings.Contains(err.Error(), "deployment changed") {
+		t.Fatalf("changed target accepted: %v", err)
 	}
 }

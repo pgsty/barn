@@ -17,6 +17,7 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/sshconfig"
 	"github.com/pgsty/barn/internal/state"
 )
@@ -254,7 +255,7 @@ func (m Manager) purgeResidualLocked(ctx context.Context) (_ int, returnErr erro
 	if _, err := verifyResidualPurgeRoot(deploymentValue.Root); err != nil {
 		return 0, err
 	}
-	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
+	deploymentLock, err := m.acquireRemovalLock(ctx, deploymentValue.Root)
 	if err != nil {
 		return 0, failure.Fallback(failure.Integrity, fmt.Errorf("deployment state is missing; refuse unsafe residual purge: %w", err))
 	}
@@ -432,4 +433,74 @@ func CheckImageCacheInUse(dataRoot string) image.CacheReferenceCheck {
 		}
 		return nil
 	}
+}
+
+func (m Manager) localRemovalScope(root string) (*nukeScope, error) {
+	paths := []string{".barn-home-id", "state.json", "nodes"}
+	if len(m.Nodes) == 0 {
+		paths = append(paths, "disks", "keys")
+	}
+	return captureRemovalScope(root, nil, m.Nodes, paths)
+}
+
+func removalScopeChanged() error {
+	return failure.New(failure.Conflict, errors.New("deployment changed since the deletion preview; review the scope and retry")).Because("deployment_changed")
+}
+
+// PreviewRemoval binds a prompt to the applied spec and artifact identities.
+// A nil spec denotes a residual purge. Never hold the lock during user input.
+func (m *Manager) PreviewRemoval(ctx context.Context, expected *spec.Resolved) (returnErr error) {
+	deployment, err := m.openDeployment(false)
+	if err != nil {
+		return err
+	}
+	held, err := acquireDeploymentLock(ctx, deployment.Root, true, m.Progress)
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = lock.JoinRelease(returnErr, held, "removal preview lock") }()
+	current, err := (state.Store{Root: deployment.Root}).ReadDeployment()
+	if expected == nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return removalScopeChanged()
+		}
+	} else {
+		if err != nil {
+			return err
+		}
+		hash, err := spec.Hash(*expected)
+		if err != nil {
+			return err
+		}
+		if hash != current.SpecHash {
+			return removalScopeChanged()
+		}
+	}
+	scope, err := m.localRemovalScope(deployment.Root)
+	if err != nil {
+		return err
+	}
+	m.confirmedScope = scope
+	return nil
+}
+
+func (m Manager) acquireRemovalLock(ctx context.Context, root string) (*lock.File, error) {
+	if m.confirmedScope == nil {
+		return acquireDeploymentLock(ctx, root, false, m.Progress)
+	}
+	held, err := waitForLock(ctx, deploymentLockPath(root), false, m.Progress)
+	if err != nil {
+		return nil, err
+	}
+	current, err := m.localRemovalScope(root)
+	if err == nil && !m.confirmedScope.matches(current) {
+		err = removalScopeChanged()
+	}
+	if err == nil {
+		err = reconcileControlHashes(root)
+	}
+	if err != nil {
+		return nil, lock.JoinRelease(err, held, "removal lock")
+	}
+	return held, nil
 }

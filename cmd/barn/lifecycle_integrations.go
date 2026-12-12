@@ -25,14 +25,6 @@ type lifecycleIntegrator interface {
 	RecordEvent(context.Context, string, string, string) error
 }
 
-func reportLifecycleNodes(report activity.Reporter, nodes []linuxvm.NodeStatus, event activity.Event) {
-	for _, node := range nodes {
-		event.Node, event.Address = node.Name, node.Address
-		event.CPUs, event.Memory = node.CPUs, node.Memory
-		report.Report(event)
-	}
-}
-
 // The VM result is already known. Each optional integration gets its own
 // deadline so a busy lock or an unresponsive guest cannot use the lifecycle's
 // entire timeout, or prevent the next integration from being attempted.
@@ -85,7 +77,7 @@ func finishLifecycleIntegrations(ctx context.Context, command string, deployment
 			report.Report(activity.Event{Phase: "guest-metadata", Message: "Guest hostname and SSH configuration is up to date", Done: true})
 		}
 	}
-	if command != "status" && ctx.Err() == nil {
+	if command != "status" && (command != "purge" || operationErr != nil) && ctx.Err() == nil {
 		level, message := "info", status.Message
 		if operationErr != nil {
 			level, message = "error", operationErr.Error()

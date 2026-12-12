@@ -130,7 +130,16 @@ func (m Manager) removeKnownHostEntries(ctx context.Context, deploymentValue dep
 }
 
 func (m Manager) Destroy(ctx context.Context) (Status, error) {
-	return m.destroy(ctx, nil)
+	return m.destroy(ctx, destroyOptions{})
+}
+
+// DestroyWithDisks holds one deployment lock from the first stop through
+// persistent disk deletion and optional key removal.
+func (m Manager) DestroyWithDisks(ctx context.Context, purge bool) (Status, error) {
+	if len(m.Nodes) != 0 {
+		return Status{}, errors.New("persistent disk deletion requires the whole deployment")
+	}
+	return m.destroy(ctx, destroyOptions{deletePersistent: true, purge: purge})
 }
 
 type destroyTargets struct {
@@ -140,20 +149,51 @@ type destroyTargets struct {
 	dirs     map[string]string
 }
 
-// check runs under the same exclusive lock as every stop and removal.
-func (m Manager) destroy(ctx context.Context, check func(deploymentInfo, state.DeploymentState) error) (_ Status, returnErr error) {
+type destroyOptions struct {
+	// check runs under the same exclusive lock as every stop and removal.
+	check            func(deploymentInfo, state.DeploymentState) error
+	deletePersistent bool
+	purge            bool
+}
+
+func (m Manager) destroy(ctx context.Context, options destroyOptions) (_ Status, returnErr error) {
 	deploymentValue, err := m.openDeployment(false)
 	if err != nil {
 		return Status{}, err
 	}
-	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
+	deploymentLock, err := m.acquireRemovalLock(ctx, deploymentValue.Root)
 	if err != nil {
 		return Status{}, err
 	}
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment destroy lock")
 	}()
-	return m.destroyLocked(ctx, deploymentValue, check)
+	status, err := m.destroyLocked(ctx, deploymentValue, options.check)
+	if err != nil || !options.deletePersistent {
+		return status, err
+	}
+	report := func(phase, state, message string, done bool) {
+		for _, node := range status.Nodes {
+			m.Progress.Report(activity.Event{Phase: phase, State: state, Message: message, Done: done, Node: node.Name, Address: node.Address, CPUs: node.CPUs, Memory: node.Memory})
+		}
+	}
+	report("destroy", "cleaning", "removing persistent data disks", false)
+	deleted, err := m.deletePersistentLocked(ctx, deploymentValue)
+	if err != nil {
+		return status, fmt.Errorf("delete persistent disks: %w", err)
+	}
+	status.Message = fmt.Sprintf("destroyed node artifacts; explicitly deleted %d persistent data disk(s); image cache and keys preserved", len(deleted))
+	if options.purge {
+		report("purge", "cleaning", "removing deployment keys and state", false)
+		if err := m.purgeDeploymentLocked(ctx, deploymentValue); err != nil {
+			return status, fmt.Errorf("destroy succeeded but purge failed: %w", err)
+		}
+		status.Message = "destroyed node artifacts and persistent data disks; purged deployment keys and state; images remain cached"
+		report("purge", "purged", "node, disks, keys and state removed", true)
+	} else {
+		report("destroy", "removed", "node and persistent disks removed", true)
+	}
+	return status, nil
 }
 
 func (m Manager) destroyLocked(ctx context.Context, deploymentValue deploymentInfo, check func(deploymentInfo, state.DeploymentState) error) (_ Status, returnErr error) {
@@ -642,7 +682,7 @@ func (m Manager) RecreateResolved(ctx context.Context, requested spec.Resolved) 
 		}
 		return boot.checkReplacementInvocations(latestDeployment, requested, requestedSelection)
 	}
-	if _, err := destroyManager.destroy(ctx, check); err != nil {
+	if _, err := destroyManager.destroy(ctx, destroyOptions{check: check}); err != nil {
 		return Status{}, err
 	}
 	return m.Up(ctx, requested)

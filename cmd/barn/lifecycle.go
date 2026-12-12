@@ -38,6 +38,7 @@ type lifecycleOptions struct {
 	Force            bool
 	DeletePersistent bool
 	Purge            bool
+	Ask              bool
 	NoWait           bool
 	Parallelism      *int
 	Rollback         bool
@@ -46,11 +47,6 @@ type lifecycleOptions struct {
 	Mirror           bool
 	AllHomes         bool
 }
-
-type persistentDeleteError struct{ err error }
-
-func (e *persistentDeleteError) Error() string { return "delete persistent disks: " + e.err.Error() }
-func (e *persistentDeleteError) Unwrap() error { return e.err }
 
 type lifecyclePartialFailure struct {
 	commandFailure
@@ -451,6 +447,7 @@ func renderPlanText(stdout io.Writer, plan linuxvm.LifecyclePlan, resolved spec.
 }
 
 func buildLifecycleOperation(
+	ctx context.Context,
 	command string,
 	manager *linuxvm.Manager,
 	resolved spec.Resolved,
@@ -459,6 +456,11 @@ func buildLifecycleOperation(
 	operationID string,
 	stderr io.Writer,
 ) (time.Duration, func(context.Context) (linuxvm.Status, error), error) {
+	if (command == "purge" && options.Ask) || ((command == "destroy" || command == "recreate") && !options.Force && term.IsTerminal(int(os.Stdin.Fd()))) {
+		if err := manager.PreviewRemoval(ctx, options.Applied); err != nil {
+			return 0, nil, classifyPrivateLifecycleError(err, operationID)
+		}
+	}
 	switch command {
 	case "up":
 		return 0, func(ctx context.Context) (linuxvm.Status, error) { return manager.Up(ctx, resolved) }, nil
@@ -498,6 +500,9 @@ func buildLifecycleOperation(
 			if len(nodes) != 0 {
 				return 0, nil, newUsageError(errors.New("purge does not accept node selectors"))
 			}
+			if err := confirmPurge(options.Ask, purgeScope(resolved), os.Stdin, stderr); err != nil {
+				return 0, nil, err
+			}
 			deletePersistent, purge = true, true
 		} else {
 			if len(nodes) != 0 && (deletePersistent || purge) {
@@ -522,22 +527,10 @@ func buildLifecycleOperation(
 			if len(nodes) != 0 {
 				return manager.DestroyNodes(ctx)
 			}
-			status, err := manager.Destroy(ctx)
-			if err != nil || !deletePersistent {
-				return status, err
+			if deletePersistent {
+				return manager.DestroyWithDisks(ctx, purge)
 			}
-			reportLifecycleNodes(manager.Progress, status.Nodes, activity.Event{
-				Phase: command, State: "cleaning", Message: "removing persistent data disks",
-			})
-			deleted, err := manager.DeletePersistent(ctx)
-			if err != nil {
-				return status, &persistentDeleteError{err: err}
-			}
-			status.Message = fmt.Sprintf("destroyed node artifacts; explicitly deleted %d persistent data disk(s); image cache and keys preserved", len(deleted))
-			reportLifecycleNodes(manager.Progress, status.Nodes, activity.Event{
-				Phase: command, State: "removed", Message: "node and persistent disks removed", Done: true,
-			})
-			return status, nil
+			return manager.Destroy(ctx)
 		}, nil
 	default:
 		return 0, nil, newUsageError(fmt.Errorf("unsupported private command %q", command))
@@ -570,7 +563,7 @@ func runPrivateCommand(parent context.Context, command string, resolved spec.Res
 	if command == "plan" {
 		return runPlanCommand(parent, manager, resolved, nodes, source, options, retryOptions, operationID)
 	}
-	timeout, operation, err := buildLifecycleOperation(command, &manager, resolved, nodes, options, operationID, stderr)
+	timeout, operation, err := buildLifecycleOperation(parent, command, &manager, resolved, nodes, options, operationID, stderr)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -593,7 +586,6 @@ func runPrivateCommand(parent context.Context, command string, resolved spec.Res
 	if errors.Is(parent.Err(), context.Canceled) {
 		return handleCancelledLifecycle(parent, progressItem, manager, command, source, nodes, retryOptions, status, err, stderr)
 	}
-	lifecycleSucceeded := err == nil
 	deploymentHasNodes := command != "purge" && (command != "destroy" || destroyLeavesDeploymentNodes(resolved, nodes))
 	if options.NoWait && err == nil {
 		status.Message = strings.TrimSpace(status.Message + "; guest readiness and metadata refresh skipped (--no-wait)")
@@ -604,25 +596,12 @@ func runPrivateCommand(parent context.Context, command string, resolved spec.Res
 		// recreate them, and the inventory may still name the former control.
 		metadataRetry = "update the inventory to match the remaining nodes and control role, then run " + lifecycleRetryCommand(source, nil, retryOptions)
 	}
-	reconciledSSHConfig, warnings := finishLifecycleIntegrations(ctx, command, deploymentHasNodes, options.NoWait,
-		metadataRetry, status, err, fullDeploymentSSHManager(manager), deferredProgressReporter(&progressItem))
-	if lifecycleSucceeded && (command == "purge" || command == "destroy" && options.Purge) {
-		reportLifecycleNodes(manager.Progress, status.Nodes, activity.Event{
-			Phase: command, State: "cleaning", Message: "removing deployment keys and state",
-		})
-		if purgeErr := (linuxvm.Manager{BarnVersion: version.Version}).PurgeDeployment(ctx); purgeErr != nil {
-			if err == nil {
-				err = fmt.Errorf("destroy succeeded but purge failed: %w", purgeErr)
-			} else {
-				err = fmt.Errorf("%v; deployment purge also failed: %w", err, purgeErr)
-			}
-		} else {
-			status.Message = "destroyed node artifacts and persistent data disks; purged deployment keys and state; images remain cached"
-			reportLifecycleNodes(manager.Progress, status.Nodes, activity.Event{
-				Phase: command, State: "purged", Message: "node, disks, keys and state removed", Done: true,
-			})
-		}
+	integrationCommand := command
+	if command == "destroy" && options.Purge {
+		integrationCommand = "purge"
 	}
+	reconciledSSHConfig, warnings := finishLifecycleIntegrations(ctx, integrationCommand, deploymentHasNodes, options.NoWait,
+		metadataRetry, status, err, fullDeploymentSSHManager(manager), deferredProgressReporter(&progressItem))
 	if errors.Is(parent.Err(), context.Canceled) {
 		return handleCancelledLifecycle(parent, progressItem, manager, command, source, nodes, retryOptions, status, err, stderr)
 	}
@@ -763,10 +742,7 @@ func purgeScope(resolved spec.Resolved) string {
 func runPurgeCommand(parent context.Context, ask bool, parallelism *int, stderr io.Writer) (_ commandOutcome, returnErr error) {
 	resolved, err := currentDeploymentResolved()
 	if err == nil {
-		if err := confirmPurge(ask, purgeScope(resolved), os.Stdin, stderr); err != nil {
-			return commandOutcome{}, err
-		}
-		return runPrivateCommand(parent, "purge", resolved, nil, "", "applied deployment state", lifecycleOptions{Force: true, DeletePersistent: true, Purge: true, Parallelism: parallelism}, stderr)
+		return runPrivateCommand(parent, "purge", resolved, nil, "", "applied deployment state", lifecycleOptions{Force: true, Ask: ask, Applied: &resolved, DeletePersistent: true, Purge: true, Parallelism: parallelism}, stderr)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return commandOutcome{}, newCommandError(exitIntegrity, fmt.Errorf("read deployment state for purge: %w", err))
@@ -784,6 +760,12 @@ func runPurgeCommand(parent context.Context, ask bool, parallelism *int, stderr 
 			return nil
 		}}, nil
 	}
+	manager := linuxvm.Manager{BarnVersion: version.Version}
+	if ask {
+		if err := manager.PreviewRemoval(parent, nil); err != nil {
+			return commandOutcome{}, classifyPrivateLifecycleError(err, "")
+		}
+	}
 	if err := confirmPurge(ask, fmt.Sprintf("purge scope: residual deployment data under %s, including retained persistent data disks and the deployment keys (images stay cached)", root), os.Stdin, stderr); err != nil {
 		return commandOutcome{}, err
 	}
@@ -792,7 +774,7 @@ func runPurgeCommand(parent context.Context, ask bool, parallelism *int, stderr 
 	defer cancel()
 	progressItem := startLifecycleProgress(ctx, stderr, "purge")
 	defer func() { progressItem.Stop(returnErr) }()
-	manager := linuxvm.Manager{BarnVersion: version.Version, Progress: progressItem.Report}
+	manager.Progress = progressItem.Report
 	residual, purgeErr := manager.PurgeResidual(ctx)
 	if purgeErr != nil {
 		return commandOutcome{}, newCommandError(exitRuntime, purgeErr)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -117,5 +118,83 @@ func TestPurgeAskHonorsAnswersBeforeDeletingAppliedOrResidualData(t *testing.T) 
 				}
 			})
 		}
+	}
+}
+
+// Publish new state after the prompt is printed but before the answer is read.
+type purgePromptWriter struct {
+	onPrompt func()
+}
+
+func (w *purgePromptWriter) Write(data []byte) (int, error) {
+	if w.onPrompt != nil && bytes.Contains(data, []byte("[y/N]")) {
+		w.onPrompt()
+		w.onPrompt = nil
+	}
+	return len(data), nil
+}
+
+func TestPurgeAskRejectsChangesDuringConfirmation(t *testing.T) {
+	for _, mode := range []string{"applied", "residual"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("BARN_HOME", root)
+			t.Setenv("HOME", t.TempDir())
+			store := state.Store{Root: root}
+			writeState := func(resolved spec.Resolved) {
+				t.Helper()
+				hash, err := spec.Hash(resolved)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := store.WriteDeployment(state.DeploymentState{Schema: state.DeploymentSchema, BarnVersion: "test", SpecHash: hash, Resolved: resolved, UpdatedAt: time.Now().UTC()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d := quickResolved(false, false)
+			if mode == "applied" {
+				writeState(d)
+			}
+			keys := filepath.Join(root, "keys")
+			if err := os.Mkdir(keys, 0700); err != nil {
+				t.Fatal(err)
+			}
+			key := filepath.Join(keys, "id_ed25519")
+			if err := os.WriteFile(key, []byte("preserve"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			writer := &purgePromptWriter{onPrompt: func() {
+				if mode == "applied" {
+					peer := d.Nodes[0]
+					peer.Name, peer.Address, peer.Control = "peer", "10.10.10.11", false
+					d.Nodes = append(d.Nodes, peer)
+					writeState(d)
+				} else if err := os.WriteFile(key+".pub", []byte("added"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			input, output, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			prev := os.Stdin
+			os.Stdin = input
+			t.Cleanup(func() { os.Stdin = prev; _ = input.Close(); _ = output.Close() })
+			if _, err := io.WriteString(output, "yes\n"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runPurgeCommand(context.Background(), true, nil, writer); err == nil || !strings.Contains(err.Error(), "deployment changed") {
+				t.Fatalf("stale confirmation: %v", err)
+			}
+			if data, err := os.ReadFile(key); err != nil || string(data) != "preserve" {
+				t.Fatalf("key changed: %q %v", data, err)
+			}
+			if mode == "applied" {
+				current, err := store.ReadDeployment()
+				if err != nil || len(current.Resolved.Nodes) != 2 {
+					t.Fatalf("new deployment lost: %+v %v", current, err)
+				}
+			}
+		})
 	}
 }

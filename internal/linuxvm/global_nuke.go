@@ -44,6 +44,10 @@ func (s *nukeScope) matches(other *nukeScope) bool {
 }
 
 func captureNukeScope(root string, live []OrphanedQEMU) (*nukeScope, error) {
+	return captureRemovalScope(root, live, nil, []string{".barn-home-id", "state.json", "nodes", "disks", "keys", "guest-warnings", "events.jsonl", "time-sync.json", "time-last.json"})
+}
+
+func captureRemovalScope(root string, live []OrphanedQEMU, selected, paths []string) (*nukeScope, error) {
 	s := &nukeScope{}
 	for _, p := range live {
 		s.processes = append(s.processes, p.Identity)
@@ -78,7 +82,7 @@ func captureNukeScope(root string, live []OrphanedQEMU) (*nukeScope, error) {
 	if err := add(root, info); err != nil {
 		return nil, err
 	}
-	for _, name := range []string{".barn-home-id", "state.json", "nodes", "disks", "keys", "guest-warnings", "events.jsonl", "time-sync.json", "time-last.json"} {
+	for _, name := range paths {
 		target := filepath.Join(root, name)
 		err := filepath.WalkDir(target, func(path string, d fs.DirEntry, err error) error {
 			if path == target && errors.Is(err, os.ErrNotExist) {
@@ -86,6 +90,14 @@ func captureNukeScope(root string, live []OrphanedQEMU) (*nukeScope, error) {
 			}
 			if err != nil {
 				return err
+			}
+			// Walk the nodes directory itself to verify its identity and
+			// reject symlinks before descending into only the selected slots.
+			if name == "nodes" && len(selected) != 0 && filepath.Dir(path) == target && !slices.Contains(selected, d.Name()) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
 			}
 			info, err := d.Info()
 			if err != nil {

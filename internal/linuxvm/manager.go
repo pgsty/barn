@@ -72,6 +72,7 @@ type Manager struct {
 	Nodes               []string
 	ImmediateStop       bool
 	allowPartialDestroy bool
+	confirmedScope      *nukeScope
 	dropFromSpec        bool
 }
 
