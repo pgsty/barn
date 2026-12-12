@@ -38,6 +38,7 @@ func resizeTargets(current, desired spec.Resolved, selected []string, store stat
 		_, readErr := store.ReadNode(name)
 		return readErr == nil
 	}
+	selectedSet := nodeNameSet(selected)
 	for _, target := range merged.Nodes {
 		before, exists := nodeSpec(current, target.Name)
 		if exists && target.RootDisk > before.RootDisk && target.RootDisk%512 != 0 {
@@ -46,7 +47,7 @@ func resizeTargets(current, desired spec.Resolved, selected []string, store stat
 		if exists && target.RootDisk < before.RootDisk {
 			return spec.Resolved{}, nil, fmt.Errorf("node %s root disk cannot shrink from %d to %d bytes", target.Name, before.RootDisk, target.RootDisk)
 		}
-		if _, included := nodeNameSet(selected)[target.Name]; len(selected) > 0 && !included {
+		if _, included := selectedSet[target.Name]; len(selected) > 0 && !included {
 			continue
 		}
 		if node, err := store.ReadNode(target.Name); err == nil && node.RootResize != nil && node.RootResize.Target != target.RootDisk {
@@ -62,6 +63,9 @@ func resizeTargets(current, desired spec.Resolved, selected []string, store stat
 	}
 	if len(diff.Changed) != 0 {
 		return spec.Resolved{}, nil, fmt.Errorf("%w: node(s) %s changed outside CPU, memory and root disk growth; use `barn recreate %s`", ErrRecreateRequired, strings.Join(diff.Changed, ", "), strings.Join(diff.Changed, " "))
+	}
+	if len(selected) != 0 {
+		diff.Create = selectedNodeList(diff.Create, selectedSet)
 	}
 	if len(diff.Create) != 0 {
 		return spec.Resolved{}, nil, failure.WithNext(fmt.Errorf("resize cannot create node(s): %s", strings.Join(diff.Create, ", ")), "barn up "+strings.Join(diff.Create, " "))
@@ -490,6 +494,14 @@ func (m Manager) resizeOffline(ctx context.Context, desired spec.Node) (string, 
 		if !exists || node.RootResize != nil || definition.RootDisk != desired.RootDisk {
 			return errors.New("root size changed before CPU/memory resize; retry the command")
 		}
+		base := node.Invocation
+		if node.PendingInvocation.Binary != "" {
+			base = node.PendingInvocation
+		}
+		next, err := qemu.ConfigureResources(base, desired.CPUs, desired.Memory)
+		if err != nil {
+			return err
+		}
 		wasRunning = node.Phase == state.Running
 		if wasRunning {
 			stopper := m
@@ -502,10 +514,6 @@ func (m Manager) resizeOffline(ctx context.Context, desired spec.Node) (string, 
 			if err != nil {
 				return err
 			}
-		}
-		next, err := qemu.ConfigureResources(resizeBaseInvocation(node), desired.CPUs, desired.Memory)
-		if err != nil {
-			return err
 		}
 		_, _, err = commitResize(store, deploymentState, node, desired, next, false, m.BarnVersion, time.Now().UTC())
 		return err

@@ -11,7 +11,7 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-// resolveBootImages uses the committed image and boot mode of unchanged nodes.
+// resolveBootImages uses the committed image and boot mode of unchanged and resized nodes.
 // Only new/replaced nodes depend on the active catalog; a catalog rotation must
 // not prevent an existing disk from being planned or restarted. creating also
 // forces catalog resolution for an explicit recreate of an unchanged node.
@@ -45,7 +45,7 @@ func (m *Manager) resolveBootImages(ctx context.Context, profile platform.Profil
 		previous, exists := applied[definition.Name]
 		_, create := createSet[definition.Name]
 		previousImage := effectiveNodeImage(persisted.Resolved, previous)
-		if exists && !create && previousImage == alias && sameEffectiveResolvedNode(persisted.Resolved, previous, requested, definition) {
+		if exists && !create && previousImage == alias && resourceOnlyNodeChange(persisted.Resolved, previous, requested, definition) {
 			node, readErr := store.ReadNode(definition.Name)
 			if readErr != nil && !missingPath(readErr) {
 				return nil, "", readErr

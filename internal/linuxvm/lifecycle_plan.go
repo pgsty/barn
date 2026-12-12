@@ -3,10 +3,13 @@ package linuxvm
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/pgsty/barn/internal/image"
+	"github.com/pgsty/barn/internal/qmp"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
+	"github.com/pgsty/barn/internal/vm"
 )
 
 type LifecyclePlan struct {
@@ -54,7 +57,7 @@ func (m Manager) Plan(ctx context.Context, requested spec.Resolved) (LifecyclePl
 			if selectionErr != nil {
 				blocked = selectionErr.Error()
 			} else {
-				requested = effective
+				requested = preserveCommittedDefinitions(state.Store{Root: deploymentValue.Root}, deploymentState.Resolved, effective)
 			}
 		}
 	}
@@ -113,7 +116,7 @@ func (m Manager) Plan(ctx context.Context, requested spec.Resolved) (LifecyclePl
 	if err != nil {
 		return LifecyclePlan{}, err
 	}
-	return finalizeLifecyclePlanAction(store, deploymentState.Resolved, selected, selectedSet, hasState, diff, runtimeDrift, result)
+	return m.finalizeLifecyclePlanAction(ctx, store, deploymentState.Resolved, selected, selectedSet, hasState, diff, runtimeDrift, result)
 }
 
 func buildBaseLifecyclePlan(selectedRequested spec.Resolved, selected []string, images map[string]image.Entry, hash, blocked string) LifecyclePlan {
@@ -162,7 +165,7 @@ func recordPendingRootResizes(store state.Store, requested spec.Resolved, select
 	}
 }
 
-func finalizeLifecyclePlanAction(store state.Store, applied spec.Resolved, selected []string, selectedSet map[string]struct{}, hasState func(string) bool, diff resolvedDiff, runtimeDrift []string, result LifecyclePlan) (LifecyclePlan, error) {
+func (m Manager) finalizeLifecyclePlanAction(ctx context.Context, store state.Store, applied spec.Resolved, selected []string, selectedSet map[string]struct{}, hasState func(string) bool, diff resolvedDiff, runtimeDrift []string, result LifecyclePlan) (LifecyclePlan, error) {
 	switch {
 	case diff.EnvelopeChanged:
 		result.Action = "recreate"
@@ -195,6 +198,7 @@ func finalizeLifecyclePlanAction(store state.Store, applied spec.Resolved, selec
 		result.Action = "resize"
 		return result, nil
 	}
+	lifecycle := vm.Lifecycle{Runner: m.runner(), QMP: &qmp.Client{Timeout: 5 * time.Second}, SSHUser: applied.SSHUser}
 	allRunning, allStartable := true, true
 	for _, definition := range applied.Nodes {
 		if _, include := selectedSet[definition.Name]; !include {
@@ -206,6 +210,15 @@ func finalizeLifecyclePlanAction(store state.Store, applied spec.Resolved, selec
 		}
 		if err != nil {
 			return LifecyclePlan{}, err
+		}
+		if node.Phase == state.Running {
+			if _, _, err := m.auditRunningNode(ctx, lifecycle, &node, false); err != nil {
+				if ctx.Err() != nil {
+					return LifecyclePlan{}, ctx.Err()
+				}
+				result.Action, result.Blocked = "repair", err.Error()
+				return result, nil
+			}
 		}
 		allRunning = allRunning && node.Phase == state.Running
 		allStartable = allStartable && (node.Phase == state.Running || node.Phase == state.Prepared || node.Phase == state.Stopped)

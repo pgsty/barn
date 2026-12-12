@@ -8,6 +8,7 @@ import (
 
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/spec"
+	"github.com/pgsty/barn/internal/state"
 )
 
 var ErrRecreateRequired error = failure.New(failure.Conflict, errors.New("recreate required")).Because("recreate_required")
@@ -131,6 +132,29 @@ func sameEffectiveResolvedNode(first spec.Resolved, firstNode spec.Node, second 
 	firstNode.Image = effectiveNodeImage(first, firstNode)
 	secondNode.Image = effectiveNodeImage(second, secondNode)
 	return sameResolvedNode(firstNode, secondNode)
+}
+
+// Keep the exact hash inputs of existing, equivalent nodes during expansion.
+// In particular, "auto" does not change a filesystem already chosen on disk.
+func preserveCommittedDefinitions(store state.Store, applied, desired spec.Resolved) spec.Resolved {
+	if !equalResolvedEnvelope(applied, desired) {
+		return desired
+	}
+	previous := make(map[string]spec.Node, len(applied.Nodes))
+	for _, node := range applied.Nodes {
+		previous[node.Name] = node
+	}
+	desired.Nodes = append([]spec.Node(nil), desired.Nodes...)
+	for i, node := range desired.Nodes {
+		old, ok := previous[node.Name]
+		if !ok || reflect.DeepEqual(old, node) || !sameEffectiveResolvedNode(applied, old, desired, node) {
+			continue
+		}
+		if _, err := store.ReadNode(node.Name); err == nil {
+			desired.Nodes[i] = cloneNode(old)
+		}
+	}
+	return desired
 }
 
 func equalResolvedEnvelope(first, second spec.Resolved) bool {

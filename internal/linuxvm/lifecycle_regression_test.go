@@ -14,6 +14,7 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/platform"
+	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/runtimepath"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
@@ -168,7 +169,12 @@ func TestPlanMixedRunningStoppedAndInvalidImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nodes[0].Phase, nodes[1].Phase = state.Running, state.Stopped
+	startResizeProcess(t, &nodes[0], "-machine", "virt", "-accel", "hvf")
+	if err := os.MkdirAll(nodes[0].Runtime.Directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	serveResizeQMP(t, nodes[0], func(string) (any, bool) { return nil, true })
+	nodes[1].Phase = state.Stopped
 	for _, node := range nodes {
 		if err := store.WriteNode(node); err != nil {
 			t.Fatal(err)
@@ -337,5 +343,94 @@ func TestRecreateRechecksNewlyCommittedOmittedNode(t *testing.T) {
 		if _, err := os.Stat(node.RootDisk); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPlanAuditsDeadRuntimeWithoutUpdatingState(t *testing.T) {
+	f, d, nodes := retiredImageFixture(t, false)
+	m := deploymentTestManager(t, f)
+	n := nodes[0]
+	n.Phase = state.Running
+	n.Process = state.ProcessIdentity{PID: 999999999, Executable: n.Invocation.Binary, Started: "kinfo:1.000000", ArgvHash: process.ExpectedArgvHash(n.Invocation)}
+	store := state.Store{Root: f.Deployment.Root}
+	if err := store.WriteNode(n); err != nil {
+		t.Fatal(err)
+	}
+	defer assertCatalogOperationsPreserveFiles(t, f, nodes)()
+	plan, err := m.Plan(context.Background(), d)
+	if err != nil || plan.Action != "start" || strings.Join(plan.Start, ",") != "meta" {
+		t.Fatalf("plan: %+v, %v", plan, err)
+	}
+	if got := nodesWithoutCommittedStateForRoot(store.Root, d.Nodes[:1]); len(got) != 1 {
+		t.Fatal("skipped address probe for dead runtime")
+	}
+}
+
+func TestResizeWithRetiredImageAndPendingPeer(t *testing.T) {
+	d, c, o := commitFixture(t, &fakePrivateDisks{failSubstring: "node-1/root.qcow2"})
+	if _, err := commitPrepared(d, c, o, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := finalizePrepared(d, "meta"); err != nil {
+		t.Fatal(err)
+	}
+	m := deploymentTestManager(t, startOptions{Deployment: d})
+	m.lookupImageFn = func(context.Context, string, string) (image.Entry, error) {
+		return image.Entry{}, errors.New("retired release")
+	}
+	desired := cloneResolved(c.Resolved)
+	desired.Nodes[0].CPUs++
+	p, err := m.Plan(context.Background(), desired)
+	if err != nil || p.Action != "resize" || strings.Join(p.Resize, ",") != "meta" || len(p.Create) != 0 || len(p.Images) != 1 || !strings.Contains(p.Images[0], "@test") {
+		t.Fatalf("plan: %+v, %v", p, err)
+	}
+	if _, err := m.Resize(context.Background(), desired); err != nil {
+		t.Fatal(err)
+	}
+	store := state.Store{Root: d.Root}
+	updated, err := store.ReadDeployment()
+	if err != nil || updated.Resolved.Nodes[0].CPUs != desired.Nodes[0].CPUs {
+		t.Fatalf("resize: %+v %v", updated, err)
+	}
+	if _, err := store.ReadNode("node-1"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pending peer: %v", err)
+	}
+	m.Nodes = nil
+	if _, err := m.Resize(context.Background(), desired); err == nil || !strings.Contains(err.Error(), "node-1") {
+		t.Fatalf("whole resize ignored pending peer: %v", err)
+	}
+}
+
+func TestExpansionKeepsEffectiveDiskFilesystemAndHash(t *testing.T) {
+	f, d, nodes := retiredImageFixture(t, false)
+	m := deploymentTestManager(t, f)
+	m.Nodes = nil
+	desired := cloneResolved(d)
+	desired.Nodes[0].Disks[0].Filesystem = ""
+	desired.Nodes = append(desired.Nodes, spec.Node{Name: "node-2", Address: "10.10.10.12", CPUs: 1, Memory: spec.GiB, RootDisk: 8 * spec.GiB})
+	ctx := context.Background()
+	p, err := m.Plan(ctx, desired)
+	if err != nil || p.Action != "converge" || strings.Join(p.Create, ",") != "node-2" {
+		t.Fatalf("plan: %+v, %v", p, err)
+	}
+	profile, err := m.nativeProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := m.inspectExistingForUp(ctx, desired, p.Nodes, profile, networkBackend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := spec.Hash(up.requested)
+	if err != nil || hash != p.SpecHash {
+		t.Fatalf("plan and up hashes differ: %s %s %v", p.SpecHash, hash, err)
+	}
+	store := state.Store{Root: f.Deployment.Root}
+	if err := ensureDeploymentState(store, desiredDeploymentState(up.requested, hash, "test", time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	nHash, err := spec.NodeHash(up.requested, "meta")
+	if err != nil || nHash != nodes[0].SpecHash {
+		t.Fatalf("committed node hash changed: %s, %v", nHash, err)
 	}
 }

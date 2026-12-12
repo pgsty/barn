@@ -190,7 +190,7 @@ func TestCatalogRotationResolvesOnlyAddedNodes(t *testing.T) {
 }
 
 func TestRetiredImagesStillRequireCatalogForNewOrReplacedNodes(t *testing.T) {
-	for _, scenario := range []string{"new", "changed-image", "changed-resources", "explicit-recreate"} {
+	for _, scenario := range []string{"new", "changed-image", "explicit-recreate"} {
 		t.Run(scenario, func(t *testing.T) {
 			fixture, resolved, nodes := retiredImageFixture(t, true)
 			defer assertCatalogOperationsPreserveFiles(t, fixture, nodes)()
@@ -204,8 +204,6 @@ func TestRetiredImagesStillRequireCatalogForNewOrReplacedNodes(t *testing.T) {
 				resolved.Nodes = append(resolved.Nodes, spec.Node{Name: "node-2", Address: "10.10.10.12", CPUs: 1, Memory: 2 * spec.GiB, RootDisk: 8 * spec.GiB})
 			case "changed-image":
 				resolved.Nodes[0].Image = "u24@other-missing-release"
-			case "changed-resources":
-				resolved.Nodes[0].Memory *= 2
 			}
 			if scenario == "explicit-recreate" {
 				manager.Nodes = []string{"meta"}

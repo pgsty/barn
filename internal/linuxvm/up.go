@@ -42,6 +42,7 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 	if err != nil {
 		return Status{}, err
 	}
+	requested = preserveCommittedDefinitions(store, persisted.Resolved, requested)
 	runtimeRequested, err := selectedOperationResolved(store, requested, selected, len(m.Nodes) != 0)
 	if err != nil {
 		return Status{}, err
@@ -135,6 +136,7 @@ func (m Manager) inspectExistingForUp(ctx context.Context, requested spec.Resolv
 	if err != nil {
 		return existingUpPlan{}, err
 	}
+	requested = preserveCommittedDefinitions(store, persisted.Resolved, requested)
 	runtimeRequested, err := selectedOperationResolved(store, requested, selected, len(m.Nodes) != 0)
 	if err != nil {
 		return existingUpPlan{}, err
