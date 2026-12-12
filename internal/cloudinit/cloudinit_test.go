@@ -57,7 +57,7 @@ func TestRenderQuickContract(t *testing.T) {
 		}
 	}
 	userData := string(files.UserData)
-	for _, want := range []string{"#cloud-config", `name: "dba"`, "uid: 88", "primary_group: admin", "create_groups: false", "/usr/sbin/groupadd --gid 88 admin", "/usr/sbin/groupmod --gid 88 admin", "lock_passwd: true", "sudo: ALL=(ALL) NOPASSWD:ALL", "ssh_deletekeys: false", "ntp:\n  enabled: true", "/dev/disk/by-id/", "UUID=%s", "defaults,nofail", `mountpoint -q "${mountpoint}"`, "filesystem probe failed", "previous data discarded", "e2fsck -fn", "xfs_repair -n", "/usr/local/libexec/barn-network-check", "/usr/local/libexec/barn-identity-contract", "login identity", "for attempt in 1 2 3", "timeout 10s /bin/bash", "/dev/tcp/example.com/80", "/var/lib/barn/ready.json", "/var/lib/barn/error.json", "run_optional data-disks"} {
+	for _, want := range []string{"#cloud-config", `name: "dba"`, "uid: 88", "primary_group: admin", "create_groups: false", "/usr/sbin/groupadd --gid 88 admin", "/usr/sbin/groupmod --gid 88 admin", "lock_passwd: true", "sudo: ALL=(ALL) NOPASSWD:ALL", "ssh_deletekeys: false", "ntp:\n  enabled: true", "/dev/disk/by-id/", "UUID=%s", "defaults,nofail", `mountpoint -q "${mountpoint}"`, "filesystem probe failed", "previous data discarded", "e2fsck -fn", "xfs_repair -n", "/usr/local/libexec/barn-network-check", "/usr/local/libexec/barn-identity-contract", "login identity", "for attempt in 1 2 3", "timeout 10s /bin/bash", "/dev/tcp/example.com/80", "/var/lib/barn/ready.json", "/var/lib/barn/error.json", "run_optional data-disks", "run_optional time-agent", "/usr/local/libexec/barn-time-agent", "org.pgsty.barn.time", "systemctl enable barn-time-agent.service"} {
 		if !strings.Contains(userData, want) {
 			t.Errorf("user-data missing %q", want)
 		}
@@ -442,7 +442,7 @@ func TestFinalizeDegradesOptionalStagesAndKeepsCoreFailures(t *testing.T) {
 			replace := strings.NewReplacer("/var/lib/barn", dir, "/usr/local/libexec", dir,
 				"install -d -o root -g root -m 0755", "mkdir -p", "chown root:root", "true",
 				"timeout --kill-after=5s \"${budget}\" ", "", "flock -n 9", "true")
-			for _, name := range []string{"identity-contract", "hosts", "init-disks", "init-shares", "install-control-ssh", "private-contract", "network-check"} {
+			for _, name := range []string{"identity-contract", "hosts", "init-disks", "init-shares", "install-control-ssh", "private-contract", "install-time-agent", "network-check"} {
 				script := "#!/bin/bash\nprintf '%s\\n' " + name + " >> '" + trace + "'\n"
 				if name == failure && name == "identity-contract" {
 					// A tab and an escape sequence in the last stderr line must
@@ -505,7 +505,7 @@ func TestFinalizeDegradesOptionalStagesAndKeepsCoreFailures(t *testing.T) {
 			if failure != "" && report.Warnings[0].Detail != "fixture \"unavailable\"" {
 				t.Fatalf("lost warning detail: %+v", report)
 			}
-			want := "identity-contract\nhosts\ninit-disks\ninit-shares\ninstall-control-ssh\nprivate-contract\n"
+			want := "identity-contract\nhosts\ninit-disks\ninstall-time-agent\ninit-shares\ninstall-control-ssh\nprivate-contract\n"
 			if string(data) != want {
 				t.Fatalf("skipped usable features: %s", data)
 			}

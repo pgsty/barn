@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/pgsty/barn/internal/timesync"
 )
 
-const SetupVersion = "20261212.2"
+const SetupVersion = "20261212.5"
 
 // RetryScript updates only Barn's guest setup helpers. This lets existing
 // VMs use current recovery behavior without cloud-init reset or recreation.
@@ -41,6 +43,8 @@ trap 'rm -rf -- "${temporary}"' EXIT
 			base64.StdEncoding.EncodeToString([]byte(script)), name, name, name, name)
 	}
 	write("barn-warning", warningScript)
+	write("barn-time-agent", timesync.AgentScript())
+	write("barn-install-time-agent", installTimeAgentScript)
 	write("barn-identity-contract", renderIdentityContractScript(input.SSHUser))
 	write("barn-init-disks", renderDiskScript(input.Disks))
 	write("barn-hosts", RenderHostsScript(input.Hosts))
@@ -58,7 +62,7 @@ trap 'rm -rf -- "${temporary}"' EXIT
 	out.WriteString("exec 9>&-\ntimeout --kill-after=5s 140s /usr/local/libexec/barn-finalize")
 	for _, stage := range stages {
 		switch stage {
-		case "hosts", "data-disks", "shares", "control-ssh", "private-network", "ready":
+		case "hosts", "data-disks", "shares", "control-ssh", "private-network", "time-agent", "ready":
 			out.WriteString(" " + stage)
 		default:
 			return "", fmt.Errorf("unknown guest setup stage %q", stage)

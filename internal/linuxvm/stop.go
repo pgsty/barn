@@ -12,6 +12,7 @@ import (
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/process"
+	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/runtimepath"
 	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/vm"
@@ -86,7 +87,15 @@ func cleanupRuntime(node state.NodeState) error {
 	if err := checkRuntimeUnused(node); err != nil {
 		return err
 	}
-	for _, pathname := range []string{node.Runtime.QMP, node.Runtime.PIDFile} {
+	paths := []string{node.Runtime.QMP, node.Runtime.PIDFile}
+	if node.Invocation.HasTimeChannel() && node.Runtime.QMP != "" {
+		socket := qemu.TimeSocket(node.Runtime.QMP)
+		if info, e := os.Lstat(socket); e == nil && info.Mode()&os.ModeSocket == 0 {
+			return fmt.Errorf("unexpected time socket artifact: %s", socket)
+		}
+		paths = append(paths, socket)
+	}
+	for _, pathname := range paths {
 		info, err := os.Lstat(pathname)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

@@ -20,7 +20,7 @@ func TestRepairUpdatesHelpersWithoutReplacingGuestIdentityOrKeys(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("script syntax: %v %s", err, output)
 	}
-	for _, name := range []string{"barn-warning", "barn-init-disks", "barn-init-shares", "barn-install-control-ssh", "barn-ready", "barn-finalize"} {
+	for _, name := range []string{"barn-time-agent", "barn-install-time-agent", "barn-warning", "barn-init-disks", "barn-init-shares", "barn-install-control-ssh", "barn-ready", "barn-finalize"} {
 		if !strings.Contains(script, "/usr/local/libexec/"+name) {
 			t.Fatalf("missing helper %s", name)
 		}

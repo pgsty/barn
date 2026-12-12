@@ -2,6 +2,7 @@ package qemu
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -249,6 +250,59 @@ func TestBuildRejectsUnsafeOrAmbiguousInput(t *testing.T) {
 		mutate(&config)
 		if _, err := Build(config); err == nil {
 			t.Errorf("unsafe config %d unexpectedly accepted", i)
+		}
+	}
+}
+
+func TestBootAlwaysUsesCurrentHostUTC(t *testing.T) {
+	for _, target := range [][2]string{{"darwin", "arm64"}, {"darwin", "amd64"}, {"linux", "arm64"}, {"linux", "amd64"}} {
+		t.Run(target[0]+"-"+target[1], func(t *testing.T) {
+			inv, err := Build(testConfig(t, target[0], target[1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.Index(inv.Args, "-rtc")
+			if i < 0 || i+1 >= len(inv.Args) || inv.Args[i+1] != "base=utc,clock=host" || slices.Contains(inv.Args[i+2:], "-rtc") {
+				t.Fatalf("unexpected RTC flags: %v", inv.Args)
+			}
+			again, err := inv.WithHostRTC()
+			if err != nil || !slices.Equal(inv.Args, again.Args) {
+				t.Fatalf("repeated boot changed argv: %v", err)
+			}
+		})
+	}
+}
+
+func TestHostRTCRejectsAmbiguousInvocation(t *testing.T) {
+	for _, args := range [][]string{{"-rtc"}, {"-rtc", "base=2020-01-01"}, {"-rtc", hostRTC, "-rtc", hostRTC}} {
+		if _, err := (Invocation{Args: args}).WithHostRTC(); err == nil {
+			t.Fatalf("accepted RTC flags %q", args)
+		}
+	}
+}
+
+func TestTimeChannelPreservesLegacyDevices(t *testing.T) {
+	for _, pair := range [][2]string{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}} {
+		cfg := testConfig(t, pair[0], pair[1])
+		inv, err := Build(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := slices.Index(inv.Args, "-chardev")
+		if ch < 2 || !inv.HasTimeChannel() || inv.Args[ch+1] != "socket,id=barn-time,path=/tmp/barn/p/m/clk.sock,server=on,wait=off" {
+			t.Fatalf("unexpected channel %v", inv.Args)
+		}
+		legacy := Invocation{Binary: inv.Binary, Args: inv.Args[:ch-2]}
+		next, err := legacy.WithTimeChannel(cfg.QMP)
+		if err != nil || !slices.Equal(next.Args, inv.Args) || legacy.HasTimeChannel() {
+			t.Fatal("upgrade changed device layout")
+		}
+		repeat, err := next.WithTimeChannel(cfg.QMP)
+		if err != nil || !slices.Equal(repeat.Args, inv.Args) {
+			t.Fatal("duplicate controller")
+		}
+		if _, err := next.WithTimeChannel("/elsewhere/qmp.sock"); err == nil {
+			t.Fatal("accepted foreign time socket")
 		}
 	}
 }

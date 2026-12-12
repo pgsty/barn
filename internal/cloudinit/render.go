@@ -16,10 +16,13 @@ import (
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/spec"
+	"github.com/pgsty/barn/internal/timesync"
 	"golang.org/x/crypto/ssh"
 )
 
 var (
+	//go:embed scripts/install-time-agent.sh
+	installTimeAgentScript string
 	//go:embed scripts/init-disks.sh
 	initDisksScript string
 	//go:embed scripts/init-shares.sh
@@ -386,6 +389,7 @@ IFS=: read -r group_name _ group_gid _ <<<"${group}"
 
 func renderFinalizeScript(controlSSH, privateNetwork, shares bool) string {
 	var optional strings.Builder
+	optional.WriteString("run_optional time-agent 15s /usr/local/libexec/barn-install-time-agent\n")
 	if shares {
 		optional.WriteString("run_optional shares 30s /usr/local/libexec/barn-init-shares\n")
 	}
@@ -463,6 +467,8 @@ func renderUserData(input Input) ([]byte, error) {
 		out.WriteString(indent(content, 6))
 	}
 	writeFile("/usr/local/libexec/barn-init-disks", "root:root", "0755", renderDiskScript(input.Disks))
+	writeFile("/usr/local/libexec/barn-time-agent", "root:root", "0755", timesync.AgentScript())
+	writeFile("/usr/local/libexec/barn-install-time-agent", "root:root", "0755", installTimeAgentScript)
 	writeFile("/usr/local/libexec/barn-warning", "root:root", "0755", warningScript)
 	if len(input.Shares) != 0 {
 		writeFile("/usr/local/libexec/barn-init-shares", "root:root", "0755", renderShareScript(input.SSHUser, input.Shares))

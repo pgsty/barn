@@ -78,6 +78,14 @@ func (l nativeLifecycle) PrepareStart(node state.NodeState) (state.NodeState, er
 		node.Invocation = node.PendingInvocation
 		node.PendingInvocation = qemu.Invocation{}
 	}
+	invocation, err := node.Invocation.WithHostRTC()
+	if err != nil {
+		return node, err
+	}
+	node.Invocation, err = invocation.WithTimeChannel(node.Runtime.QMP)
+	if err != nil {
+		return node, err
+	}
 	bundle, err := openPrivateNodeShares(l.Deployment, l.Shares, node)
 	if err != nil {
 		return node, err
@@ -190,7 +198,7 @@ func (l nativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, ti
 		switch warning.Stage {
 		case "setup-update":
 			updateAll = true
-		case "data-disks", "shares", "hosts", "control-ssh", "private-network":
+		case "data-disks", "shares", "hosts", "control-ssh", "private-network", "time-agent":
 			if !slices.Contains(stages, warning.Stage) {
 				stages = append(stages, warning.Stage)
 			}

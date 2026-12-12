@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -95,6 +96,49 @@ type Invocation struct {
 	Binary         string          `json:"binary"`
 	Args           []string        `json:"args"`
 	InheritedFiles []InheritedFile `json:"inherited_files,omitempty"`
+}
+
+// TimeSocket shares the private runtime directory and the QMP path budget.
+func TimeSocket(qmp string) string {
+	return filepath.Join(filepath.Dir(qmp), "clk.sock")
+}
+
+const timePort = "virtserialport,bus=barn-serial.0,chardev=barn-time,name=org.pgsty.barn.time"
+
+// WithTimeChannel appends the controller after existing PCI devices, including
+// on the first cold start of a pre-channel invocation.
+func (inv Invocation) WithTimeChannel(qmp string) (Invocation, error) {
+	if qmp == "" {
+		return inv, nil
+	}
+	channel := []string{"-device", "virtio-serial-pci,id=barn-serial", "-chardev",
+		"socket,id=barn-time,path=" + strings.ReplaceAll(TimeSocket(qmp), ",", ",,") + ",server=on,wait=off",
+		"-device", timePort}
+	if i := slices.Index(inv.Args, "-chardev"); i >= 0 {
+		if i < 2 || len(inv.Args) < i+4 || !slices.Equal(inv.Args[i-2:i+4], channel) || slices.Contains(inv.Args[i+4:], "-chardev") {
+			return Invocation{}, errors.New("unexpected QEMU time channel configuration")
+		}
+		return inv, nil
+	}
+	inv.Args = append(slices.Clip(inv.Args), channel...)
+	return inv, nil
+}
+
+func (inv Invocation) HasTimeChannel() bool { return slices.Contains(inv.Args, timePort) }
+
+const hostRTC = "base=utc,clock=host"
+
+// WithHostRTC upgrades a saved invocation only when starting a new QEMU.
+// Never change argv used to identify a running process.
+func (inv Invocation) WithHostRTC() (Invocation, error) {
+	if i := slices.Index(inv.Args, "-rtc"); i >= 0 {
+		if i+1 >= len(inv.Args) || inv.Args[i+1] != hostRTC || slices.Contains(inv.Args[i+2:], "-rtc") {
+			return Invocation{}, errors.New("unexpected QEMU RTC configuration")
+		}
+		return inv, nil
+	}
+	inv.Args = append(slices.Clip(inv.Args), "-rtc", hostRTC)
+	return inv, nil
 }
 
 // Resources describes the CPU and memory values encoded in a QEMU
@@ -676,5 +720,9 @@ func Build(config Config) (Invocation, error) {
 		inheritedFiles = append(inheritedFiles, InheritedFile{FD: shareFD, Kind: "share", ID: share.Tag})
 		shareFD++
 	}
-	return Invocation{Binary: config.Binary, Args: args, InheritedFiles: inheritedFiles}, nil
+	inv, err := (Invocation{Binary: config.Binary, Args: args, InheritedFiles: inheritedFiles}).WithHostRTC()
+	if err != nil {
+		return Invocation{}, err
+	}
+	return inv.WithTimeChannel(config.QMP)
 }

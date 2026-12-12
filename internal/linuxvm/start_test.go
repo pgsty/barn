@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -249,6 +250,35 @@ func TestBootstrapFailureKeepsRunningGuestAndRecoveryClassification(t *testing.T
 	for _, failure := range startFailures(outcomes) {
 		if failure.Stage != "bootstrap" {
 			t.Fatalf("wrong recovery stage: %+v", failure)
+		}
+	}
+}
+
+func TestPrepareStartUpgradesLegacyRTCOnNextBoot(t *testing.T) {
+	config, nodes := preparedStartFixture(t)
+	l := nativeLifecycle{Deployment: config.Deployment}
+	for _, pending := range []bool{false, true} {
+		node := nodes[0]
+		legacy := node.Invocation
+		i := slices.Index(legacy.Args, "-rtc")
+		if i < 0 {
+			t.Fatal("new VM missing RTC policy")
+		}
+		legacy.Args = slices.Delete(slices.Clone(legacy.Args), i, i+2)
+		node.Invocation = legacy
+		if pending {
+			node.PendingInvocation = legacy
+			node.PendingInvocation.Binary = "/qemu/next-boot"
+		}
+		next, err := l.PrepareStart(node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.PendingInvocation.Binary != "" || pending && next.Invocation.Binary != "/qemu/next-boot" || invocationOption(next.Invocation.Args, "-rtc") != "base=utc,clock=host" {
+			t.Fatalf("pending=%t: wrong next boot argv: %v", pending, next.Invocation)
+		}
+		if slices.Contains(node.Invocation.Args, "-rtc") {
+			t.Fatal("changed recorded process identity before start")
 		}
 	}
 }
