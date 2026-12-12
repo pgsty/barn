@@ -1,6 +1,6 @@
 {
   "schema": 3,
-  "revision": 2026120302,
+  "revision": 2026120902,
   "defaults": {
     "image": "d13",
     "channel": "stable",
@@ -97,7 +97,7 @@
       ],
       "boot": "uefi",
       "channels": {
-        "stable": "20261130.2678.1"
+        "stable": "20261208.2686.1"
       },
       "versions": {
         "20261103.2651.1": {
@@ -189,6 +189,29 @@
               "virtual_size": 3221225472,
               "source_user": "dba",
               "provenance": "Barn official-image recipe v1 from https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-generic-arm64-20261130-2678.qcow2 sha256:39164cb37b03d5960854c2f2d6c91b4b6a64b18782298ba4438ffb603fb0f459. Package lock sha256:227b4ac5c8f04fd4b53f661be63ef6cea711c9dfa117976c2ff888ad65ddbaee. Recipe sha256:8715c5887865411ecc94985c711230405b312041c86d7f2ce1b3c3c8149db3cf. Recipe config sha256:f61667a85379efba97bf373cdcaefc6db4a88158b907c51f7051f24920ec70b0. Normalization script sha256:c47e3b4a73562f08d6480ff0f47ed2500fcb53c5b6b7b7a915bb5e1624919b95. Debian 13.8 with offline xfsprogs 6.13.0-2+deb13u1 and locked dependencies. Normalized dba:admin UID/GID 88 and instance credentials. Generated en_US.UTF-8 with C.UTF-8 as the default. Native HVF UEFI first boot and restart passed on 2026-12-03 with dual-NIC SSH, clean cloud-init, root expansion and persistent XFS data. Independent builds matched on inputs, tools and normalization markers."
+            }
+          }
+        },
+        "20261208.2686.1": {
+          "status": "supported",
+          "variants": {
+            "amd64": {
+              "file": "images/d13-20261208.2686.1-amd64.qcow2",
+              "sha256": "fac45a0613f0fde288880373ba3b3464249f44e276b0170fb9add9796dca9814",
+              "format": "qcow2",
+              "artifact_size": 606208000,
+              "virtual_size": 3221225472,
+              "source_user": "dba",
+              "provenance": "Barn offline normalization recipe v1 profile d13 from https://cloud.debian.org/images/cloud/trixie/20261208-2686/debian-13-generic-amd64-20261208-2686.qcow2 sha256:11d7ae81378ce88f87f58715d21f937bf049b7b07758aceb1684dbb9906d0d8e; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on KVM with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-09."
+            },
+            "arm64": {
+              "file": "images/d13-20261208.2686.1-arm64.qcow2",
+              "sha256": "4aedce5f4298e73bc3dfc98e5a7e3b6aebf43c919cbbef16c39ec5c1d64c199a",
+              "format": "qcow2",
+              "artifact_size": 532938752,
+              "virtual_size": 3221225472,
+              "source_user": "dba",
+              "provenance": "Barn offline normalization recipe v1 profile d13 from https://cloud.debian.org/images/cloud/trixie/20261208-2686/debian-13-generic-arm64-20261208-2686.qcow2 sha256:16722b2ac6ffe45fcc6d8dbb9c012a5fa852260432870510f64ac9184f1e085d; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on HVF with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-09."
             }
           }
         }
@@ -477,7 +500,7 @@
       ],
       "boot": "uefi",
       "channels": {
-        "stable": "20261108.0.1"
+        "stable": "20261129.0.1"
       },
       "versions": {
         "20261016.0.1": {
@@ -523,6 +546,29 @@
               "virtual_size": 3758096384,
               "source_user": "dba",
               "provenance": "Barn official-image recipe v1 from https://cloud-images.ubuntu.com/releases/resolute/release-20261108/ubuntu-26.04-server-cloudimg-arm64.img sha256:cf3b8472b84e7de37cdc2d2e9a9bf82b3edf0ab97113a1422eff048f26688e2f; recipe sha256:c9865a39fd225de659383c914faf70c1a340f49d84df361c031e592502c68598; recipe-config sha256:f61667a85379efba97bf373cdcaefc6db4a88158b907c51f7051f24920ec70b0; normalize-script sha256:c47e3b4a73562f08d6480ff0f47ed2500fcb53c5b6b7b7a915bb5e1624919b95; offline credential hygiene and dba:admin UID/GID 88 normalization; xfsprogs 6.18.0-3 verified; en_US.UTF-8 available with C.UTF-8 default; native HVF UEFI first boot and disk-preserving restart, dual-NIC SSH, root expansion, clean cloud-init, and XFS read/write smoke passed 2026-11-21; independent rebuild compared: normalization markers and inputs match; no bit-reproducibility claim; upstream is build provenance only"
+            }
+          }
+        },
+        "20261129.0.1": {
+          "status": "supported",
+          "variants": {
+            "amd64": {
+              "file": "images/u26-20261129.0.1-amd64.qcow2",
+              "sha256": "be0bcae415ccb3e79415afee9e4589a789d65dccfd14a31f92fe634531bbaf00",
+              "format": "qcow2",
+              "artifact_size": 850132992,
+              "virtual_size": 3758096384,
+              "source_user": "dba",
+              "provenance": "Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/resolute/release-20261129/ubuntu-26.04-server-cloudimg-amd64.img sha256:28e6cfe70a195c262710462f8047639f7948b48adcb4a3f1417fe1a53850ab6d; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on KVM with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-09."
+            },
+            "arm64": {
+              "file": "images/u26-20261129.0.1-arm64.qcow2",
+              "sha256": "480d00757d92edfe777264ce4d016850f2b549b555c6b9e9d82ccccea0bcd92a",
+              "format": "qcow2",
+              "artifact_size": 932970496,
+              "virtual_size": 3758096384,
+              "source_user": "dba",
+              "provenance": "Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/resolute/release-20261129/ubuntu-26.04-server-cloudimg-arm64.img sha256:acb311a9343b123eab094ffd2bc21ba29dea96a39d40f24f0aff3feef1492a89; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on HVF with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-09."
             }
           }
         }

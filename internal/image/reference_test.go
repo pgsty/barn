@@ -30,10 +30,10 @@ func TestCatalogResolvesDefaultChannelExactVersionAndAlias(t *testing.T) {
 	t.Parallel()
 	catalog := EmbeddedCatalog()
 	defaultEntry, err := catalog.Entry("", "arm64")
-	if err != nil || defaultEntry.Alias != "d13" || defaultEntry.Channel != "stable" || defaultEntry.Release != "20261130.2678.1" {
+	if err != nil || defaultEntry.Alias != "d13" || defaultEntry.Channel != "stable" || defaultEntry.Release != "20261208.2686.1" {
 		t.Fatalf("default entry = %#v, %v", defaultEntry, err)
 	}
-	exact, err := catalog.Entry("debian13@20261130.2678.1", "arm64")
+	exact, err := catalog.Entry("debian13@20261208.2686.1", "arm64")
 	if err != nil || exact.Alias != "d13" || exact.Channel != "" || exact.SHA256 != defaultEntry.SHA256 {
 		t.Fatalf("exact entry = %#v, %v", exact, err)
 	}
@@ -121,6 +121,10 @@ func TestCurrentCatalogPinnedImageIdentity(t *testing.T) {
 		{"d12@20261026.2643.1", "arm64", "73bf46a766747d7647263c917065ae218f0334e60a78b92c64bc950cbf5cab76"},
 		{"d13@20261103.2651.1", "amd64", "3d23da279db3b16c4057d35ba7bce5a4c4a56c94467c50f62e39257e58b45584"},
 		{"d13@20261103.2651.1", "arm64", "24e2fb8bf997e3e0b4e4c429081a161eed3611f7bc5c2a75ddbbca43f98fb474"},
+		{"d13@20261130.2678.1", "amd64", "d6ec89880401a1d38f24be592c16a0e8f6e54256565d648f2e587d45a5411e31"},
+		{"d13@20261130.2678.1", "arm64", "41b1ffc987e204ef7238f5dba673972f6db3b4ec96dda1cc744adedc1b675a80"},
+		{"u26@20261108.0.1", "amd64", "cd35b7f4ff9cd15a5adcd181cd7078b0c84d71d7cb8e249373ff99ae8c503c8e"},
+		{"u26@20261108.0.1", "arm64", "5049ade4e59f2139b489ecd76afd4aedaaa3d539caaec6300b427927416c616b"},
 		{"u22@20261020.0.1", "amd64", "c321f1fee530ceabf505d4b7b06398527d7ace4acc5e8a0ce73f35d4e56511f1"},
 		{"u22@20261020.0.1", "arm64", "501de7321ba8b9e63dd930e6d2137b67d52ac722257c56c361979d9ba2946393"},
 		{"u24@20261017.0.1", "amd64", "84c5d706bd6077cebd2738fcdc67bdc9e41e7f2c37f62b3b578f0c9448308937"},

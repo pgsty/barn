@@ -85,12 +85,12 @@ func TestEmbeddedFormalGuestMatrixExact(t *testing.T) {
 			sha256: "7a864eb40369dfa85f51474365a548e7d88a5cf90dfeff05460956f9fdbe1656", artifactSize: 739639296, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"d13/amd64": {
-			release: "20261130.2678.1", url: "",
-			sha256: "d6ec89880401a1d38f24be592c16a0e8f6e54256565d648f2e587d45a5411e31", artifactSize: 540934144, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261208.2686.1", url: "",
+			sha256: "fac45a0613f0fde288880373ba3b3464249f44e276b0170fb9add9796dca9814", artifactSize: 606208000, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"d13/arm64": {
-			release: "20261130.2678.1", url: "",
-			sha256: "41b1ffc987e204ef7238f5dba673972f6db3b4ec96dda1cc744adedc1b675a80", artifactSize: 551419904, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261208.2686.1", url: "",
+			sha256: "4aedce5f4298e73bc3dfc98e5a7e3b6aebf43c919cbbef16c39ec5c1d64c199a", artifactSize: 532938752, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"u22/amd64": {
 			release: "20261109.0.1", url: "",
@@ -109,12 +109,12 @@ func TestEmbeddedFormalGuestMatrixExact(t *testing.T) {
 			sha256: "128cb37a18174c14f1976d752ce27cf9d284802efcb1fc0e730f0abb456cb06f", artifactSize: 621608960, virtualSize: 3758096384, sourceUser: "dba",
 		},
 		"u26/amd64": {
-			release: "20261108.0.1", url: "",
-			sha256: "cd35b7f4ff9cd15a5adcd181cd7078b0c84d71d7cb8e249373ff99ae8c503c8e", artifactSize: 865927168, virtualSize: 3758096384, sourceUser: "dba",
+			release: "20261129.0.1", url: "",
+			sha256: "be0bcae415ccb3e79415afee9e4589a789d65dccfd14a31f92fe634531bbaf00", artifactSize: 850132992, virtualSize: 3758096384, sourceUser: "dba",
 		},
 		"u26/arm64": {
-			release: "20261108.0.1", url: "",
-			sha256: "5049ade4e59f2139b489ecd76afd4aedaaa3d539caaec6300b427927416c616b", artifactSize: 947978240, virtualSize: 3758096384, sourceUser: "dba",
+			release: "20261129.0.1", url: "",
+			sha256: "480d00757d92edfe777264ce4d016850f2b549b555c6b9e9d82ccccea0bcd92a", artifactSize: 932970496, virtualSize: 3758096384, sourceUser: "dba",
 		},
 	}
 

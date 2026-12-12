@@ -19,7 +19,7 @@ import (
 
 const (
 	ManifestSchema          = 3
-	EmbeddedManifestVersion = 2026120302
+	EmbeddedManifestVersion = 2026120902
 	MaxManifestSize         = 4 << 20
 )
 
