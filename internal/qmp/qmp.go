@@ -97,8 +97,8 @@ func (c *Client) Execute(ctx context.Context, socket, command string, arguments 
 
 	decoder := json.NewDecoder(io.LimitReader(conn, c.maxRead()))
 	encoder := json.NewEncoder(conn)
-	var greeting message
-	if err := decoder.Decode(&greeting); err != nil {
+	greeting, err := c.nextMessage(ctx, decoder)
+	if err != nil {
 		return fmt.Errorf("decode QMP greeting: %w", err)
 	}
 	if len(greeting.QMP) == 0 {
@@ -113,6 +113,27 @@ func (c *Client) Execute(ctx context.Context, socket, command string, arguments 
 	return nil
 }
 
+// QEMU can send job events even before the greeting on a new monitor
+// connection. Consume them under the same deadline and byte budget as the
+// greeting and command replies, without reconnecting or replaying commands.
+func (c *Client) nextMessage(ctx context.Context, decoder *json.Decoder) (message, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return message{}, err
+		}
+		var m message
+		if err := decoder.Decode(&m); err != nil {
+			return message{}, err
+		}
+		if m.Event == "" {
+			return m, nil
+		}
+		if c.OnEvent != nil {
+			c.OnEvent(Event{Name: m.Event, Data: m.Data, Timestamp: m.Timestamp})
+		}
+	}
+}
+
 func (c *Client) execute(ctx context.Context, decoder *json.Decoder, encoder *json.Encoder, command string, arguments, result any) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -122,18 +143,9 @@ func (c *Client) execute(ctx context.Context, decoder *json.Decoder, encoder *js
 		return fmt.Errorf("encode request: %w", err)
 	}
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var response message
-		if err := decoder.Decode(&response); err != nil {
+		response, err := c.nextMessage(ctx, decoder)
+		if err != nil {
 			return fmt.Errorf("decode response: %w", err)
-		}
-		if response.Event != "" {
-			if c.OnEvent != nil {
-				c.OnEvent(Event{Name: response.Event, Data: response.Data, Timestamp: response.Timestamp})
-			}
-			continue
 		}
 		if response.ID != id {
 			continue

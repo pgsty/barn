@@ -8,6 +8,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -52,6 +54,13 @@ func startServer(t *testing.T, handler func(*json.Decoder, *json.Encoder) error)
 
 func TestQueryStatusDemultiplexesEvents(t *testing.T) {
 	socket := startServer(t, func(decoder *json.Decoder, encoder *json.Encoder) error {
+		// A new monitor can receive asynchronous job notifications before
+		// its greeting, including while another backup is being cleaned up.
+		for _, name := range []string{"JOB_STATUS_CHANGE", "BLOCK_JOB_COMPLETED"} {
+			if err := encoder.Encode(map[string]any{"event": name}); err != nil {
+				return err
+			}
+		}
 		if err := encoder.Encode(map[string]any{"QMP": map[string]any{"version": map[string]any{"qemu": map[string]int{"major": 10, "minor": 1, "micro": 0}}, "capabilities": []any{}}}); err != nil {
 			return err
 		}
@@ -81,7 +90,7 @@ func TestQueryStatusDemultiplexesEvents(t *testing.T) {
 	})
 
 	var mu sync.Mutex
-	events := make([]string, 0, 2)
+	var events []string
 	client := Client{Timeout: 2 * time.Second, OnEvent: func(event Event) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -96,8 +105,32 @@ func TestQueryStatusDemultiplexesEvents(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(events) != 2 || events[0] != "RESET" || events[1] != "RESUME" {
+	if !slices.Equal(events, []string{"JOB_STATUS_CHANGE", "BLOCK_JOB_COMPLETED", "RESET", "RESUME"}) {
 		t.Fatalf("events = %v", events)
+	}
+}
+
+func TestEventsDoNotReplaceGreeting(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		limit int64
+		want  string
+	}{
+		{"unexpected reply", 0, "capabilities metadata"},
+		{"events count against read limit", 28, "decode QMP greeting"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			socket := startServer(t, func(_ *json.Decoder, encoder *json.Encoder) error {
+				if err := encoder.Encode(map[string]string{"event": "STOP"}); err != nil {
+					return err
+				}
+				return encoder.Encode(map[string]any{"return": map[string]any{}, "id": "other"})
+			})
+			client := Client{MaxRead: test.limit}
+			if _, err := client.QueryStatus(t.Context(), socket); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("greeting error = %v, want %q", err, test.want)
+			}
+		})
 	}
 }
 
