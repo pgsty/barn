@@ -47,6 +47,45 @@ fstab_unescape() {
   REPLY="${value//\\134/\\}"
 }
 
+has_mount_option() {
+  local options="$1" wanted="$2"
+  [[ ",${options}," == *,"${wanted}",* ]]
+}
+
+verify_mount() {
+  local tag="$1" mountpoint="$2" readonly="$3"
+  local mounted_source mounted_type mounted_options
+  mountpoint -q "${mountpoint}"
+  mounted_source=$(findmnt -n -o SOURCE --target "${mountpoint}")
+  mounted_type=$(findmnt -n -o FSTYPE --target "${mountpoint}")
+  mounted_options=$(findmnt -n -o OPTIONS --target "${mountpoint}")
+  [[ "${mounted_source}" == "${tag}" && "${mounted_type}" == 9p ]]
+  has_mount_option "${mounted_options}" access=client
+  has_mount_option "${mounted_options}" nodev
+  has_mount_option "${mounted_options}" nosuid
+  if [[ "${readonly}" == true ]]; then
+    has_mount_option "${mounted_options}" ro
+  else
+    has_mount_option "${mounted_options}" rw
+  fi
+}
+
+check_share() {
+  local tag="$1" guest="$2" readonly="$3"
+  safe_guest_mount "${guest}"
+  verify_mount "${tag}" "${guest}" "${readonly}"
+  runuser -u "${share_user}" -- test -r "${guest}"
+  runuser -u "${share_user}" -- test -x "${guest}"
+  if [[ "${readonly}" == false ]]; then
+    runuser -u "${share_user}" -- test -w "${guest}"
+  fi
+}
+
+if [[ "${1:-}" == --check ]]; then
+# __BARN_SHARE_CHECKS__
+  exit 0
+fi
+
 for required in awk findmnt grep mktemp mount mountpoint realpath runuser stat sync umount; do
   command -v "${required}" >/dev/null
 done
@@ -123,28 +162,6 @@ chmod 0644 "${fstab_tmp}"
 sync -f "${fstab_tmp}"
 mv -f -- "${fstab_tmp}" "${fstab}"
 fstab_tmp=
-
-has_mount_option() {
-  local options="$1" wanted="$2"
-  [[ ",${options}," == *,"${wanted}",* ]]
-}
-
-verify_mount() {
-  local tag="$1" mountpoint="$2" readonly="$3"
-  local mounted_source mounted_type mounted_options
-  mountpoint -q "${mountpoint}"
-  mounted_source=$(findmnt -n -o SOURCE --target "${mountpoint}")
-  mounted_type=$(findmnt -n -o FSTYPE --target "${mountpoint}")
-  mounted_options=$(findmnt -n -o OPTIONS --target "${mountpoint}")
-  [[ "${mounted_source}" == "${tag}" && "${mounted_type}" == 9p ]]
-  has_mount_option "${mounted_options}" nodev
-  has_mount_option "${mounted_options}" nosuid
-  if [[ "${readonly}" == true ]]; then
-    has_mount_option "${mounted_options}" ro
-  else
-    has_mount_option "${mounted_options}" rw
-  fi
-}
 
 probe_share() {
   local mountpoint="$1" readonly="$2"

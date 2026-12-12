@@ -12,10 +12,12 @@ for candidate in /sys/class/net/*; do
 done
 [[ -n "${interface}" ]] || { echo "private interface with MAC ${expected_mac} was not found" >&2; exit 1; }
 ip link show dev "${interface}" >/dev/null
-if ! ip link show dev "${interface}" | grep -Eq '<[^>]*UP[^>]*>'; then
+if ! ip link show dev "${interface}" | grep -Eq '<([^,>]*,)*UP(,|>)'; then
+  [[ "${1:-}" != --check ]] || exit 1
   ip link set dev "${interface}" up
 fi
 if ! ip -4 -o address show dev "${interface}" scope global | awk '{print $4}' | grep -Fxq "${expected}"; then
+  [[ "${1:-}" != --check ]] || exit 1
   ip address add "${expected}" dev "${interface}"
 fi
 if ip -4 route show default dev "${interface}" | grep -q .; then
@@ -37,5 +39,6 @@ elif command -v nmcli >/dev/null 2>&1; then
     exit 1
   fi
 fi
+[[ "${1:-}" != --check ]] || exit 0
 printf 'barn-arp-refresh\n' >"/dev/udp/${expected_host}/9"
 printf 'private interface %s %s is up with no default route or DNS\n' "${interface}" "${expected}"

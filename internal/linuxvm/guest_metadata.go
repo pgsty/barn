@@ -3,6 +3,7 @@ package linuxvm
 import (
 	"context"
 	"encoding/base64"
+	"os"
 
 	"github.com/pgsty/barn/internal/cloudinit"
 	"github.com/pgsty/barn/internal/lock"
@@ -11,15 +12,14 @@ import (
 	"github.com/pgsty/barn/internal/state"
 )
 
-func guestMetadataCommand(resolved spec.Resolved, control bool) string {
+func guestMetadataCommand(resolved spec.Resolved, controlPublicKey []byte) string {
 	hosts := deploymentHosts(resolved)
 	write := func(path, contents string) string {
 		return "printf %s " + base64.StdEncoding.EncodeToString([]byte(contents)) + " | base64 -d | sudo -n tee " + path + " >/dev/null"
 	}
 	command := "set -eu; " + write("/usr/local/libexec/barn-hosts", cloudinit.RenderHostsScript(hosts)) + " && sudo -n /usr/local/libexec/barn-hosts"
-	if control {
-		payload := base64.StdEncoding.EncodeToString([]byte(cloudinit.RenderControlSSHConfig(resolved.SSHUser, hosts)))
-		command += ` && temporary=$(mktemp "$HOME/.ssh/.barn-XXXXXX") && { printf %s ` + payload + ` | base64 -d; if test -f "$HOME/.ssh/config"; then sed '/^# BEGIN BARN$/,/^# END BARN$/d' "$HOME/.ssh/config"; fi; } >"$temporary" && install -m 600 "$temporary" "$HOME/.ssh/config" && rm -f "$temporary"`
+	if controlPublicKey != nil {
+		command += " || exit 1\n" + cloudinit.ControlSSHRefresh(resolved.SSHUser, hosts, string(controlPublicKey))
 	}
 	return command
 }
@@ -65,8 +65,14 @@ func (m Manager) RefreshGuestMetadata(ctx context.Context) (returnErr error) {
 		if err == nil {
 			connection := connections[0]
 			args := openssh.SSHArgsForInstance(connection.User, connection.PrivateKey, connection.KnownHosts, connection.HostKeyAlias, connection.Port)
-			args = append(args, guestMetadataCommand(current.Resolved, definition.Control))
-			_, err = m.runner().Run(ctx, sshPath, args...)
+			var publicKey []byte
+			if definition.Control {
+				publicKey, err = os.ReadFile(connection.PrivateKey + ".pub")
+			}
+			if err == nil {
+				args = append(args, guestMetadataCommand(current.Resolved, publicKey))
+				_, err = m.runner().Run(ctx, sshPath, args...)
+			}
 		}
 		if err != nil {
 			failures = append(failures, NodeFailure{Node: node.Node, Stage: "guest-metadata", Error: err.Error()})

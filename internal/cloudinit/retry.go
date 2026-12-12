@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const SetupVersion = "20261104.1"
+const SetupVersion = "20261212.1"
 
 // RetryScript updates only Barn's guest setup helpers. This lets existing
 // VMs use current recovery behavior without cloud-init reset or recreation.
@@ -51,7 +51,7 @@ trap 'rm -rf -- "${temporary}"' EXIT
 		write("barn-private-contract", renderPrivateContractScript(*input.Private))
 	}
 	if input.Control {
-		write("barn-install-control-ssh", renderControlSSHInstallScript(input.SSHUser))
+		write("barn-install-control-ssh", renderControlSSHInstallScript(input.SSHUser, input.PublicKey))
 	}
 	write("barn-ready", ready)
 	write("barn-finalize", renderFinalizeScript(input.Control, input.Private != nil, len(input.Shares) != 0))

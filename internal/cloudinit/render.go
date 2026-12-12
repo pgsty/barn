@@ -28,6 +28,8 @@ var (
 	networkCheckScript string
 	//go:embed scripts/private-contract.sh
 	privateContractScript string
+	//go:embed scripts/merge-control-ssh.sh
+	controlMergeScript string
 	//go:embed scripts/install-control-ssh.sh
 	installControlSSHScript string
 	//go:embed scripts/identity-contract.sh
@@ -296,7 +298,7 @@ func renderShareScript(user string, shares []Share) string {
 		endMarker   = "# END BARN SHARES"
 		baseOptions = "version=9p2000.L,trans=virtio,cache=none,msize=262144,access=client,nofail,nodev,nosuid"
 	)
-	var config, fstab, calls strings.Builder
+	var config, fstab, calls, checks strings.Builder
 	fmt.Fprintf(&config, "share_user=%s\n", fsutil.ShellQuoteStrict(user))
 	fmt.Fprintf(&config, "begin_marker=%s\n", fsutil.ShellQuoteStrict(beginMarker))
 	fmt.Fprintf(&config, "end_marker=%s\n", fsutil.ShellQuoteStrict(endMarker))
@@ -309,6 +311,7 @@ func renderShareScript(user string, shares []Share) string {
 		}
 		line := fmt.Sprintf("%s %s 9p %s 0 0", share.Tag, fstabField(share.Guest), options)
 		fmt.Fprintf(&fstab, "printf '%%s\\n' %s >> \"${fstab_tmp}\"\n", fsutil.ShellQuoteStrict(line))
+		fmt.Fprintf(&checks, "  check_share %s %s %t\n", fsutil.ShellQuoteStrict(share.Tag), fsutil.ShellQuoteStrict(share.Guest), share.Readonly)
 		// Run each mount in an independent strict subshell. Putting a shell
 		// function in an if/|| condition would disable errexit inside it.
 		fmt.Fprintf(&calls, `share_err=$(mktemp /var/lib/barn/share.err.XXXXXX)
@@ -328,6 +331,7 @@ rm -f -- "${share_err}"
 	replacer := strings.NewReplacer(
 		"# __BARN_SHARE_CONFIG__\n", config.String(),
 		"# __BARN_SHARE_FSTAB__\n", fstab.String(),
+		"# __BARN_SHARE_CHECKS__\n", checks.String(),
 		"# __BARN_SHARE_CALLS__\n", calls.String(),
 	)
 	return replacer.Replace(initSharesScript)
@@ -348,7 +352,7 @@ func RenderHostsScript(hosts []Host) string {
 // RenderControlSSHConfig is shared by initial cloud-init and later topology updates.
 func RenderControlSSHConfig(user string, hosts []Host) string {
 	// Local lab nodes are routinely recreated at the same names and addresses.
-	return "# BEGIN BARN\nHost " + strings.Join(hostNames(hosts), " ") + "\n  User " + user + "\n  IdentityFile ~/.ssh/id_ed25519\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\nHost *\n# END BARN\n"
+	return "# BEGIN BARN\nHost " + strings.Join(hostNames(hosts), " ") + "\n  User " + user + "\n  IdentityFile ~/.ssh/id_ed25519_barn\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\nHost *\n# END BARN\n"
 }
 
 func renderPrivateContractScript(network PrivateNetwork) string {
@@ -357,8 +361,9 @@ func renderPrivateContractScript(network PrivateNetwork) string {
 	return strings.Replace(privateContractScript, "# __BARN_PRIVATE_VARS__\n", vars, 1)
 }
 
-func renderControlSSHInstallScript(user string) string {
-	return strings.Replace(installControlSSHScript, "# __BARN_CONTROL_SSH_VARS__\n", fmt.Sprintf("user=%q\n", user), 1)
+func renderControlSSHInstallScript(user, publicKey string) string {
+	vars := fmt.Sprintf("user=%q\nexpected_key=%s\n", user, fsutil.ShellQuoteStrict(publicKey))
+	return strings.Replace(installControlSSHScript, "# __BARN_CONTROL_SSH_VARS__\n", vars+controlMergeScript+"\n", 1)
 }
 
 func renderIdentityContractScript(user string) string {
@@ -477,7 +482,7 @@ func renderUserData(input Input) ([]byte, error) {
 		writeFile("/var/lib/barn/control-id_ed25519", "root:root", "0600", input.PrivateKey)
 		sshConfig := RenderControlSSHConfig(input.SSHUser, input.Hosts)
 		writeFile("/var/lib/barn/control-ssh-config", "root:root", "0600", sshConfig)
-		writeFile("/usr/local/libexec/barn-install-control-ssh", "root:root", "0700", renderControlSSHInstallScript(input.SSHUser))
+		writeFile("/usr/local/libexec/barn-install-control-ssh", "root:root", "0700", renderControlSSHInstallScript(input.SSHUser, input.PublicKey))
 	}
 	writeFile("/usr/local/libexec/barn-finalize", "root:root", "0755", renderFinalizeScript(input.PrivateKey != "", input.Private != nil, len(input.Shares) != 0))
 	out.WriteString("runcmd:\n  - ['/usr/local/libexec/barn-finalize']\n")
@@ -508,4 +513,25 @@ func Render(input Input) (Files, error) {
 		return Files{}, err
 	}
 	return Files{MetaData: renderMetaData(input), UserData: userData, NetworkConfig: renderNetwork(input)}, nil
+}
+
+// ControlSSHRefresh merges the same block as first boot. Until the updated
+// helper runs on an older guest, preserve its existing managed key reference.
+func ControlSSHRefresh(user string, hosts []Host, publicKey string) string {
+	config := RenderControlSSHConfig(user, hosts)
+	return "expected_key=" + fsutil.ShellQuoteStrict(strings.TrimSpace(publicKey)) + "\n" + controlMergeScript + `
+ssh_dir="$HOME/.ssh"
+block=` + fsutil.ShellQuoteStrict(strings.TrimSuffix(config, "\n")) + `
+test -d "$ssh_dir" && test ! -L "$ssh_dir" || exit 1
+if matches_key "$ssh_dir/id_ed25519_barn"; then
+  :
+elif test -f "$ssh_dir/config" && test ! -L "$ssh_dir/config" &&
+   awk '/^# BEGIN BARN$/{inside=1} /^# END BARN$/{inside=0} inside && $1=="IdentityFile" && $2=="~/.ssh/id_ed25519"{found=1} END{exit !found}' "$ssh_dir/config"; then
+  matches_key "$ssh_dir/id_ed25519" || exit 1
+  block=$(printf '%s' "$block" | sed 's|~/.ssh/id_ed25519_barn|~/.ssh/id_ed25519|')
+else
+  echo "no matching Barn control SSH key" >&2
+  exit 1
+fi
+printf '%s\n' "$block" | merge_control_ssh "$ssh_dir"`
 }

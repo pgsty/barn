@@ -196,37 +196,30 @@ func (l nativeLifecycle) WaitReady(ctx context.Context, node state.NodeState, ti
 			}
 		}
 	}
-	if !updateAll && !slices.Contains(stages, "data-disks") && len(node.DataDisks) != 0 {
+	definition, _ := nodeSpec(l.Resolved, node.Node)
+	control := definition.Control
+	for _, probe := range []struct {
+		stage, helper string
+		enabled       bool
+	}{
+		{"data-disks", "barn-init-disks", len(node.DataDisks) != 0},
+		{"shares", "barn-init-shares", len(definition.Shares) != 0},
+		{"private-network", "barn-private-contract", l.Resolved.Private != nil && definition.Address != ""},
+		{"control-ssh", "barn-install-control-ssh", control},
+	} {
+		if updateAll || !probe.enabled || slices.Contains(stages, probe.stage) {
+			continue
+		}
 		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		args := openssh.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
-			"sudo", "-n", "/usr/local/libexec/barn-init-disks", "--check")
+			"sudo", "-n", "/usr/local/libexec/"+probe.helper, "--check")
 		_, checkErr := l.VM.Runner.Run(checkCtx, l.SSHPath, args...)
 		cancel()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if checkErr != nil {
-			stages = append(stages, "data-disks")
-		}
-	}
-	control := false
-	for _, definition := range l.Resolved.Nodes {
-		if definition.Name == node.Node {
-			control = definition.Control
-			break
-		}
-	}
-	if control && !updateAll && !slices.Contains(stages, "control-ssh") {
-		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		args := openssh.SSHArgsForInstance(l.VM.SSHUser, l.PrivateKey, l.KnownHosts, l.VM.HostKeyAlias, node.SSHPort,
-			"sudo", "-n", "/usr/local/libexec/barn-install-control-ssh")
-		_, checkErr := l.VM.Runner.Run(checkCtx, l.SSHPath, args...)
-		cancel()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if checkErr != nil {
-			stages = append(stages, "control-ssh")
+			stages = append(stages, probe.stage)
 		}
 	}
 	if control && (updateAll || slices.Contains(stages, "control-ssh")) {

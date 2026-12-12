@@ -27,10 +27,18 @@ func TestGuestMetadataExpansionRemovalAndUserConfig(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("ServerAliveInterval 37\nHost custom-host\n  User developer\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	key := filepath.Join(sshDir, "id_ed25519_barn")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("test key: %s %v", out, err)
+	}
+	public, err := os.ReadFile(key + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
 	resolved := singlePrivateResolved()
 	apply := func() {
 		t.Helper()
-		command := guestMetadataCommand(resolved, true)
+		command := guestMetadataCommand(resolved, public)
 		original := cloudinit.RenderHostsScript(deploymentHosts(resolved))
 		local := strings.ReplaceAll(original, "/etc/hosts", strconv.Quote(hostsPath))
 		command = strings.ReplaceAll(command, base64.StdEncoding.EncodeToString([]byte(original)), base64.StdEncoding.EncodeToString([]byte(local)))
@@ -81,5 +89,34 @@ func TestGuestMetadataExpansionRemovalAndUserConfig(t *testing.T) {
 	effective, err := exec.Command("ssh", "-G", "-F", configPath, "custom-host").CombinedOutput()
 	if err != nil || !strings.Contains(string(effective), "serveraliveinterval 37\n") || !strings.Contains(string(effective), "user developer\n") {
 		t.Fatalf("refresh changed effective user SSH options: %s, %v", effective, err)
+	}
+	// A legacy managed block can continue to use its original key, even
+	// when an unrelated file occupies the new path.
+	legacy := strings.ReplaceAll(string(config), "id_ed25519_barn", "id_ed25519")
+	if err := os.WriteFile(configPath, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(sshDir, "id_ed25519")
+	if err := os.Rename(key, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, []byte("unrelated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	if got, err := os.ReadFile(configPath); err != nil || string(got) != legacy {
+		t.Fatalf("lost the legacy key reference: %s %v", got, err)
+	}
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	command := cloudinit.ControlSSHRefresh(resolved.SSHUser, deploymentHosts(resolved), string(public))
+	cmd := exec.Command("sh", "-ec", command)
+	cmd.Env = append(os.Environ(), "HOME="+root)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("accepted an unrelated key")
+	}
+	if got, err := os.ReadFile(configPath); err != nil || string(got) != legacy {
+		t.Fatalf("rewrote config after failed validation: %s %v", got, err)
 	}
 }

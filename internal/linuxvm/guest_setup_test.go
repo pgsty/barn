@@ -4,16 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/pgsty/barn/internal/cloudinit"
-	"github.com/pgsty/barn/internal/state"
-	"github.com/pgsty/barn/internal/vm"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pgsty/barn/internal/cloudinit"
 	"github.com/pgsty/barn/internal/execx"
+	"github.com/pgsty/barn/internal/spec"
+	"github.com/pgsty/barn/internal/state"
+	"github.com/pgsty/barn/internal/vm"
 )
 
 func TestGuestRepairOwnsItsDeadline(t *testing.T) {
@@ -48,6 +49,9 @@ type setupRetryRunner struct {
 	scripts           []string
 	calls             int
 	controlKeyMissing bool
+	failedProbe       string
+	repairWarning     string
+	probes            []string
 }
 
 func (r *setupRetryRunner) Run(_ context.Context, _ string, args ...string) (execx.Result, error) {
@@ -56,11 +60,20 @@ func (r *setupRetryRunner) Run(_ context.Context, _ string, args ...string) (exe
 	if strings.Contains(command, "base64 -d") {
 		r.scripts = append(r.scripts, command)
 		r.warnings = nil
+		if r.repairWarning != "" {
+			r.warnings = []state.GuestWarning{{Stage: r.repairWarning, Detail: "still unavailable"}}
+		}
 		if r.controlKeyMissing {
 			r.warnings = []state.GuestWarning{{Stage: "control-ssh", Detail: "installed control key is missing"}}
 		}
 		r.old = false
 		return execx.Result{}, nil
+	}
+	if strings.Contains(command, "--check") {
+		r.probes = append(r.probes, command)
+		if r.failedProbe != "" && strings.Contains(command, r.failedProbe) {
+			return execx.Result{}, errors.New("probe failed")
+		}
 	}
 	if r.controlKeyMissing && strings.Contains(command, "/usr/local/libexec/barn-install-control-ssh") {
 		return execx.Result{}, errors.New("installed control key is missing")
@@ -122,7 +135,7 @@ func TestUpRetriesOnlyIncompleteGuestSetup(t *testing.T) {
 			if scenario == "healthy" || scenario == "start" {
 				wantCalls := 1
 				if scenario == "healthy" {
-					wantCalls++ // Validate the installed control key, without rerunning setup.
+					wantCalls += 2 // Probe the private network and control key without rerunning setup.
 				}
 				if runner.calls != wantCalls || len(runner.scripts) != 0 {
 					t.Fatalf("healthy/start reran setup: %+v", runner)
@@ -133,6 +146,42 @@ func TestUpRetriesOnlyIncompleteGuestSetup(t *testing.T) {
 				}
 				if scenario == "limited" && !strings.Contains(runner.scripts[0], "barn-finalize shares ready") {
 					t.Fatal("reran healthy setup stages")
+				}
+			}
+		})
+	}
+}
+
+func TestUpRechecksSharesAndPrivateNetworkWithCleanMarker(t *testing.T) {
+	for _, tc := range []struct{ helper, stage string }{
+		{"barn-init-shares", "shares"}, {"barn-private-contract", "private-network"}, {"", ""},
+	} {
+		t.Run(tc.helper, func(t *testing.T) {
+			d := privateResolved()
+			d.Nodes[1].Shares = []spec.Share{privateShareFixture(t)}
+			key := filepath.Join(t.TempDir(), "key")
+			public, _ := testSSHKeyPair(t)
+			if err := os.WriteFile(key+".pub", []byte(public), 0600); err != nil {
+				t.Fatal(err)
+			}
+			node := state.NodeState{Node: "node-1", VMUUID: "fixture", Generation: 1, SpecHash: strings.Repeat("a", 64), SSHPort: 2222}
+			runner := &setupRetryRunner{node: node, failedProbe: tc.helper}
+			l := nativeLifecycle{RetryGuestSetup: true, Resolved: d, VM: vm.Lifecycle{Runner: runner, SSHUser: "dba"}, PrivateKey: key, KnownHosts: key + ".known", SSHPath: "ssh"}
+			warnings, err := l.WaitReady(context.Background(), node, time.Second)
+			if err != nil || len(warnings) != 0 || len(runner.probes) != 2 {
+				t.Fatalf("warnings=%v probes=%v err=%v", warnings, runner.probes, err)
+			}
+			if tc.stage == "" {
+				if len(runner.scripts) != 0 {
+					t.Fatal("healthy probes reran setup")
+				}
+			} else if len(runner.scripts) != 1 || !strings.Contains(runner.scripts[0], "barn-finalize "+tc.stage+" ready") || runner.calls != 5 {
+				t.Fatalf("missing selective repair and marker recheck for %s, calls=%d", tc.stage, runner.calls)
+			} else {
+				runner.repairWarning = tc.stage
+				warnings, err = l.WaitReady(context.Background(), node, time.Second)
+				if err != nil || len(warnings) != 1 || warnings[0].Stage != tc.stage {
+					t.Fatalf("failed repair hidden: %v %v", warnings, err)
 				}
 			}
 		})
