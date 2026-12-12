@@ -26,11 +26,22 @@ type SnapshotOptions struct {
 	Action            string
 	Name              string
 	DryRun            bool
+	All               bool
 	RestorePersistent bool
 	ExpectPlan        string
 }
 
+type SnapshotCheck struct {
+	ID    string `json:"id"`
+	Name  string `json:"name,omitempty"`
+	Valid bool   `json:"valid"`
+	Error string `json:"error,omitempty"`
+	Bytes int64  `json:"file_bytes,omitempty"`
+}
+
 type SnapshotResult struct {
+	Checks      []SnapshotCheck `json:"checks,omitempty"`
+	Quarantined string          `json:"quarantined_path,omitempty"`
 	snapshot.Manifest
 	Action         string              `json:"action"`
 	DryRun         bool                `json:"dry_run"`
@@ -48,7 +59,13 @@ type SnapshotResult struct {
 func (m Manager) Snapshot(ctx context.Context, o SnapshotOptions) (out SnapshotResult, retErr error) {
 	out.Action, out.DryRun, out.OperationID = o.Action, o.DryRun, m.OperationID
 	out.Blockers = []string{}
-	if o.Action != "list" && !naming.ValidNodeName(o.Name) {
+	if o.All && o.Action != "verify" || o.Action == "verify" && o.All == (o.Name != "") {
+		return out, failure.New(failure.Usage, errors.New("specify one snapshot name or --all for verify"))
+	}
+	if o.Action == "quarantine" && !identity.ValidUUID(o.Name) {
+		return out, failure.New(failure.Usage, errors.New("quarantine requires the snapshot UUID from snapshot verify --all"))
+	}
+	if o.Action != "list" && !o.All && o.Action != "quarantine" && !naming.ValidNodeName(o.Name) {
 		return out, failure.New(failure.Usage, errors.New("snapshot name must be 1-63 lowercase letters, digits or hyphens, starting and ending with a letter or digit"))
 	}
 	if o.Action != "save" && len(m.Nodes) > 0 {
@@ -59,13 +76,13 @@ func (m Manager) Snapshot(ctx context.Context, o SnapshotOptions) (out SnapshotR
 		return out, err
 	}
 	s := snapshot.Store{Root: deployment.Root}
-	read := o.DryRun || o.Action == "list" || o.Action == "show"
+	read := o.DryRun || o.Action == "list" || o.Action == "show" || o.Action == "verify"
 	if read {
 		// Never create a Barn home or its locks for an empty read-only preview.
 		for _, path := range []string{state.AllocatorLockPath(s.Root), deploymentLockPath(s.Root)} {
 			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 				if _, missing := os.Lstat(s.Dir()); errors.Is(missing, os.ErrNotExist) {
-					if o.Action == "list" {
+					if o.Action == "list" || o.Action == "verify" && o.All {
 						out.Snapshots = []snapshot.Manifest{}
 						return out, nil
 					}
@@ -102,29 +119,60 @@ func (m Manager) Snapshot(ctx context.Context, o SnapshotOptions) (out SnapshotR
 	if err := s.CheckLayout(); err != nil {
 		return out, err
 	}
-	all, err := s.List()
-	if err == nil {
-		err = verifySnapshotHome(s.Root, all)
-	}
-	if o.Action == "list" {
-		out.Snapshots = all
-		return out, err
-	}
-	if err != nil {
-		return out, err
-	}
-	for _, item := range all {
-		if item.Name == o.Name {
-			out.Manifest = item
+	if o.Action == "list" || o.Action == "save" {
+		all, err := s.List()
+		if err == nil {
+			err = verifySnapshotHome(s.Root, all)
+		}
+		if o.Action == "list" {
+			out.Snapshots = all
+			return out, err
+		}
+		if err != nil {
+			return out, err
+		}
+		for _, item := range all {
+			if item.Name == o.Name {
+				return out, snapshotConflict("snapshot %s already exists", o.Name)
+			}
+		}
+	} else {
+		entries, err := s.Scan()
+		if err != nil {
+			return out, err
+		}
+		if o.Action == "verify" {
+			err = m.verifySnapshots(ctx, s, entries, o, &out)
+			return out, err
+		}
+		for _, entry := range entries {
+			if o.Action == "quarantine" {
+				if entry.ID != o.Name {
+					continue
+				}
+				out.ID, out.Name = entry.ID, entry.Manifest.Name
+				out.Quarantined, out.PlanHash, err = s.Quarantine(ctx, entry, o.DryRun, o.ExpectPlan)
+				return out, err
+			}
+			if entry.Manifest.Name != o.Name {
+				continue
+			}
+			if entry.Err != nil {
+				return out, fmt.Errorf("snapshot %s: %w", entry.ID, entry.Err)
+			}
+			out.Manifest = entry.Manifest
+			if err := verifySnapshotHome(s.Root, []snapshot.Manifest{out.Manifest}); err != nil {
+				return out, err
+			}
 			break
+		}
+		if out.ID == "" {
+			return out, snapshotConflict("snapshot %s does not exist", o.Name)
 		}
 	}
 	var plan snapshotPlan
 	switch o.Action {
 	case "save":
-		if out.ID != "" {
-			return out, snapshotConflict("snapshot %s already exists", o.Name)
-		}
 		out.Name = o.Name
 		out.ID, err = identity.NewUUID()
 		if err != nil {
@@ -132,9 +180,6 @@ func (m Manager) Snapshot(ctx context.Context, o SnapshotOptions) (out SnapshotR
 		}
 		plan, err = m.planSnapshot(ctx, s, &out, nil, false)
 	case "show", "restore", "delete":
-		if out.ID == "" {
-			return out, snapshotConflict("snapshot %s does not exist", o.Name)
-		}
 		if o.Action != "delete" {
 			plan, err = m.planSnapshot(ctx, s, &out, &out.Manifest, o.Action == "show")
 			if o.Action == "show" {
@@ -513,6 +558,48 @@ func prepareRestoreMetadata(s snapshot.Store, saved snapshot.Manifest, operation
 		if err := fsutil.SyncDir(s.Root); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (m Manager) verifySnapshots(ctx context.Context, s snapshot.Store, entries []snapshot.Entry, opts SnapshotOptions, out *SnapshotResult) error {
+	out.Checks = []SnapshotCheck{}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		saved := entry.Manifest
+		if !opts.All && saved.Name != opts.Name {
+			continue
+		}
+		row := SnapshotCheck{ID: entry.ID, Name: saved.Name}
+		err := entry.Err
+		if err == nil {
+			row.Bytes = saved.Bytes
+			err = verifySnapshotHome(s.Root, []snapshot.Manifest{saved})
+		}
+		if err == nil {
+			m.report("snapshot", "Verifying snapshot "+saved.Name)
+			result := SnapshotResult{Manifest: saved, Action: "verify"}
+			_, err = m.planSnapshot(ctx, s, &result, &saved, false)
+		}
+		row.Valid = err == nil
+		if err != nil {
+			row.Error = err.Error()
+		}
+		out.Checks = append(out.Checks, row)
+	}
+	if !opts.All && len(out.Checks) == 0 {
+		return snapshotConflict("snapshot %s does not exist", opts.Name)
+	}
+	bad := 0
+	for _, check := range out.Checks {
+		if !check.Valid {
+			bad++
+		}
+	}
+	if bad > 0 {
+		return fmt.Errorf("%d of %d snapshots failed verification", bad, len(out.Checks))
 	}
 	return nil
 }

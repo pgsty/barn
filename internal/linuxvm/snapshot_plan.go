@@ -373,9 +373,13 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 	for _, r := range records {
 		retained[r.Path] = r
 	}
-	procs, err := currentHomeProcesses(s.Root, GlobalDiscoverOptions{})
-	if err != nil {
-		return p, err
+	verify := out.Action == "verify"
+	var procs []OrphanedQEMU
+	if !verify {
+		procs, err = currentHomeProcesses(s.Root, GlobalDiscoverOptions{})
+		if err != nil {
+			return p, err
+		}
 	}
 	byNode := make(map[string][]snapshot.File, len(selected))
 	for _, name := range selected {
@@ -445,8 +449,10 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 	verified := map[string]string{}
 	for _, node := range now.Nodes {
 		n, files, base := p.runtime[node.Name], byNode[node.Name], node.Base
-		if err := snapshotRuntime(ctx, n, procs, saved != nil); err != nil {
-			return p, err
+		if !verify {
+			if err := snapshotRuntime(ctx, n, procs, saved != nil); err != nil {
+				return p, err
+			}
 		}
 		if !quick {
 			if prev, ok := verified[base]; ok && prev != n.Image.Digest {
@@ -458,7 +464,7 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 				}
 				verified[base] = n.Image.Digest
 			}
-			if node.Mode == "live" {
+			if !verify && node.Mode == "live" {
 				if p.sshPath == "" {
 					p.sshPath, err = m.lookPath("ssh")
 					if err != nil {
@@ -481,7 +487,7 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 			}
 			p.stamps = append(p.stamps, stamp)
 			out.RequiredBytes += stamp.Length
-			if !quick && node.Mode == "offline" {
+			if !verify && !quick && node.Mode == "offline" {
 				if err := p.verifyOffline(ctx, active, f, base); err != nil {
 					return p, err
 				}

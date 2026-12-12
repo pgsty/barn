@@ -267,34 +267,61 @@ func (s Store) read(id string) (Manifest, error) {
 	return m, err
 }
 
-// List returns readable entries even when another record is damaged.
-// Mutating callers must refuse a partial inventory.
-func (s Store) List() ([]Manifest, error) {
-	all := []Manifest{}
+// Entry attributes a fault to its directory even if the manifest cannot be
+// decoded. Only entries with nil Err may be used to open a disk.
+type Entry struct {
+	ID       string
+	Manifest Manifest
+	Err      error
+}
+
+func (s Store) Scan() ([]Entry, error) {
 	dir := filepath.Join(s.Dir(), "saved")
 	if err := s.CheckPath(dir); err != nil {
 		return nil, err
 	}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return all, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var faults []error
-	seen := map[string]bool{}
+	out := make([]Entry, 0, len(entries))
+	names := map[string]int{}
 	for _, e := range entries {
 		m, err := s.read(e.Name())
-		if err != nil {
-			faults = append(faults, fmt.Errorf("snapshot %s: %w", e.Name(), err))
+		if !naming.ValidNodeName(m.Name) {
+			m.Name = ""
+		}
+		if m.Name != "" {
+			names[m.Name]++
+		}
+		out = append(out, Entry{ID: e.Name(), Manifest: m, Err: err})
+	}
+	for i, item := range out {
+		if name := item.Manifest.Name; names[name] > 1 {
+			out[i].Err = errors.Join(item.Err, fmt.Errorf("duplicate snapshot %s", name))
+		}
+	}
+	return out, nil
+}
+
+// List returns readable entries even when another record is damaged.
+// Deployment-wide changes must refuse a partial inventory.
+func (s Store) List() ([]Manifest, error) {
+	entries, err := s.Scan()
+	if err != nil {
+		return nil, err
+	}
+	all := []Manifest{}
+	var faults []error
+	for _, e := range entries {
+		if e.Err != nil {
+			faults = append(faults, fmt.Errorf("snapshot %q: %w", e.ID, e.Err))
 			continue
 		}
-		if seen[m.Name] {
-			faults = append(faults, fmt.Errorf("duplicate snapshot %s", m.Name))
-		}
-		all = append(all, m)
-		seen[m.Name] = true
+		all = append(all, e.Manifest)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Created.Before(all[j].Created) })
 	return all, errors.Join(faults...)

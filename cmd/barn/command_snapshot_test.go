@@ -16,6 +16,11 @@ func TestSnapshotReadOnlyCommandsDoNotInitializeDeployment(t *testing.T) {
 		exit int
 	}{
 		{[]string{"list"}, exitOK},
+		{[]string{"verify", "--all"}, exitOK},
+		{[]string{"verify", "missing"}, exitConflict},
+		{[]string{"verify"}, exitUsage},
+		{[]string{"verify", "baseline", "--all"}, exitUsage},
+		{[]string{"quarantine", "../bad", "--dry-run"}, exitUsage},
 		{[]string{"save", "baseline", "--dry-run"}, exitConflict},
 		{[]string{"restore", "baseline", "--dry-run"}, exitConflict},
 		{[]string{"restore", "baseline", "node-1"}, exitUsage},

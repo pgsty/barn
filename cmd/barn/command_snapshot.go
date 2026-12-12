@@ -23,13 +23,15 @@ running during save. Barn uses SSH to flush the guest setup files before
 online capture. Disk contents are crash-consistent per VM, not across
 a cluster. Coordinate application writes for a shared baseline. RAM, processes
 and files in host shares are excluded. Stop all selected VMs before restore.
-The next boot uses current host UTC and checks both the guest system clock
-and virtual hardware clock once SSH is ready. --no-wait defers this check.
+The next boot uses current host UTC. When automatic time sync is enabled,
+Barn checks the guest system clock and RTC in the background, even with
+--no-wait. Run barn time sync for a synchronous check.
 Snapshots stay in this BARN_HOME and depend on the original VM identities
 and base images. Purge and nuke also remove snapshots.`,
 		Example: `  barn snapshot save baseline
   barn snapshot list
   barn snapshot show baseline
+  barn snapshot verify baseline
   barn stop
   barn snapshot restore baseline --dry-run
   barn snapshot restore baseline
@@ -41,6 +43,8 @@ and base images. Purge and nuke also remove snapshots.`,
 		{"save NAME [node...]", "Capture selected VMs without changing their power state", cobra.MinimumNArgs(1)},
 		{"list", "List snapshots in this BARN_HOME", cobra.NoArgs},
 		{"show NAME", "Inspect saved disks and restore compatibility", cobra.ExactArgs(1)},
+		{"verify [NAME]", "Check saved disks, base images and VM compatibility without stopping guests", cobra.MaximumNArgs(1)},
+		{"quarantine ID", "Move a damaged snapshot out of the active inventory without deleting files", cobra.ExactArgs(1)},
 		{"restore NAME", "Overwrite the stopped VMs in a saved group and leave them stopped", cobra.ExactArgs(1)},
 		{"delete NAME", "Remove this snapshot without changing active disks", cobra.ExactArgs(1)},
 	} {
@@ -49,20 +53,28 @@ and base images. Purge and nuke also remove snapshots.`,
 		c := &cobra.Command{Use: def.use, Short: def.short, Args: def.args, ValidArgsFunction: cobra.NoFileCompletions}
 		opts.Action = c.Name()
 		c.Long = map[string]string{
-			"save":    "Save all attached disks and boot files for the applied deployment or named nodes. Running guests stay online and require working Barn SSH for a readiness check and flush. Coordinate cluster writes before capture. Use --dry-run to check QEMU support, disk scope and free space.",
-			"list":    "List the node count, capture mode, persistent disk count, file sizes and creation time for each saved snapshot. Damaged records are reported separately.",
-			"show":    "Show the saved node identities, image digests, attached disks, excluded shares and current compatibility. Run restore --dry-run for full verification.",
-			"restore": "Stop every member of the saved group first. Restore overwrites all captured disks and boot files and leaves guests stopped. The next boot starts at current host time. Use --dry-run to review. Unattended restores need --yes and, for persistent disks, --restore-persistent.",
-			"delete":  "Remove one saved snapshot and its files from the current Barn home. Active disks and other snapshots stay unchanged. Use --yes for unattended removal.",
+			"save":       "Save all attached disks and boot files for the applied deployment or named nodes. Running guests stay online and require working Barn SSH for a readiness check and flush. Coordinate cluster writes before capture. Use --dry-run to check QEMU support, disk scope and free space.",
+			"list":       "List the node count, capture mode, persistent disk count, file sizes and creation time for each saved snapshot. Damaged records are reported separately.",
+			"show":       "Show the saved node identities, image digests, attached disks, excluded shares and current restore blockers. Run snapshot verify to check integrity.",
+			"verify":     "Check one named snapshot or use --all. Verify metadata, file digests, qcow2 structure, base images and compatibility with the current deployment. Running VMs stay online. Any failed check returns a nonzero status.",
+			"quarantine": "Use a damaged snapshot ID from snapshot verify --all. Move its files into BARN_HOME/snapshot-quarantine without deleting them. Quarantined snapshots no longer protect nodes or base images from removal. Use --dry-run to preview the destination.",
+			"restore":    "Stop every member of the saved group first. Restore overwrites all captured disks and boot files and leaves guests stopped. The next boot starts at current host time. Use --dry-run to review. Unattended restores need --yes and, for persistent disks, --restore-persistent.",
+			"delete":     "Remove one saved snapshot and its files from the current Barn home. Active disks and other snapshots stay unchanged. Use --yes for unattended removal.",
 		}[opts.Action]
 		c.Example = map[string]string{
-			"save":    "  barn snapshot save baseline --dry-run\n  barn snapshot save baseline\n  barn snapshot save before-ddl node-1 node-2",
-			"list":    "  barn snapshot list\n  barn --json snapshot list",
-			"show":    "  barn snapshot show baseline",
-			"restore": "  barn snapshot restore baseline --dry-run\n  barn snapshot restore baseline",
-			"delete":  "  barn snapshot delete baseline --dry-run\n  barn snapshot delete baseline",
+			"save":       "  barn snapshot save baseline --dry-run\n  barn snapshot save baseline\n  barn snapshot save before-ddl node-1 node-2",
+			"list":       "  barn snapshot list\n  barn --json snapshot list",
+			"show":       "  barn snapshot show baseline",
+			"verify":     "  barn snapshot verify baseline\n  barn --json snapshot verify --all",
+			"quarantine": "  barn snapshot quarantine 62d8b216-a82e-4490-920d-bf48995ced72 --dry-run",
+			"restore":    "  barn snapshot restore baseline --dry-run\n  barn snapshot restore baseline",
+			"delete":     "  barn snapshot delete baseline --dry-run\n  barn snapshot delete baseline",
 		}[opts.Action]
-		if opts.Action == "restore" || opts.Action == "delete" {
+		if opts.Action == "verify" {
+			c.Flags().BoolVar(&opts.All, "all", false, "check every saved snapshot and report each result")
+			noFileCompletions(c, "all")
+		}
+		if opts.Action == "restore" || opts.Action == "delete" || opts.Action == "quarantine" {
 			c.Flags().BoolVarP(&yes, "yes", "y", false, "confirm this destructive operation without prompting")
 			c.Flags().StringVar(&opts.ExpectPlan, "expect-plan", "", "require the plan hash from a previous --dry-run")
 			noFileCompletions(c, "yes", "expect-plan")
@@ -71,7 +83,7 @@ and base images. Purge and nuke also remove snapshots.`,
 			c.Flags().BoolVar(&opts.RestorePersistent, "restore-persistent", false, "also confirm overwriting all attached persistent disks")
 			noFileCompletions(c, "restore-persistent")
 		}
-		if opts.Action != "list" && opts.Action != "show" {
+		if opts.Action != "list" && opts.Action != "show" && opts.Action != "verify" {
 			c.Flags().BoolVar(&opts.DryRun, "dry-run", false, "check the operation without writing or stopping VMs")
 			noFileCompletions(c, "dry-run")
 		}
@@ -99,7 +111,7 @@ func runSnapshot(parent context.Context, opts linuxvm.SnapshotOptions, nodes []s
 	if !structuredOutput(stdout) {
 		manager.Progress = func(e activity.Event) { _, _ = fmt.Fprintln(stderr, e.Message) }
 	}
-	if !yes && !opts.DryRun && (opts.Action == "restore" || opts.Action == "delete") {
+	if !yes && !opts.DryRun && (opts.Action == "restore" || opts.Action == "delete" || opts.Action == "quarantine") {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return newUsageError(fmt.Errorf("snapshot %s requires --yes when stdin is not a terminal", opts.Action))
 		}
@@ -128,13 +140,19 @@ func runSnapshot(parent context.Context, opts linuxvm.SnapshotOptions, nodes []s
 		opts.ExpectPlan = result.PlanHash
 	}
 	result, err := manager.Snapshot(ctx, opts)
-	if !opts.DryRun && opts.Action != "list" && opts.Action != "show" {
+	if !opts.DryRun && opts.Action != "list" && opts.Action != "show" && opts.Action != "verify" {
 		recordOperationPhase(parent, id, "snapshot-"+opts.Action, "finished", err, stderr)
 	}
 	if err != nil {
 		return snapshotError(err, result)
 	}
 	var payload any = result
+	if opts.Action == "verify" {
+		if result.Checks == nil {
+			result.Checks = []linuxvm.SnapshotCheck{}
+		}
+		payload = map[string]any{"checks": result.Checks, "operation_id": id}
+	}
 	if opts.Action == "list" {
 		payload = map[string]any{"snapshots": result.Snapshots, "operation_id": id}
 	}
@@ -143,6 +161,14 @@ func runSnapshot(parent context.Context, opts linuxvm.SnapshotOptions, nodes []s
 
 func snapshotError(err error, r linuxvm.SnapshotResult) error {
 	boundary := newCommandError(exitRuntime, err).withOperation(r.OperationID)
+	if r.Action == "verify" {
+		return boundary.withPayload(map[string]any{"checks": r.Checks, "operation_id": r.OperationID, "error": boundary.failure.Error, "message": err.Error()}).withText(func(out, _ io.Writer) error {
+			if len(r.Checks) == 0 {
+				return nil
+			}
+			return printSnapshot(out, r)
+		})
+	}
 	if r.DryRun || r.Action == "list" {
 		return boundary.withPayload(struct {
 			linuxvm.SnapshotResult
@@ -161,7 +187,24 @@ func snapshotError(err error, r linuxvm.SnapshotResult) error {
 
 func printSnapshot(w io.Writer, r linuxvm.SnapshotResult) error {
 	var b strings.Builder
-	if r.Action == "list" {
+	if r.Action == "verify" {
+		if len(r.Checks) == 0 {
+			b.WriteString("No saved snapshots.\n")
+		}
+		for _, row := range r.Checks {
+			if row.Valid {
+				_, _ = fmt.Fprintf(&b, "OK    %s  %s  %s\n", row.Name, row.ID, progressBytes(row.Bytes))
+				continue
+			}
+			_, _ = fmt.Fprintf(&b, "FAIL  %s  %q  %s\n", row.Name, row.ID, row.Error)
+		}
+	} else if r.Action == "quarantine" {
+		if r.DryRun {
+			_, _ = fmt.Fprintf(&b, "Move snapshot %s to %s. The files will be kept, but will no longer protect their VMs and base images.\nplan_hash: %s\n", r.ID, r.Quarantined, r.PlanHash)
+		} else {
+			_, _ = fmt.Fprintf(&b, "Quarantined snapshot %s at %s\n", r.ID, r.Quarantined)
+		}
+	} else if r.Action == "list" {
 		t := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
 		_, _ = fmt.Fprintln(t, "NAME\tNODES\tMODE\tPERSISTENT\tFILES\tCREATED")
 		for _, m := range r.Snapshots {
@@ -207,7 +250,7 @@ func printSnapshot(w io.Writer, r linuxvm.SnapshotResult) error {
 			_, _ = fmt.Fprintf(&b, "Estimated copy %s, headroom %s, available %s\n", progressBytes(r.RequiredBytes), progressBytes(r.ReserveBytes), progressBytes(int64(r.AvailableBytes)))
 		}
 		if r.Action == "show" && len(r.Blockers) == 0 {
-			b.WriteString("Identity and disk mapping match. Run restore --dry-run to verify contents.\n")
+			b.WriteString("Identity and disk mapping match. Run snapshot verify to check contents.\n")
 		}
 		if r.Action == "restore" {
 			b.WriteString("Restore replaces all listed disks, including persistent disks. VMs stay stopped.\n")
