@@ -4,6 +4,17 @@ Notable user-visible changes.
 
 ## Unreleased
 
+- Save named Linux disk snapshots while guests run or while they are stopped.
+  Restore the original nodes in place after stopping them. Attached persistent
+  disks require separate approval. Use `--dry-run` and `--expect-plan` to
+  bind scripted restores, deletions and quarantine moves to their previews.
+- Check one snapshot with `barn snapshot verify NAME` or all saved records with
+  `--all`. Isolate damaged records by ID with `barn snapshot quarantine`.
+  `purge` and `nuke` remove managed snapshots and preserve quarantined files.
+- Show virtual capacity, file size and allocated blocks with `barn df`.
+  `--details` sorts individual files by allocated space. `barn doctor` now
+  checks live backup support, host shares, the VirtIO time channel and the
+  user scheduler.
 - Check Linux guest clocks in the background by default at startup, after host
   sleep and every five minutes. Barn uses a per-user launchd or systemd timer
   and corrects drift over two seconds. Guests with the new VirtIO time agent
@@ -13,6 +24,13 @@ Notable user-visible changes.
   survives restarts. Explicit `barn time sync` still works, and guest NTP
   settings are unchanged. Scripts that require the clock to be correct before
   continuing should run `barn time sync` after startup.
+- Check disk alignment, mount paths, network conflicts and QEMU devices before
+  replacing a VM. Preserve existing guest SSH files and other deployments'
+  SSH aliases. Recheck networking and shared mounts on `up`.
+- Keep plans, selected resizes and additive deployments consistent with
+  committed VM identities and images. Stop destructive commands if the
+  reviewed deployment changes before confirmation.
+- Preserve macOS VM slot and subnet reservations during recreation.
 
 ## 1.6.0 — 2026-12-09
 

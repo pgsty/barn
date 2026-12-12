@@ -55,6 +55,10 @@ user's Barn homes. Use `barn nuke --ask` to review which deployments and
 persistent disks a global cleanup would remove.
 [1.6.0 upgrade notes](.github/releases/1.6.0.md)
 
+The [1.7.0 preview](.github/releases/1.7.0.md) on `main` adds live disk
+snapshots, automatic guest clock checks and Linux storage accounting.
+The installers below still select the published stable version.
+
 ## Install
 
 The download installer selects the [latest published stable release](https://github.com/pgsty/barn/releases/latest).
@@ -233,6 +237,9 @@ installation, shared folders, desktop controls, and cleanup.
 | Review the lab before discarding it | `barn purge --ask` |
 | Inspect available images | `barn image list` |
 | Check or sync guest clocks | `barn time status` / `barn time sync` |
+| Review automatic clock checks (1.7) | `barn time auto status` |
+| Save and verify a node (1.7) | `barn snapshot save baseline meta` / `barn snapshot verify baseline` |
+| Inspect disk usage (1.7) | `barn df` / `barn df --details` |
 | Diagnose the host | `barn doctor` |
 
 Barn keeps one Linux deployment per user under `~/.barn`. Changing directories
@@ -240,10 +247,19 @@ does not create another lab. Removing a host from YAML does not delete its VM;
 destruction is explicit. Repeating `up` keeps healthy VMs running and retries
 unfinished setup. `--json` and `--yaml` provide structured output for scripts.
 
+With 1.7, `barn snapshot save baseline meta` keeps a running node online.
+Here `baseline` is a name you choose. Run `barn stop meta`, review
+`barn snapshot restore baseline --dry-run`, then run
+`barn snapshot restore baseline` and `barn start meta`. The snapshot
+determines which nodes to roll back. Host shares and RAM stay outside
+the snapshot. Restoring also rolls back persistent disks after a separate
+confirmation. Keep the original VMs and base images.
+
 `purge` deletes all Linux VM root and data disks, including persistent disks,
-deployment keys, and state without confirmation. Image caches, the host
-network, and macOS VMs remain. Add `--ask` to see the nodes and deletion scope,
-then answer `y`/`yes` to proceed or `n`/`no` to cancel; Enter also cancels.
+deployment keys, saved snapshots and state without confirmation. Image caches,
+the host network and macOS VMs remain. Add `--ask` to see the nodes and
+deletion scope, then answer `y`/`yes` to proceed or `n`/`no` to cancel.
+Pressing Enter also cancels.
 There are no `--yes`, `-y`, or `--force` options on `purge`.
 
 Node selectors apply changes independently: after editing two nodes, run
