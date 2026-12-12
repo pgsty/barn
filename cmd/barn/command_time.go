@@ -126,7 +126,9 @@ minutes. One timer covers the user's registered Linux deployments.
 
 Without node names, enable and disable change the user-wide policy. Named
 exceptions apply to this BARN_HOME and survive restart and snapshot restore.
-Global disable takes precedence. Guest NTP settings are independent.`,
+Global disable takes precedence. Guest NTP settings are independent.
+If a scheduler change fails, Barn retains the new policy and reports a
+nonzero exit status. Use status to inspect the policy and scheduler separately.`,
 		Example: "  barn time auto status\n  barn time auto disable meta\n  barn time auto enable meta\n  barn time auto disable"}
 	configureHelpOnly(auto, "time auto requires enable, disable, or status", stdout, stderr)
 	for _, action := range []string{"enable", "disable", "status"} {
@@ -271,9 +273,11 @@ func runTimeAuto(cmd *cobra.Command, action string, nodes []string) error {
 	switch {
 	case action == "enable" && p.Enabled:
 		if _, e := (state.Store{Root: root}).ReadDeployment(); e == nil {
-			if registry, e := state.DefaultHomeRegistry(); e == nil {
-				changeErr = registry.Register(ctx, root, "time auto enable", "")
+			registry, e := state.DefaultHomeRegistry()
+			if e == nil {
+				e = registry.Register(ctx, root, "time auto enable", "")
 			}
+			changeErr = e
 			changeErr = errors.Join(changeErr, launchClockWorker(append([]string{"time", "sync", "--automatic", "--timeout", "45s"}, nodes...)))
 		}
 		changeErr = errors.Join(changeErr, job.Ensure(ctx))
@@ -281,6 +285,18 @@ func runTimeAuto(cmd *cobra.Command, action string, nodes []string) error {
 		_, changeErr = job.Change(ctx, false)
 	}
 	status, probeErr := job.Status(ctx)
+	if probeErr == nil && status.SchedulerError != "" {
+		probeErr = errors.New(status.SchedulerError)
+	}
+	schedulerChange := action == "enable" && p.Enabled || action == "disable" && len(nodes) == 0
+	if schedulerChange && changeErr == nil && probeErr == nil {
+		if action == "enable" && (!status.Installed || !status.Active) {
+			changeErr = errors.New("the time scheduler did not become active")
+		}
+		if action == "disable" && (status.Installed || status.Active) {
+			changeErr = errors.New("the time scheduler is still installed or active")
+		}
+	}
 	if e := errors.Join(changeErr, probeErr); e != nil {
 		status.SchedulerError = e.Error()
 	}
@@ -296,7 +312,7 @@ func runTimeAuto(cmd *cobra.Command, action string, nodes []string) error {
 	if err != nil {
 		return newRuntimeError(err)
 	}
-	return collectCommandOutcome(cmd.Context(), commandOutcome{payload: result, text: func(writer, _ io.Writer) error {
+	render := func(writer, _ io.Writer) error {
 		mode := "disabled"
 		if result.Enabled {
 			mode = "enabled"
@@ -338,5 +354,14 @@ func runTimeAuto(cmd *cobra.Command, action string, nodes []string) error {
 			return renderTime(writer, *result.LastRun, false)
 		}
 		return outputWriteError(writer)
-	}})
+	}
+	if schedulerChange && status.SchedulerError != "" {
+		boundary := newCommandError(exitRuntime, fmt.Errorf("saved time policy, but could not apply or verify the scheduler change: %s", status.SchedulerError))
+		return boundary.withPayload(struct {
+			timeAutoResult
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}{result, boundary.failure.Error, boundary.failure.Message}).withText(render)
+	}
+	return collectCommandOutcome(cmd.Context(), commandOutcome{payload: result, text: render})
 }

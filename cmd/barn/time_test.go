@@ -13,6 +13,7 @@ import (
 	"github.com/pgsty/barn/internal/linuxvm"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
+	"github.com/pgsty/barn/internal/timejob"
 	"github.com/pgsty/barn/internal/timesync"
 	"github.com/pgsty/barn/internal/version"
 )
@@ -164,5 +165,42 @@ func TestTimeMessageUsesVerifiedRestoreTolerance(t *testing.T) {
 	node.Error = "RTC mismatch"
 	if got := formatTimeMessage(node); got != node.Error {
 		t.Fatalf("verification error hidden: %s", got)
+	}
+}
+
+func TestTimeAutoExplicitSchedulerFailureKeepsPolicy(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "empty")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("BARN_HOME", root)
+	t.Setenv("PATH", home)
+	for _, name := range []string{"launchctl", "systemctl"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("#!/bin/sh\necho 'no user service' >&2\nexit 1\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, action := range []string{"enable", "status", "disable", "status"} {
+		var out, stderr bytes.Buffer
+		code := run([]string{"--json", "time", "auto", action}, &out, &stderr)
+		var result struct {
+			timeAutoResult
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatalf("%s: %v %s", action, err, &out)
+		}
+		policy, err := timejob.ReadPolicy()
+		if err != nil || policy.Enabled != result.Enabled || result.SchedulerError == "" {
+			t.Fatalf("%s: policy=%+v, report=%s, %v", action, policy, &out, err)
+		}
+		if action == "status" {
+			if code != exitOK || result.Error != "" {
+				t.Fatalf("status exit %d: %s %s", code, &out, &stderr)
+			}
+		} else if code != exitRuntime || result.Error == "" || result.Message == "" || result.Enabled != (action == "enable") {
+			t.Fatalf("%s exit %d: %s %s", action, code, &out, &stderr)
+		}
 	}
 }
