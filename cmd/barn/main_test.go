@@ -528,7 +528,10 @@ func (reconciler *recordingSSHConfigReconciler) InstallSSHConfig(_ context.Conte
 	return sshconfig.Result{Action: "install", Fragment: "/tmp/barn_config", Changed: true}, reconciler.err
 }
 
-func (reconciler *recordingSSHConfigReconciler) RemoveSSHConfig(name, home string) (sshconfig.Result, error) {
+func (reconciler *recordingSSHConfigReconciler) ReconcileSSHAfterRemoval(ctx context.Context, name, home string, remaining bool) (sshconfig.Result, error) {
+	if remaining {
+		return reconciler.InstallSSHConfig(ctx, name, home)
+	}
 	reconciler.removeCalls++
 	reconciler.name = name
 	reconciler.home = home
@@ -677,6 +680,17 @@ func TestSelectedUpReconciliationKeepsEveryDeploymentSSHEntry(t *testing.T) {
 	}
 	if !strings.Contains(string(fragment), "barn-meta meta") || strings.Contains(string(fragment), "node-1") {
 		t.Fatalf("node destroy did not reconcile the remaining deployment:\n%s", fragment)
+	}
+	// A new deployment can be published after the old one's cleanup lock
+	// is released. A delayed cleanup must not unlink the new aliases.
+	if got, err := reconcileLifecycleSSHConfig(context.TODO(), "purge", false, selected); err != nil || got.Changed {
+		t.Fatalf("stale cleanup: %+v %v", got, err)
+	}
+	if got, err := os.ReadFile(result.Fragment); err != nil || string(got) != string(fragment) {
+		t.Fatalf("new aliases lost: %q %v", got, err)
+	}
+	if err := store.DeleteDeployment(); err != nil {
+		t.Fatal(err)
 	}
 	result, err = reconcileLifecycleSSHConfig(context.TODO(), "destroy", false, selected)
 	if err != nil || result.Action != "remove" {

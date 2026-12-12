@@ -56,7 +56,7 @@ type lifecyclePartialFailure struct {
 
 type sshConfigReconciler interface {
 	InstallSSHConfig(context.Context, string, string) (sshconfig.Result, error)
-	RemoveSSHConfig(string, string) (sshconfig.Result, error)
+	ReconcileSSHAfterRemoval(context.Context, string, string, bool) (sshconfig.Result, error)
 }
 
 type lifecycleResult struct {
@@ -316,16 +316,15 @@ func destroyLeavesDeploymentNodes(resolved spec.Resolved, selected []string) boo
 }
 
 func reconcileLifecycleSSHConfig(ctx context.Context, command string, deploymentHasNodes bool, reconciler sshConfigReconciler) (*sshconfig.Result, error) {
-	switch lifecycleSSHConfigAction(command, deploymentHasNodes) {
-	case "install":
+	if command == "destroy" || command == "purge" {
+		result, err := reconciler.ReconcileSSHAfterRemoval(ctx, "barn", "", deploymentHasNodes && command == "destroy")
+		return &result, err
+	}
+	if lifecycleSSHConfigAction(command, deploymentHasNodes) == "install" {
 		result, err := reconciler.InstallSSHConfig(ctx, "barn", "")
 		return &result, err
-	case "remove":
-		result, err := reconciler.RemoveSSHConfig("barn", "")
-		return &result, err
-	default:
-		return nil, nil
 	}
+	return nil, nil
 }
 
 func fullDeploymentSSHManager(manager linuxvm.Manager) linuxvm.Manager {

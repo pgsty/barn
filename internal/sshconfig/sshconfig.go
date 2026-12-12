@@ -301,6 +301,12 @@ func InstallMany(home string, entries []Entry) (Result, error) {
 // InstallManyForRoot acts like InstallMany while recording the canonical
 // BARN_HOME that owns the rendered fragment.
 func InstallManyForRoot(home, root string, entries []Entry) (Result, error) {
+	return InstallLinux(context.Background(), home, root, entries, true)
+}
+
+// InstallLinux refreshes the deployment's aliases. A partial destroy may
+// update its own aliases but cannot take over a different home's fragment.
+func InstallLinux(ctx context.Context, home, root string, entries []Entry, takeover bool) (Result, error) {
 	if len(entries) == 0 {
 		return Result{}, errors.New("SSH config install requires at least one entry")
 	}
@@ -322,7 +328,15 @@ func InstallManyForRoot(home, root string, entries []Entry) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return install(home, entry.Name, content, linuxMarks, nil)
+	var owned func([]byte) error
+	if !takeover {
+		owned = linuxOwner(root)
+	}
+	result, err := install(ctx, home, entry.Name, content, linuxMarks, owned)
+	if errors.Is(err, errForeignLinuxFragment) {
+		return Result{Action: "install"}, nil
+	}
+	return result, err
 }
 
 // InspectLinuxFragment inspects ~/.ssh/<name>_config read-only without
@@ -392,11 +406,11 @@ func linuxOwner(root string) func([]byte) error {
 }
 
 // RemoveForRoot leaves other deployments' SSH configuration intact.
-func RemoveForRoot(home, name, root string) (Result, error) {
+func RemoveForRoot(ctx context.Context, home, name, root string) (Result, error) {
 	if !ValidName(name) {
 		return Result{}, errors.New("SSH remove name is invalid")
 	}
-	result, err := remove(home, name, linuxMarks, linuxOwner(root))
+	result, err := remove(ctx, home, name, linuxMarks, linuxOwner(root))
 	if errors.Is(err, errForeignLinuxFragment) {
 		return Result{Action: "remove"}, nil
 	}
@@ -404,20 +418,23 @@ func RemoveForRoot(home, name, root string) (Result, error) {
 }
 
 // The same ~/.ssh/config is shared by all Barn homes and both VM backends.
-func lockSSHDirectory(directory string) (*lock.File, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func lockSSHDirectory(ctx context.Context, directory string) (*lock.File, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return lock.AcquireDirectory(ctx, directory)
 }
 
 // install publishes content as the named fragment and one Include block.
 // owned, when set, must accept an existing fragment before it is replaced.
-func install(home, name, content string, m marks, owned func([]byte) error) (_ Result, returnErr error) {
+func install(ctx context.Context, home, name, content string, m marks, owned func([]byte) error) (_ Result, returnErr error) {
 	directory, err := ensureSSHDir(home)
 	if err != nil {
 		return Result{}, err
 	}
-	held, err := lockSSHDirectory(directory)
+	held, err := lockSSHDirectory(ctx, directory)
 	if err != nil {
 		return Result{}, err
 	}
@@ -495,15 +512,15 @@ func Remove(home, name string) (Result, error) {
 	if !namePattern.MatchString(name) {
 		return Result{}, errors.New("SSH remove name is invalid")
 	}
-	return remove(home, name, linuxMarks, nil)
+	return remove(context.Background(), home, name, linuxMarks, nil)
 }
 
-func remove(home, name string, m marks, owned func([]byte) error) (_ Result, returnErr error) {
+func remove(ctx context.Context, home, name string, m marks, owned func([]byte) error) (_ Result, returnErr error) {
 	directory, err := ensureSSHDir(home)
 	if err != nil {
 		return Result{}, err
 	}
-	held, err := lockSSHDirectory(directory)
+	held, err := lockSSHDirectory(ctx, directory)
 	if err != nil {
 		return Result{}, err
 	}

@@ -1,6 +1,7 @@
 package sshconfig
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -113,7 +114,7 @@ func InstallMac(home, root string, entries []MacEntry, takeover bool) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	result, err := install(home, MacFragment, content, macMarks, macOwner(root, takeover))
+	result, err := install(context.Background(), home, MacFragment, content, macMarks, macOwner(root, takeover))
 	result.Shadowed = shadowed
 	return result, err
 }
@@ -154,5 +155,5 @@ func userHostNames(home string) (map[string]bool, error) {
 
 // RemoveMac deletes only the marker-owned Mac fragment and its Include block.
 func RemoveMac(home, root string, takeover bool) (Result, error) {
-	return remove(home, MacFragment, macMarks, macOwner(root, takeover))
+	return remove(context.Background(), home, MacFragment, macMarks, macOwner(root, takeover))
 }

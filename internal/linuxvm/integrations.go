@@ -2,6 +2,7 @@ package linuxvm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -143,26 +144,31 @@ func sshConfigEntries(name string, deploymentState state.DeploymentState, nodes 
 	return entries
 }
 
+type sshPublication int
+
+const (
+	installAliases sshPublication = iota
+	refreshOwnedAliases
+	removeOwnedAliases
+)
+
 // InstallSSHConfig writes all persisted private nodes into one marker-owned
 // fragment. Each node is addressable by the explicit fragment prefix, its
 // node name, and its fixed private address.
 func (m Manager) InstallSSHConfig(ctx context.Context, name, home string) (sshconfig.Result, error) {
-	home, err := integrationHome(home)
-	if err != nil {
-		return sshconfig.Result{}, err
-	}
-	deploymentValue, deploymentState, nodes, err := m.integrationSnapshot(ctx)
-	if err != nil {
-		return sshconfig.Result{}, err
-	}
-	identityFile, knownHosts, err := validateSSHArtifacts(deploymentValue)
-	if err != nil {
-		return sshconfig.Result{}, err
-	}
-	return sshconfig.InstallManyForRoot(home, deploymentValue.Root, sshConfigEntries(name, deploymentState, nodes, identityFile, knownHosts))
+	return m.updateSSHConfig(ctx, name, home, installAliases)
 }
 
-func (m Manager) RemoveSSHConfig(name, home string) (sshconfig.Result, error) {
+// ReconcileSSHAfterRemoval refreshes the surviving nodes or removes a
+// discarded deployment's aliases without taking over another Barn home.
+func (m Manager) ReconcileSSHAfterRemoval(ctx context.Context, name, home string, remaining bool) (sshconfig.Result, error) {
+	if remaining {
+		return m.updateSSHConfig(ctx, name, home, refreshOwnedAliases)
+	}
+	return m.updateSSHConfig(ctx, name, home, removeOwnedAliases)
+}
+
+func (m Manager) updateSSHConfig(ctx context.Context, name, home string, action sshPublication) (_ sshconfig.Result, returnErr error) {
 	home, err := integrationHome(home)
 	if err != nil {
 		return sshconfig.Result{}, err
@@ -171,7 +177,30 @@ func (m Manager) RemoveSSHConfig(name, home string) (sshconfig.Result, error) {
 	if err != nil {
 		return sshconfig.Result{}, err
 	}
-	return sshconfig.RemoveForRoot(home, name, deployment.Root)
+	// Hold the read lock through publication. Lifecycle integrations run
+	// after the mutation lock has been released, possibly after another up.
+	held, err := acquireDeploymentLock(ctx, deployment.Root, true, nil)
+	if err != nil {
+		return sshconfig.Result{}, err
+	}
+	defer func() { returnErr = lock.JoinRelease(returnErr, held, "SSH publication lock") }()
+	if action == removeOwnedAliases {
+		if _, err := os.Lstat(filepath.Join(deployment.Root, "state.json")); err == nil {
+			return sshconfig.Result{Action: "remove"}, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return sshconfig.Result{}, err
+		}
+		return sshconfig.RemoveForRoot(ctx, home, name, deployment.Root)
+	}
+	_, applied, nodes, err := m.integrationSnapshotLocked(deployment)
+	if err != nil {
+		return sshconfig.Result{}, err
+	}
+	identityFile, knownHosts, err := validateSSHArtifacts(deployment)
+	if err != nil {
+		return sshconfig.Result{}, err
+	}
+	return sshconfig.InstallLinux(ctx, home, deployment.Root, sshConfigEntries(name, applied, nodes, identityFile, knownHosts), action == installAliases)
 }
 
 // HostEntries returns the fixed private address, node name, and declared

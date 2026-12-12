@@ -239,7 +239,7 @@ func (m Manager) PurgeResidual(ctx context.Context) (ResidualPurgeResult, error)
 		return ResidualPurgeResult{}, err
 	}
 	m.Progress.Report(activity.Event{Phase: "purge", Message: "Removing the SSH client configuration"})
-	sshResult, sshErr := m.RemoveSSHConfig("barn", "")
+	sshResult, sshErr := m.ReconcileSSHAfterRemoval(ctx, "barn", "", false)
 	return ResidualPurgeResult{
 		DeletedDisks: deletedCount,
 		SSHConfig:    sshResult,

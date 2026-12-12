@@ -35,7 +35,10 @@ func (f *integrationFixture) InstallSSHConfig(ctx context.Context, _, _ string) 
 	return sshconfig.Result{Action: "install"}, nil
 }
 
-func (f *integrationFixture) RemoveSSHConfig(_, _ string) (sshconfig.Result, error) {
+func (f *integrationFixture) ReconcileSSHAfterRemoval(ctx context.Context, name, home string, remaining bool) (sshconfig.Result, error) {
+	if remaining {
+		return f.InstallSSHConfig(ctx, name, home)
+	}
 	f.calls = append(f.calls, "remove")
 	return sshconfig.Result{Action: "remove"}, nil
 }

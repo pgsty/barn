@@ -2,6 +2,7 @@ package linuxvm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/state"
 )
 
 func TestPrivateSSHConfigInstallContainsEveryNodeAndAddress(t *testing.T) {
@@ -55,7 +57,10 @@ func TestPrivateSSHConfigInstallContainsEveryNodeAndAddress(t *testing.T) {
 	if err != nil || second.Changed {
 		t.Fatalf("idempotent install result=%#v err=%v", second, err)
 	}
-	removed, err := manager.RemoveSSHConfig("lab", home)
+	if err := (state.Store{Root: startConfig.Deployment.Root}).DeleteDeployment(); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := manager.ReconcileSSHAfterRemoval(context.Background(), "lab", home, false)
 	if err != nil || !removed.Changed {
 		t.Fatalf("remove result=%#v err=%v", removed, err)
 	}
@@ -186,7 +191,10 @@ func TestLifecycleSSHConfigRespectsOtherDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if removed, err := second.RemoveSSHConfig("barn", home); err != nil || removed.Changed {
+	if refreshed, err := second.ReconcileSSHAfterRemoval(ctx, "barn", home, true); err != nil || refreshed.Changed {
+		t.Fatalf("partial destroy took over foreign aliases: %+v %v", refreshed, err)
+	}
+	if removed, err := second.ReconcileSSHAfterRemoval(ctx, "barn", home, false); err != nil || removed.Changed {
 		t.Fatalf("foreign removal: %+v %v", removed, err)
 	}
 	for path, want := range map[string][]byte{result.Config: config, result.Fragment: fragment} {
@@ -198,10 +206,40 @@ func TestLifecycleSSHConfigRespectsOtherDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A subsequent up still switches the active aliases to its deployment.
-	if removed, err := first.RemoveSSHConfig("barn", home); err != nil || removed.Changed {
+	for _, m := range []Manager{first, second} {
+		if err := (state.Store{Root: m.DataRoot}).DeleteDeployment(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed, err := first.ReconcileSSHAfterRemoval(ctx, "barn", home, false); err != nil || removed.Changed {
 		t.Fatalf("previous owner removal: %+v %v", removed, err)
 	}
-	if removed, err := second.RemoveSSHConfig("barn", home); err != nil || !removed.Changed {
+	if removed, err := second.ReconcileSSHAfterRemoval(ctx, "barn", home, false); err != nil || !removed.Changed {
 		t.Fatalf("owner removal: %+v %v", removed, err)
+	}
+}
+
+func TestSSHConfigPublicationHonorsLifecycleDeadline(t *testing.T) {
+	f, _ := preparedStartFixture(t)
+	writeRecoveryKeys(t, f.Deployment.Root)
+	home := t.TempDir()
+	ssh := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(ssh, 0700); err != nil {
+		t.Fatal(err)
+	}
+	held, err := lock.AcquireDirectory(context.Background(), ssh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+	m := Manager{DataRoot: f.Deployment.Root}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = m.InstallSSHConfig(ctx, "barn", home)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("install after deadline: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ssh, "barn_config")); !os.IsNotExist(err) {
+		t.Fatalf("published after deadline: %v", err)
 	}
 }
