@@ -39,22 +39,23 @@ type Manifest struct {
 }
 
 type Node struct {
-	Name       string       `json:"name"`
-	UUID       string       `json:"vm_uuid"`
-	Generation uint64       `json:"generation"`
-	Created    time.Time    `json:"created"`
-	Spec       string       `json:"spec_hash"`
-	Guest      string       `json:"guest_spec_hash"`
-	Keys       []string     `json:"host_key_fingerprints"`
-	Control    bool         `json:"control"`
-	Arch       string       `json:"arch"`
-	Firmware   string       `json:"firmware"`
-	Image      state.Image  `json:"image"`
-	Base       string       `json:"base"`
-	Shares     []spec.Share `json:"shares,omitempty"`
-	Mode       string       `json:"mode"`
-	Start      time.Time    `json:"capture_start"`
-	End        time.Time    `json:"capture_end"`
+	Name          string       `json:"name"`
+	UUID          string       `json:"vm_uuid"`
+	Generation    uint64       `json:"generation"`
+	Created       time.Time    `json:"created"`
+	Spec          string       `json:"spec_hash"`
+	Compatibility string       `json:"compatibility_hash,omitempty"`
+	Guest         string       `json:"guest_spec_hash"`
+	Keys          []string     `json:"host_key_fingerprints"`
+	Control       bool         `json:"control"`
+	Arch          string       `json:"arch"`
+	Firmware      string       `json:"firmware"`
+	Image         state.Image  `json:"image"`
+	Base          string       `json:"base"`
+	Shares        []spec.Share `json:"shares,omitempty"`
+	Mode          string       `json:"mode"`
+	Start         time.Time    `json:"capture_start"`
+	End           time.Time    `json:"capture_end"`
 }
 
 // Path is relative to the deployment. Restore obtains destinations from the

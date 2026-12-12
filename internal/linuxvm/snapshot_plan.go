@@ -268,13 +268,45 @@ func (p *snapshotPlan) inspectBase(ctx context.Context, n snapshot.Node) error {
 	return disk.ValidateBase(base)
 }
 
+// CPU and memory are host-side allocations. A restore leaves the currently
+// committed allocations in place, including a pending next-boot invocation.
+func snapshotSpecHash(d spec.Resolved, name string) (string, error) {
+	node, ok := spec.NodeResolved(d, name)
+	if !ok {
+		return "", fmt.Errorf("missing snapshot target %s", name)
+	}
+	node.Nodes[0].CPUs, node.Nodes[0].Memory = 0, 0
+	return spec.Hash(node)
+}
+
+func sameSnapshotSpec(saved, current snapshot.Node) bool {
+	guest := func(n snapshot.Node) string {
+		if n.Guest == "" {
+			return n.Spec
+		}
+		return n.Guest
+	}
+	if guest(saved) != guest(current) {
+		return false
+	}
+	if saved.Compatibility == "" {
+		// Older snapshots can only prove an exact applied spec match.
+		return saved.Spec == current.Spec
+	}
+	return saved.Compatibility == current.Compatibility
+}
+
 func snapshotCompatibility(saved, now snapshot.Manifest) error {
 	if saved.Home != now.Home || saved.Key != now.Key || len(saved.Nodes) != len(now.Nodes) || len(saved.Files) != len(now.Files) {
 		return snapshotConflict("snapshot %s belongs to a different deployment, key or disk set", saved.Name)
 	}
 	for i, n := range saved.Nodes {
-		n.Mode, n.Start, n.End = now.Nodes[i].Mode, time.Time{}, time.Time{}
-		if !reflect.DeepEqual(n, now.Nodes[i]) {
+		current := now.Nodes[i]
+		n.Mode, n.Start, n.End = current.Mode, time.Time{}, time.Time{}
+		if sameSnapshotSpec(n, current) {
+			n.Spec, n.Guest, n.Compatibility = current.Spec, current.Guest, current.Compatibility
+		}
+		if !reflect.DeepEqual(n, current) {
 			return snapshotConflict("node %s no longer matches snapshot %s (identity, keys, image or applied spec)", n.Name, saved.Name)
 		}
 	}
@@ -374,6 +406,10 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 		}
 		base := filepath.Join(s.Root, "images", cache)
 		node := snapshot.Node{Name: name, UUID: n.VMUUID, Created: n.CreatedAt, Generation: n.Generation, Spec: hash, Guest: n.GuestSpecHash, Keys: fingerprints, Control: def.Control, Arch: arch, Image: n.Image, Base: base, Shares: def.Shares, Mode: "offline"}
+		node.Compatibility, err = snapshotSpecHash(applied.Resolved, name)
+		if err != nil {
+			return p, err
+		}
 		node.Firmware = "bios"
 		if n.NVRAM != "" {
 			node.Firmware = "uefi"
@@ -400,6 +436,11 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 		out.Manifest = now
 	} else if err := snapshotCompatibility(*saved, now); err != nil {
 		return p, err
+	}
+	if saved != nil && !quick && out.Action == "restore" {
+		if err := prepareRestoreMetadata(s, *saved, ""); err != nil {
+			return p, err
+		}
 	}
 	verified := map[string]string{}
 	for _, node := range now.Nodes {

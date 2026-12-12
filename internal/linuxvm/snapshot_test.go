@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +56,7 @@ func snapshotFixture(t *testing.T) (Manager, state.Store, spec.Resolved) {
 	}
 	store := state.Store{Root: d.Root}
 	t.Setenv("BARN_HOME", d.Root)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	writeRecoveryKeys(t, d.Root)
 	if err := os.MkdirAll(filepath.Join(d.Root, "locks"), 0700); err != nil {
 		t.Fatal(err)
@@ -459,5 +461,136 @@ func TestRestoreRequiresFreshClockVerificationForSelectedVMOnly(t *testing.T) {
 	records, err := readClockRecords(store.Root)
 	if err != nil || !records["meta"].RestorePending {
 		t.Fatalf("skipping stopped clock consumed marker: %v %v", records, err)
+	}
+}
+
+func TestRestorePreservesCurrentComputeAllocation(t *testing.T) {
+	m, store, original := snapshotFixture(t)
+	m.Nodes = []string{"meta"}
+	if _, err := m.Snapshot(t.Context(), SnapshotOptions{Action: "save", Name: "base"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, dimension := range []string{"cpu", "memory", "original"} {
+		larger := cloneResolved(original)
+		for i, n := range larger.Nodes {
+			if n.Name != "meta" {
+				continue
+			}
+			switch dimension {
+			case "cpu":
+				larger.Nodes[i].CPUs++
+			case "memory":
+				larger.Nodes[i].Memory += spec.GiB
+			}
+		}
+		if _, err := m.Resize(t.Context(), larger); err != nil {
+			t.Fatalf("resize %s: %v", dimension, err)
+		}
+		before, err := store.ReadNode("meta")
+		if err != nil {
+			t.Fatal(err)
+		}
+		restore := m
+		restore.Nodes = nil
+		for _, dry := range []bool{true, false} {
+			if _, err := restore.Snapshot(t.Context(), SnapshotOptions{Action: "restore", Name: "base", DryRun: dry}); err != nil {
+				t.Fatalf("restore %s (preview=%t): %v", dimension, dry, err)
+			}
+		}
+		after, err := store.ReadNode("meta")
+		if err != nil || after.SpecHash != before.SpecHash || !slices.Equal(before.Invocation.Args, after.Invocation.Args) {
+			t.Fatalf("%s: restore changed current allocation: %v", dimension, err)
+		}
+	}
+	now, _ := snapshotSpecHash(original, "meta")
+	for i := range original.Nodes {
+		if original.Nodes[i].Name == "meta" {
+			original.Nodes[i].Address = "10.10.10.198"
+		}
+	}
+	other, err := snapshotSpecHash(original, "meta")
+	if err != nil || now == other {
+		t.Fatalf("non-compute changes must invalidate compatibility: %v", err)
+	}
+}
+
+func TestRestorePreservesInvalidTimeHistory(t *testing.T) {
+	for _, name := range []string{"time-sync.json", "time-last.json"} {
+		t.Run(name, func(t *testing.T) {
+			m, store, _ := snapshotFixture(t)
+			if _, err := m.Snapshot(t.Context(), SnapshotOptions{Action: "save", Name: "base"}); err != nil {
+				t.Fatal(err)
+			}
+			input := filepath.Join(store.Root, name)
+			if err := os.WriteFile(input, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			opts := SnapshotOptions{Action: "restore", Name: "base", DryRun: true}
+			if _, err := m.Snapshot(t.Context(), opts); err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(input); err != nil || string(data) != "{" {
+				t.Fatalf("preview changed %s: %v", name, err)
+			}
+			opts.DryRun = false
+			restored, err := m.Snapshot(t.Context(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(input + ".invalid-" + restored.OperationID); err != nil || string(data) != "{" {
+				t.Fatalf("lost invalid history: %v", err)
+			}
+			records, err := readClockRecords(store.Root)
+			if err != nil || !records["meta"].RestorePending {
+				t.Fatalf("lost clock marker: %v", err)
+			}
+			if err := checkSnapshotPending(store.Root); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.Status(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRestoreRefusesUnsafeAuxiliaryFilesBeforeSwitch(t *testing.T) {
+	m, store, _ := snapshotFixture(t)
+	if _, err := m.Snapshot(t.Context(), SnapshotOptions{Action: "save", Name: "base"}); err != nil {
+		t.Fatal(err)
+	}
+	node, err := store.ReadNode("meta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(node.RootDisk, []byte("current"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"time-last.json", "time-sync.json", "guest-warnings"} {
+		path := filepath.Join(store.Root, name)
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		for _, dry := range []bool{true, false} {
+			if _, err := m.Snapshot(t.Context(), SnapshotOptions{Action: "restore", Name: "base", DryRun: dry}); err == nil {
+				t.Fatalf("accepted unsafe %s", name)
+			}
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkSnapshotPending(store.Root); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(node.RootDisk); err != nil || string(data) != "current" {
+			t.Fatalf("active disk was switched: %v", err)
+		}
+		if data, err := os.ReadFile(target); err != nil || string(data) != "{}" {
+			t.Fatalf("external target modified: %v", err)
+		}
 	}
 }

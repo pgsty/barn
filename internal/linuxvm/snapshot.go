@@ -2,6 +2,7 @@ package linuxvm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/qmp"
 	"github.com/pgsty/barn/internal/snapshot"
+	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
 )
 
@@ -369,12 +371,25 @@ func recoverSnapshots(ctx context.Context, root string) error {
 		if err != nil {
 			return err
 		}
+		applied, err := store.ReadDeployment()
+		if err != nil {
+			return err
+		}
 		for _, n := range in.Snapshot.Nodes {
 			node, err := store.ReadNode(n.Name)
 			if err != nil {
 				return err
 			}
-			if node.VMUUID != n.UUID || !n.Created.Equal(node.CreatedAt) || node.Generation != n.Generation || node.SpecHash != n.Spec || node.GuestSpecHash != n.Guest {
+			current := snapshot.Node{Guest: node.GuestSpecHash}
+			current.Spec, err = spec.NodeHash(applied.Resolved, n.Name)
+			if err != nil {
+				return err
+			}
+			current.Compatibility, err = snapshotSpecHash(applied.Resolved, n.Name)
+			if err != nil {
+				return err
+			}
+			if node.VMUUID != n.UUID || !n.Created.Equal(node.CreatedAt) || node.Generation != n.Generation || node.SpecHash != current.Spec || !sameSnapshotSpec(n, current) {
 				return errors.New("snapshot recovery target changed")
 			}
 			if in.Action == "restore" {
@@ -412,6 +427,9 @@ func recoverSnapshots(ctx context.Context, root string) error {
 		return nil
 	}
 	finish := func(in snapshot.Intent) error {
+		if err := prepareRestoreMetadata(s, in.Snapshot, in.Operation); err != nil {
+			return err
+		}
 		records, err := readClockRecords(root)
 		if err != nil {
 			return err
@@ -445,4 +463,56 @@ func recoverSnapshots(ctx context.Context, root string) error {
 		return fsutil.WriteJSONAtomic(path, last, 0600)
 	}
 	return s.Recover(guard, finish)
+}
+
+// Auxiliary reports are disposable, but an unsafe path must block a restore
+// before any disk switch. A corrupt regular file is preserved on commit.
+// An empty operation means preflight, which never writes or renames anything.
+func prepareRestoreMetadata(s snapshot.Store, saved snapshot.Manifest, operation string) error {
+	for _, n := range saved.Nodes {
+		path := filepath.Join(s.Root, "guest-warnings", n.Name+".json")
+		if err := s.CheckPath(path); err != nil {
+			return err
+		}
+		if _, err := snapshot.Stat(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	for _, name := range []string{"time-sync.json", "time-last.json"} {
+		path := filepath.Join(s.Root, name)
+		st, err := snapshot.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if st.Length <= 1<<20 {
+			data, _, err := fsutil.ReadBoundedRegular(path, 1<<20)
+			if err != nil {
+				return err
+			}
+			var target any = &TimeRun{}
+			if name == "time-sync.json" {
+				target = &map[string]clockRecord{}
+			}
+			if json.Unmarshal(data, target) == nil {
+				continue
+			}
+		}
+		if operation == "" {
+			continue
+		}
+		backup := path + ".invalid-" + operation
+		if _, err := os.Lstat(backup); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("cannot preserve invalid time history at %s", backup)
+		}
+		if err := os.Rename(path, backup); err != nil {
+			return err
+		}
+		if err := fsutil.SyncDir(s.Root); err != nil {
+			return err
+		}
+	}
+	return nil
 }
