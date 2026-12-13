@@ -62,15 +62,16 @@ make check     # everything CI runs, before you push
 ```
 
 `make check` runs module verification, shell syntax checks, unit and race tests,
-`go vet`, Staticcheck, four-target dead-code intersection, errcheck,
-`govulncheck`, cross-compilation for all four supported targets, the
+`go vet`, Staticcheck, three-target dead-code intersection, errcheck,
+`govulncheck`, cross-compilation for the three CI targets, the
 image-pipeline boundary tests, installer tests, maintenance ownership, and the
 dependency-license inventory. It must
 pass before a pull request is ready.
 
-The Intel Mac CI job builds the CLI and hosts helper on `macos-15-intel`
-and checks that both executables start. Intel Mac coverage is limited to
-build and startup checks; the platform remains Tier 2.
+Run CI on Apple Silicon and Linux. The cross-checks cover `darwin/arm64`,
+`linux/amd64`, and `linux/arm64`. Keep `darwin/amd64` in `make cross`,
+release archives, and the Homebrew formula. Skip Intel Mac testing for
+both Barn and Homebrew releases.
 
 The toolchain is pinned in `packaging/toolchain.env` and CI asserts the exact
 versions, so install those versions locally:

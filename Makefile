@@ -48,7 +48,7 @@ staticcheck:
 	staticcheck ./...
 
 # The production-only diagnostic (`deadcode ./...`) and the enforced
-# four-target test-linked intersection below must remain completely empty.
+# three-target test-linked intersection below must remain completely empty.
 deadcode:
 	@set -eu; \
 	  temporary_parent=$$(cd "$${TMPDIR:-/tmp}" && pwd -P); \
@@ -60,14 +60,13 @@ deadcode:
 	    esac; \
 	  }; \
 	  trap cleanup EXIT; \
-	  for target in darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do \
+	  for target in darwin-arm64 linux-amd64 linux-arm64; do \
 	    goos=$${target%-*}; goarch=$${target#*-}; \
 	    GOOS=$${goos} GOARCH=$${goarch} deadcode -test ./... >"$${temporary}/$${target}.raw"; \
 	    LC_ALL=C sort "$${temporary}/$${target}.raw" >"$${temporary}/$${target}"; \
 	  done; \
-	  comm -12 "$${temporary}/darwin-arm64" "$${temporary}/darwin-amd64" >"$${temporary}/intersection-2"; \
-	  comm -12 "$${temporary}/intersection-2" "$${temporary}/linux-amd64" >"$${temporary}/intersection-3"; \
-	  comm -12 "$${temporary}/intersection-3" "$${temporary}/linux-arm64" >"$${temporary}/intersection"; \
+	  comm -12 "$${temporary}/darwin-arm64" "$${temporary}/linux-amd64" >"$${temporary}/intersection-2"; \
+	  comm -12 "$${temporary}/intersection-2" "$${temporary}/linux-arm64" >"$${temporary}/intersection"; \
 	  if test -s "$${temporary}/intersection"; then cat "$${temporary}/intersection"; exit 1; fi
 
 errcheck:
@@ -101,7 +100,6 @@ build-cross: cross
 
 cross-check:
 	GOOS=darwin GOARCH=arm64 go build ./...
-	GOOS=darwin GOARCH=amd64 go build ./...
 	GOOS=linux GOARCH=amd64 go build ./...
 	GOOS=linux GOARCH=arm64 go build ./...
 
