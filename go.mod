@@ -3,7 +3,6 @@ module github.com/pgsty/barn
 go 1.27.5
 
 require (
-	aead.dev/minisign v0.4.0
 	github.com/diskfs/go-diskfs v1.9.5
 	github.com/spf13/cobra v1.10.2
 	go.yaml.in/yaml/v4 v4.0.0

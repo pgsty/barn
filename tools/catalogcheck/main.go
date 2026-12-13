@@ -17,17 +17,9 @@ import (
 	"slices"
 	"time"
 
-	"aead.dev/minisign"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/webclient"
 )
-
-// These are the two public keys shipped in Barn 1.4.0. Only the release
-// checker uses them, after the running client's ML-DSA check has succeeded.
-var barn14Keys = []string{
-	"RWRnNohCIClIuE9mVPBzP0kn8cfo63nSJguTCsflMO73bjoFFkQOUGYf",
-	"RWRastIXKOiCMc1UxUx8h2/yT8VnKWtCJ2n13AbDclZtj8c0Hc2UYrXt",
-}
 
 type report struct {
 	Repository      string                `json:"repository"`
@@ -77,6 +69,12 @@ func checkRepository(ctx context.Context, client *http.Client, repository string
 		}
 	}()
 	manager := image.ManifestManager{DataRoot: root, Repository: repository, HTTPClient: client}
+	return checkCatalog(ctx, manager, verifyBytes)
+}
+
+func checkCatalog(ctx context.Context, manager image.ManifestManager, verifyBytes bool) (report, error) {
+	var result report
+	repository := manager.Repository
 	source, err := image.RepositoryCatalogSource(repository)
 	if err != nil {
 		return result, err
@@ -92,9 +90,6 @@ func checkRepository(ctx context.Context, client *http.Client, repository string
 	if err := checkIdentity(embedded, accepted); err != nil {
 		return result, err
 	}
-	if err := checkMinisign(ctx, client, source+".minisig", embedded, barn14Keys); err != nil {
-		return result, fmt.Errorf("catalog compatibility with Barn 1.4.0: %w", err)
-	}
 	catalog, _, err := manager.Current()
 	if err != nil {
 		return result, err
@@ -109,7 +104,7 @@ func checkRepository(ctx context.Context, client *http.Client, repository string
 		if err != nil {
 			return result, err
 		}
-		if err := checkArtifact(ctx, client, url, entry, verifyBytes); err != nil {
+		if err := checkArtifact(ctx, manager.HTTPClient, url, entry, verifyBytes); err != nil {
 			return result, fmt.Errorf("%s/%s: %w", entry.Alias, entry.Arch, err)
 		}
 		result.StableArtifacts++
@@ -133,38 +128,6 @@ func checkIdentity(embedded []byte, accepted image.ManifestState) error {
 			accepted.ActiveVersion, accepted.ActiveDigest, image.EmbeddedManifestVersion, digest)
 	}
 	return nil
-}
-
-func checkMinisign(ctx context.Context, client *http.Client, url string, catalog []byte, keys []string) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s returned HTTP %d", url, response.StatusCode)
-	}
-	signature, err := io.ReadAll(io.LimitReader(response.Body, image.MaxSignatureSize+1))
-	if err != nil {
-		return err
-	}
-	if len(signature) > image.MaxSignatureSize {
-		return fmt.Errorf("signature exceeds %d bytes", image.MaxSignatureSize)
-	}
-	for _, text := range keys {
-		var key minisign.PublicKey
-		if err := key.UnmarshalText([]byte(text)); err != nil {
-			return err
-		}
-		if minisign.Verify(key, catalog, signature) {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s does not verify against the catalog", url)
 }
 
 func checkArtifact(ctx context.Context, client *http.Client, url string, entry image.Entry, verifyBytes bool) error {

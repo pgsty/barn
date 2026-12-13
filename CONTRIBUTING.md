@@ -94,21 +94,21 @@ with one ML-DSA-87 key. Use OpenSSL 3.5 or later with ML-DSA support on the sign
 machine. The passphrase-free private PEM lives at `~/.config/barn/signing/official.pem`
 (file mode 0600, directory mode 0700). Keep a second copy on an encrypted offline
 volume. The CLI embeds the public PEM at `internal/image/official-key.pem`.
-The [maintainer key instructions](https://barn.pgsty.com/v1.5/docs/reference/repository-signing/#maintainer-key)
+The [maintainer key instructions](https://barn.pgsty.com/v1.7/docs/reference/repository-signing/#maintainer-key)
 cover initial generation, fingerprints, backup and restore.
 
-Generate the two catalog sidecars from the same bytes. `packaging/official-sign.sh`
-writes `catalog.json.sig` and verifies it against the public PEM. The legacy
-`tools/catalogsign` Make targets continue to produce `catalog.json.minisig`
-for installed 1.4 clients. The legacy tool reads its private key password from
-`CATALOGSIGN_PASSWORD`. `tools/catalogexport` exports the exact embedded bytes.
+Publish only `catalog.json.sig` with the official catalog.
+`packaging/official-sign.sh` signs the original bytes in the `barn/catalog/v1`
+context and verifies them against the public PEM. The 1.4 Minisign keys
+are retired. Remove stale `catalog.json.minisig` files from mirrors.
+`tools/catalogexport` exports the exact embedded bytes.
 
 `make catalog-check` (`tools/catalogcheck`) is the online pre-release gate.
-It activates each official mirror's signed catalog in a fresh temporary data
-root, compares it with the embedded catalog, and verifies the Barn 1.4.0
-Minisign sidecar against those same bytes. It also checks every stable
-artifact's HTTP availability and byte count. Formal native builds and
-the local/CI release paths run this before building release assets. Use
+It activates each official mirror's ML-DSA-87 signed catalog in a fresh
+temporary data root, compares its revision and bytes with the embedded
+catalog and checks the HTTP availability and size of every stable artifact.
+Formal native builds and the local and CI release paths run this gate
+before building release assets. Use
 `go run ./tools/catalogcheck -verify-bytes` to also stream and hash all stable
 artifacts from both mirrors without retaining downloads. If the catalog has
 changed, verify it first, then synchronize the embedded JSON, revision, date,
@@ -117,7 +117,7 @@ and repository source; never bypass the gate to ship removed image references.
 ```bash
 make catalog-export CATALOG_OUTPUT=./out/catalog.json
 ./packaging/official-sign.sh sign /absolute/catalog.json "$HOME/.config/barn/signing/official.pem"
-make catalog-sign CATALOG_KEY=/absolute/private/legacy.key CATALOG_FILE=/absolute/catalog.json
+./packaging/official-sign.sh verify /absolute/catalog.json
 ```
 
 For a CLI release, start with reviewed build output or a verified copy of the
@@ -139,7 +139,7 @@ Darwin arm64 archive before its SBOM/checksums are finalized. Formal releases
 require the signed, notarized payload. With no Apple signing secrets configured,
 the tag workflow skips automatic release creation; a partial set fails, and a
 complete set requires a successful Mac build. The local release path requires
-the same verified payload. See the [Mac release handbook](https://barn.pgsty.com/v1.5/docs/about/mac-release/).
+the same verified payload. See the [Mac release handbook](https://barn.pgsty.com/v1.7/docs/about/mac-release/).
 `make mac-native-test` covers the native components, and
 `tests/mac-release-test.py` exercises payload boundaries as part of
 `make install-test`.

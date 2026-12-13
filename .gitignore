@@ -4,7 +4,6 @@
 /barn.yml
 /barn
 /barn-hosts-helper
-/catalogsign
 /bin/
 /dist/
 /.goreleaser-*/

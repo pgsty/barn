@@ -229,7 +229,7 @@ func TestCachedSignatureReadFailuresAreClassifiedByCause(t *testing.T) {
 	}
 }
 
-func TestLegacyOfficialCacheUsesEmbeddedUntilPostQuantumSync(t *testing.T) {
+func TestLegacySidecarCannotMaskMissingSignatureOrResetHighWaterMark(t *testing.T) {
 	manager := ManifestManager{DataRoot: t.TempDir(), Keys: testManifestRoots(t)}
 	key := testKey(t, 1)
 	path := signedCatalog(t, t.TempDir(), EmbeddedManifestVersion+2, key, nil)
@@ -242,9 +242,9 @@ func TestLegacyOfficialCacheUsesEmbeddedUntilPostQuantumSync(t *testing.T) {
 	if err := os.Rename(newSidecar, legacy); err != nil {
 		t.Fatal(err)
 	}
-	cat, active, err := manager.Current()
-	if err != nil || cat.Version != EmbeddedManifestVersion || active.Active != "embedded" || active.HighestVersion != current.ActiveVersion {
-		t.Fatalf("1.x cached signature: %#v, %v", active, err)
+	_, _, err = manager.Current()
+	if class, reason, _ := failure.Classify(err); class != failure.Integrity || reason != "catalog_state" {
+		t.Fatalf("legacy sidecar masked missing ML-DSA signature: %v", err)
 	}
 	older := signedCatalog(t, t.TempDir(), current.ActiveVersion-1, key, nil)
 	if _, err := manager.Sync(context.Background(), older, false); err == nil {

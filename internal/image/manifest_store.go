@@ -305,16 +305,6 @@ func (m ManifestManager) Current() (Catalog, ManifestState, error) {
 	if state.KeyID != "" {
 		signaturePath := versionSignaturePath(manifestPath, state.KeyID)
 		signatureText, signatureErr := readLimitedFile(signaturePath, MaxSignatureSize)
-		if official && errors.Is(signatureErr, os.ErrNotExist) {
-			// A 1.4 cache may have only its historical Minisign sidecar. Use the
-			// compiled catalog offline and keep its recorded floor for the next sync.
-			legacy := strings.TrimSuffix(signaturePath, ".sig") + ".minisig"
-			if info, err := os.Lstat(legacy); err == nil && info.Mode().IsRegular() {
-				baseline, err := embeddedState()
-				baseline.HighestVersion = max(baseline.HighestVersion, state.HighestVersion)
-				return EmbeddedCatalog(), baseline, err
-			}
-		}
 		if errors.Is(signatureErr, os.ErrNotExist) {
 			// The state pointer names a signed catalog whose signature is gone.
 			// Other read failures are host errors, not verification failures.

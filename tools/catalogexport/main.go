@@ -1,5 +1,5 @@
 // Command catalogexport writes the exact embedded Barn image catalog for
-// repository staging. Signing remains a separate catalogsign operation.
+// repository staging. Sign the exported file with packaging/official-sign.sh.
 package main
 
 import (

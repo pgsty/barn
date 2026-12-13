@@ -2,15 +2,15 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
-	"aead.dev/minisign"
 	"github.com/pgsty/barn/internal/image"
 )
 
@@ -45,29 +45,64 @@ func TestRejectsStaleOrUnverifiedCatalog(t *testing.T) {
 	}
 }
 
-func TestBarn14SidecarMatchesTheSameCatalog(t *testing.T) {
-	public, private, err := minisign.GenerateKey(rand.Reader)
+func TestReleaseGateRequiresOnlyOfficialMLDSASidecar(t *testing.T) {
+	data, err := image.EmbeddedCatalogBytes()
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := []byte("catalog served to both clients")
-	signature := minisign.Sign(private, catalog)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/catalog.json.minisig" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write(signature)
-	}))
-	defer server.Close()
-	keys := []string{public.String()}
-	url := server.URL + "/catalog.json.minisig"
-	if err := checkMinisign(t.Context(), server.Client(), url, catalog, keys); err != nil {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if checkMinisign(t.Context(), server.Client(), url, []byte("another revision"), keys) == nil ||
-		checkMinisign(t.Context(), server.Client(), server.URL+"/missing", catalog, keys) == nil {
-		t.Fatal("accepted a stale or missing Barn 1.4.0 signature")
+	sig, err := key.Sign(nil, data, &mldsa.Options{Context: "barn/catalog/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes := make(map[string]int64)
+	for _, e := range image.EmbeddedCatalog().Entries() {
+		if slices.Contains(e.Channels, "stable") {
+			sizes["/"+e.File] = e.ArtifactSize
+		}
+	}
+	for _, scenario := range []string{"current", "missing", "tampered"} {
+		t.Run(scenario, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/catalog.json":
+					_, _ = w.Write(data)
+				case "/catalog.json.sig":
+					switch scenario {
+					case "current":
+						_, _ = w.Write(sig)
+					case "tampered":
+						_, _ = w.Write(sig[1:])
+					default:
+						http.NotFound(w, r)
+					}
+				default:
+					size, ok := sizes[r.URL.Path]
+					if scenario != "current" || !ok || r.Method != http.MethodHead {
+						t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+						http.NotFound(w, r)
+						return
+					}
+					w.Header().Set("Content-Length", fmt.Sprint(size))
+				}
+			}))
+			defer server.Close()
+			m := image.ManifestManager{DataRoot: t.TempDir(), Repository: server.URL,
+				HTTPClient: server.Client(), Keys: []*mldsa.PublicKey{key.PublicKey()}}
+			result, err := checkCatalog(t.Context(), m, false)
+			if scenario != "current" {
+				if err == nil {
+					t.Fatalf("accepted %s signature", scenario)
+				}
+				return
+			}
+			if err != nil || result.KeyID == "" || result.StableArtifacts != len(sizes) || result.Revision != image.EmbeddedManifestVersion {
+				t.Fatalf("signed catalog: %+v, %v", result, err)
+			}
+		})
 	}
 }
 

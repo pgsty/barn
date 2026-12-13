@@ -3,7 +3,7 @@
 	amd arm cross build-cross cross-check \
 	module-check shell-check maintenance-check test race vet staticcheck deadcode errcheck vuln check license-check \
 	image-pipeline-test image-pipeline-native-test install-test \
-	catalog-export catalog-keygen catalog-sign catalog-verify catalog-check \
+	catalog-export catalog-check \
 	release-check release-snapshot release-local release-publish gr-check gr-snapshot gr-local
 
 SNAPSHOT_DIST ?= .goreleaser-snapshot
@@ -128,21 +128,6 @@ catalog-export:
 # Online release gate; ordinary source tests remain independent of the mirrors.
 catalog-check:
 	go run ./tools/catalogcheck
-
-catalog-keygen:
-	@test -n "$(CATALOG_KEY_DIR)" || { echo "CATALOG_KEY_DIR is required" >&2; exit 2; }
-	@test -n "$(CATALOG_KEY_NAME)" || { echo "CATALOG_KEY_NAME is required" >&2; exit 2; }
-	go run ./tools/catalogsign generate "$(CATALOG_KEY_DIR)" "$(CATALOG_KEY_NAME)"
-
-catalog-sign:
-	@test -n "$(CATALOG_KEY)" || { echo "CATALOG_KEY is required" >&2; exit 2; }
-	@test -n "$(CATALOG_FILE)" || { echo "CATALOG_FILE is required" >&2; exit 2; }
-	go run ./tools/catalogsign sign "$(CATALOG_KEY)" "$(CATALOG_FILE)"
-
-catalog-verify:
-	@test -n "$(CATALOG_PUBLIC_KEY)" || { echo "CATALOG_PUBLIC_KEY is required" >&2; exit 2; }
-	@test -n "$(CATALOG_FILE)" || { echo "CATALOG_FILE is required" >&2; exit 2; }
-	go run ./tools/catalogsign verify "$(CATALOG_PUBLIC_KEY)" "$(CATALOG_FILE)"
 
 release-publish:
 	bash ./packaging/publish-release.sh "$(RELEASE_TAG)"
