@@ -20,10 +20,10 @@ func TestEmbeddedCatalogRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entry.SHA256 != "4aedce5f4298e73bc3dfc98e5a7e3b6aebf43c919cbbef16c39ec5c1d64c199a" || entry.ArtifactSize != 532938752 || entry.VirtualSize != 3221225472 || catalog.Version != EmbeddedManifestVersion || catalog.Defaults.Image != "d13" || entry.Channel != "stable" {
+	if entry.SHA256 != "d3a9e2069ba0910185b0a5e1156d344989cdcee339d14b05d8f8deb4eb165a2a" || entry.ArtifactSize != 544800768 || entry.VirtualSize != 3221225472 || catalog.Version != EmbeddedManifestVersion || catalog.Defaults.Image != "d13" || entry.Channel != "stable" {
 		t.Fatalf("entry/catalog = %#v %#v", entry, catalog)
 	}
-	if len(catalog.Images) != 9 || len(catalog.Entries()) != 39 {
+	if len(catalog.Images) != 9 || len(catalog.Entries()) != 43 {
 		t.Fatalf("embedded catalog matrix = %d images / %d entries", len(catalog.Images), len(catalog.Entries()))
 	}
 	for _, alias := range formalAliases {
@@ -32,10 +32,12 @@ func TestEmbeddedCatalogRoundTrip(t *testing.T) {
 		switch alias {
 		case "el7", "el8", "u24":
 			wantVersions = 1
-		case "d12", "u26":
+		case "u26":
 			wantVersions = 3
+		case "d12":
+			wantVersions = 4
 		case "d13":
-			wantVersions = 5
+			wantVersions = 6
 		}
 		if !ok || len(record.Versions) != wantVersions || record.Channels["stable"] == "" {
 			t.Errorf("catalog image %s = %#v", alias, record)

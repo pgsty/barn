@@ -1,6 +1,6 @@
 {
   "schema": 3,
-  "revision": 2026120902,
+  "revision": 2026121302,
   "defaults": {
     "image": "d13",
     "channel": "stable",
@@ -15,7 +15,7 @@
       ],
       "boot": "uefi",
       "channels": {
-        "stable": "20261130.2678.1"
+        "stable": "20261209.2687.1"
       },
       "versions": {
         "20261026.2643.1": {
@@ -86,6 +86,29 @@
               "provenance": "Barn official-image recipe v1 from https://cloud.debian.org/images/cloud/bookworm/20261130-2678/debian-12-generic-arm64-20261130-2678.qcow2 sha256:5f376bd3b62eef2e6a71bcad6fccfa1015fad17ce0bbb63d2461c25ded798bd9. Package lock sha256:f604b11aec09c227f774a998f9bb3e0068b97cf4ff069da19f5679c3b4021240. Recipe sha256:6ef2bc17959c70591f34e508c47947eeef6205d3b89cab6a6c59c4fcf74051c0. Recipe config sha256:f61667a85379efba97bf373cdcaefc6db4a88158b907c51f7051f24920ec70b0. Normalization script sha256:c47e3b4a73562f08d6480ff0f47ed2500fcb53c5b6b7b7a915bb5e1624919b95. Debian 12.15 with offline xfsprogs 6.1.0-1 and locked dependencies. Normalized dba:admin UID/GID 88 and instance credentials. Generated en_US.UTF-8 with C.UTF-8 as the default. Native HVF UEFI first boot and restart passed on 2026-12-03 with dual-NIC SSH, clean cloud-init, root expansion and persistent XFS data. Independent builds matched on inputs, tools and normalization markers."
             }
           }
+        },
+        "20261209.2687.1": {
+          "status": "supported",
+          "variants": {
+            "amd64": {
+              "file": "images/d12-20261209.2687.1-amd64.qcow2",
+              "sha256": "5e95e698598aec4cbba6b3791711a72b50d61b78a5438172141296bbcb45ab7f",
+              "format": "qcow2",
+              "artifact_size": 765198336,
+              "virtual_size": 3221225472,
+              "source_user": "dba",
+              "provenance": "Barn offline normalization recipe v1 profile d12 from https://cloud.debian.org/images/cloud/bookworm/20261209-2687/debian-12-generic-amd64-20261209-2687.qcow2 sha256:3ebd0e1856e8d80d3faf76209ea0ca41c75aa2b0d8f2ce2e7932ceb9c6df9788; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on KVM with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-12."
+            },
+            "arm64": {
+              "file": "images/d12-20261209.2687.1-arm64.qcow2",
+              "sha256": "162ae2fa40afa9d1232eb588f058fb3a65553b4c3ef4e59afeda8f9fe447a86e",
+              "format": "qcow2",
+              "artifact_size": 701956096,
+              "virtual_size": 3221225472,
+              "source_user": "dba",
+              "provenance": "Barn offline normalization recipe v1 profile d12 from https://cloud.debian.org/images/cloud/bookworm/20261209-2687/debian-12-generic-arm64-20261209-2687.qcow2 sha256:e7ad8ae7d1ffe9ea81cb84ca34cc94a469e532479521dee51ee8deb96de140da; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on HVF with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-12."
+            }
+          }
         }
       }
     },
@@ -97,7 +120,7 @@
       ],
       "boot": "uefi",
       "channels": {
-        "stable": "20261208.2686.1"
+        "stable": "20261209.2687.1"
       },
       "versions": {
         "20261103.2651.1": {
@@ -212,6 +235,29 @@
               "virtual_size": 3221225472,
               "source_user": "dba",
               "provenance": "Barn offline normalization recipe v1 profile d13 from https://cloud.debian.org/images/cloud/trixie/20261208-2686/debian-13-generic-arm64-20261208-2686.qcow2 sha256:16722b2ac6ffe45fcc6d8dbb9c012a5fa852260432870510f64ac9184f1e085d; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on HVF with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-09."
+            }
+          }
+        },
+        "20261209.2687.1": {
+          "status": "supported",
+          "variants": {
+            "amd64": {
+              "file": "images/d13-20261209.2687.1-amd64.qcow2",
+              "sha256": "2a2fdb123eb31a44047a16fcecfeb210ed598dc4381ba75f3dbadce25da4d5b7",
+              "format": "qcow2",
+              "artifact_size": 608698368,
+              "virtual_size": 3221225472,
+              "source_user": "dba",
+              "provenance": "Barn offline normalization recipe v1 profile d13 from https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-amd64-20261209-2687.qcow2 sha256:3db3aaee83a82db1f4988b7f486d3768318dd75af1a20af13a507196364b499e; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on KVM with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-12."
+            },
+            "arm64": {
+              "file": "images/d13-20261209.2687.1-arm64.qcow2",
+              "sha256": "d3a9e2069ba0910185b0a5e1156d344989cdcee339d14b05d8f8deb4eb165a2a",
+              "format": "qcow2",
+              "artifact_size": 544800768,
+              "virtual_size": 3221225472,
+              "source_user": "dba",
+              "provenance": "Barn offline normalization recipe v1 profile d13 from https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-arm64-20261209-2687.qcow2 sha256:3debe85f49f39ee713dffd3aa55cfd19080abd1d254a13a7601b6469c5592530; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on HVF with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-12."
             }
           }
         }
