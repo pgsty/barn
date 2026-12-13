@@ -1,6 +1,6 @@
 
 <h1 align="center">
-  <a href="https://barn.pgsty.com/v1.6/">
+  <a href="https://barn.pgsty.com/v1.7/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset=".github/barn-logo-dark.svg">
       <img src=".github/barn-logo.svg" alt="Barn" width="360">
@@ -14,18 +14,18 @@
 </p>
 
 <p align="center">
-  <a href="https://barn.pgsty.com/v1.6/">Website</a> ·
-  <a href="https://barn.pgsty.com/v1.6/docs/start/tutorial/">Quick Start</a> ·
-  <a href="https://barn.pgsty.com/v1.6/docs/">Documentation</a> ·
-  <a href="https://barn.pgsty.com/v1.6/blog/">Blog</a> ·
+  <a href="https://barn.pgsty.com/v1.7/">Website</a> ·
+  <a href="https://barn.pgsty.com/v1.7/docs/start/tutorial/">Quick Start</a> ·
+  <a href="https://barn.pgsty.com/v1.7/docs/">Documentation</a> ·
+  <a href="https://barn.pgsty.com/v1.7/blog/">Blog</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="SECURITY.md">Security</a> ·
-  <a href="https://barn.pgsty.com/v1.6/zh/">中文</a>
+  <a href="https://barn.pgsty.com/v1.7/zh/">中文</a>
 </p>
 
 <p align="center">
-  <a href="https://barn.pgsty.com/v1.6/"><img alt="Website" src="https://img.shields.io/badge/Website-barn.pgsty.com-A9573B"></a>
+  <a href="https://barn.pgsty.com/v1.7/"><img alt="Website" src="https://img.shields.io/badge/Website-barn.pgsty.com-A9573B"></a>
   <a href="https://github.com/pgsty/barn/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pgsty/barn/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/pgsty/barn/releases/latest"><img alt="Latest Barn release" src="https://img.shields.io/github/v/release/pgsty/barn?label=release&amp;color=AF8250"></a>
   <a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/pgsty/barn?logo=go"></a>
@@ -50,14 +50,9 @@ software emulation for a different guest architecture. Mac guests use Apple's
 Virtualization framework. Barn runs on your hardware and works independently
 of Pigsty.
 
-**Barn 1.6.0** adds `barn ps` to list Linux guests across the current
-user's Barn homes. Use `barn nuke --ask` to review which deployments and
-persistent disks a global cleanup would remove.
-[1.6.0 upgrade notes](.github/releases/1.6.0.md)
-
-The [1.7.0 preview](.github/releases/1.7.0.md) on `main` adds live disk
-snapshots, automatic guest clock checks and Linux storage accounting.
-The installers below still select the published stable version.
+**Barn 1.7.0** adds live Linux disk snapshots, automatic guest clock checks
+and disk usage reporting. Save a checkpoint before a risky change, then
+restore the original nodes in place. [1.7.0 upgrade notes](.github/releases/1.7.0.md)
 
 ## Install
 
@@ -83,9 +78,9 @@ barn version
 ```
 
 Add the PATH line to your shell configuration when using the download installer.
-Set `BARN_VERSION=1.6.0` to pin a version.
+Set `BARN_VERSION=1.7.0` to pin a version.
 DEB/RPM packages and manual archives are also available; see
-[installation](https://barn.pgsty.com/v1.6/docs/start/installation/) for requirements
+[installation](https://barn.pgsty.com/v1.7/docs/start/installation/) for requirements
 and upgrades.
 
 ## Start a Linux lab
@@ -187,7 +182,7 @@ barn resize meta
 ```
 
 Barn prepares the machines; installing Pigsty services is a separate step.
-Follow the [Linux quick start](https://barn.pgsty.com/v1.6/docs/start/tutorial/).
+Follow the [Linux quick start](https://barn.pgsty.com/v1.7/docs/start/tutorial/).
 
 ## Run a macOS VM
 
@@ -218,7 +213,7 @@ Apple allows two macOS VMs running at a time per Mac, including other tools.
 Mac commands keep their state under `~/.barn/mac` and do not read `barn.yml`.
 Linux `destroy` and `purge` leave Mac machines intact.
 
-See the [Mac guide](https://barn.pgsty.com/v1.6/docs/start/macos/) for native-component
+See the [Mac guide](https://barn.pgsty.com/v1.7/docs/start/macos/) for native-component
 installation, shared folders, desktop controls, and cleanup.
 
 ## Everyday Linux commands
@@ -237,9 +232,9 @@ installation, shared folders, desktop controls, and cleanup.
 | Review the lab before discarding it | `barn purge --ask` |
 | Inspect available images | `barn image list` |
 | Check or sync guest clocks | `barn time status` / `barn time sync` |
-| Review automatic clock checks (1.7) | `barn time auto status` |
-| Save and verify a node (1.7) | `barn snapshot save baseline meta` / `barn snapshot verify baseline` |
-| Inspect disk usage (1.7) | `barn df` / `barn df --details` |
+| Review automatic clock checks | `barn time auto status` |
+| Save and verify a node | `barn snapshot save baseline meta` / `barn snapshot verify baseline` |
+| Inspect disk usage | `barn df` / `barn df --details` |
 | Diagnose the host | `barn doctor` |
 
 Barn keeps one Linux deployment per user under `~/.barn`. Changing directories
@@ -247,7 +242,7 @@ does not create another lab. Removing a host from YAML does not delete its VM;
 destruction is explicit. Repeating `up` keeps healthy VMs running and retries
 unfinished setup. `--json` and `--yaml` provide structured output for scripts.
 
-With 1.7, `barn snapshot save baseline meta` keeps a running node online.
+`barn snapshot save baseline meta` keeps a running node online.
 Here `baseline` is a name you choose. Run `barn stop meta`, review
 `barn snapshot restore baseline --dry-run`, then run
 `barn snapshot restore baseline` and `barn start meta`. The snapshot
@@ -295,34 +290,34 @@ XFS filesystem only when the checker reports recognized corruption, including on
 a disk marked persistent. Partition tables, unsupported features, and unknown
 checker failures leave the data in place with a warning. Persistence controls
 retention across destroy/recreate, not backup or recovery of corrupt contents.
-See [storage and access](https://barn.pgsty.com/v1.6/docs/start/storage/).
+See [storage and access](https://barn.pgsty.com/v1.7/docs/start/storage/).
 
 ## Documentation and help
 
-- [Guides](https://barn.pgsty.com/v1.6/docs/start/) — installation, daily operations, images, automation, and troubleshooting.
-- [Command reference](https://barn.pgsty.com/v1.6/docs/reference/commands/) — every Linux and Mac command, its options, defaults, and examples.
-- [Reference](https://barn.pgsty.com/v1.6/docs/reference/) — configuration, output, image catalogs, and exit codes.
-- [Platforms and limits](https://barn.pgsty.com/v1.6/docs/about/status/) — host requirements and guest restrictions.
-- [1.6.0 release notes](.github/releases/1.6.0.md) — changes and upgrade instructions from 1.5.0.
-- [Design and validation history](https://barn.pgsty.com/v1.6/blog/design/) — design decisions, implementation boundaries, and dated acceptance records.
+- [Guides](https://barn.pgsty.com/v1.7/docs/start/) — installation, daily operations, images, automation, and troubleshooting.
+- [Command reference](https://barn.pgsty.com/v1.7/docs/reference/commands/) — every Linux and Mac command, its options, defaults, and examples.
+- [Reference](https://barn.pgsty.com/v1.7/docs/reference/) — configuration, output, image catalogs, and exit codes.
+- [Platforms and limits](https://barn.pgsty.com/v1.7/docs/about/status/) — host requirements and guest restrictions.
+- [1.7.0 release notes](.github/releases/1.7.0.md) — changes and upgrade instructions from 1.6.0.
+- [Design and validation history](https://barn.pgsty.com/v1.7/blog/design/) — design decisions, implementation boundaries, and dated acceptance records.
 - [Issues](https://github.com/pgsty/barn/issues) — bug reports and feature requests; use the [security policy](SECURITY.md) for vulnerabilities.
 
 Use `barn --help` or `barn <command> --help` for the options in your installed version.
 
 ## Use with an AI agent
 
-Barn publishes an [agent skill](https://barn.pgsty.com/v1.6/skill.md) that teaches
+Barn publishes an [agent skill](https://barn.pgsty.com/v1.7/skill.md) that teaches
 Claude Code, Codex, and other coding agents to create, use, and clean up Barn
 VMs. Paste this prompt into the agent and fill in the last line:
 
 ```text
-Use Barn to run virtual machines on this computer, following the Barn skill: https://barn.pgsty.com/v1.6/skill.md
-Check commands and configuration against the Barn docs (https://barn.pgsty.com/v1.6/docs/). Use Debian 13 (d13) unless I say otherwise.
+Use Barn to run virtual machines on this computer, following the Barn skill: https://barn.pgsty.com/v1.7/skill.md
+Check commands and configuration against the Barn docs (https://barn.pgsty.com/v1.7/docs/). Use Debian 13 (d13) unless I say otherwise.
 What I need: [purpose, nodes and sizes, OS and architecture, working directory, Pigsty or not, macOS VMs…]
 ```
 
 To load the skill in every session, see
-[Use Barn with an AI agent](https://barn.pgsty.com/v1.6/docs/start/agent/).
+[Use Barn with an AI agent](https://barn.pgsty.com/v1.7/docs/start/agent/).
 
 ## Contribute
 

@@ -4,6 +4,8 @@ Notable user-visible changes.
 
 ## Unreleased
 
+## 1.7.0 — 2026-12-13
+
 - Save named Linux disk snapshots while guests run or while they are stopped.
   Restore the original nodes in place after stopping them. Attached persistent
   disks require separate approval. Use `--dry-run` and `--expect-plan` to
@@ -33,6 +35,11 @@ Notable user-visible changes.
   committed VM identities and images. Stop destructive commands if the
   reviewed deployment changes before confirmation.
 - Preserve macOS VM slot and subnet reservations during recreation.
+- Refresh the Debian 12 and 13 images for amd64 and arm64. The embedded
+  catalog is revision `2026121302`. Existing deployments keep their pinned images.
+- Retire the Barn 1.4 Minisign keys. Official catalogs now ship only the
+  ML-DSA-87 signature in `catalog.json.sig`. Upgrade the CLI before running
+  `barn update` on a 1.4 installation.
 
 ## 1.6.0 — 2026-12-09
 

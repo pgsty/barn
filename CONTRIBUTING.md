@@ -22,7 +22,7 @@ deployment path should preserve these design choices:
 The independent `barn mac` command manages named macOS machines without
 reading the Linux inventory, and runs entirely as the invoking user: each
 machine's network lives inside its own runner process. Keep it that way; see
-[the Mac guide](https://barn.pgsty.com/v1.5/docs/start/macos/).
+[the Mac guide](https://barn.pgsty.com/v1.7/docs/start/macos/).
 
 Open an issue before a large change so we can agree on the shape first.
 
@@ -50,8 +50,8 @@ Continue independent work and state exactly which features remain unavailable.
 
 ## Development loop
 
-Use Go 1.27.5. To reproduce the version stamp on the `v1.5.0` checkout, run
-`BARN_VERSION=1.5.0 make build`. Unstamped development builds report
+Use Go 1.27.5. To reproduce the version stamp on the `v1.7.0` checkout, run
+`BARN_VERSION=1.7.0 make build`. Unstamped development builds report
 `dev`; formal release versions come from the Git tag.
 
 ```bash
@@ -260,7 +260,7 @@ one current format; do not introduce migration shims for development builds.
 Naming changes must preserve release notes, design rationale, and validation
 records. Update names in those documents and retain their original dates,
 versions, measurements, and limitations. Keep superseded designs accessible
-through the [documentation history](https://barn.pgsty.com/v1.5/docs/about/history/).
+through the [documentation history](https://barn.pgsty.com/v1.7/docs/about/history/).
 
 ## Release checklist
 
