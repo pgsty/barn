@@ -107,6 +107,17 @@ func writeBootOverlay(t *testing.T, path, base string) {
 	}
 }
 
+func writeStandaloneDisk(t *testing.T, path string, size int64) {
+	t.Helper()
+	header := make([]byte, 32)
+	copy(header, "QFI\xfb")
+	binary.BigEndian.PutUint32(header[4:], 3)
+	binary.BigEndian.PutUint64(header[24:], uint64(size))
+	if err := os.WriteFile(path, header, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func preparedStartFixture(t *testing.T) (startOptions, []state.NodeState) {
 	t.Helper()
 	deploymentValue, prepareConfig, outcomes := commitFixture(t, &fakePrivateDisks{})
@@ -123,6 +134,9 @@ func preparedStartFixture(t *testing.T) (startOptions, []state.NodeState) {
 	}
 	for _, node := range committed.Nodes {
 		writeBootOverlay(t, node.RootDisk, base)
+		for _, disk := range node.DataDisks {
+			writeStandaloneDisk(t, disk.Path, disk.Size)
+		}
 		if err := finalizePrepared(deploymentValue, node.Node); err != nil {
 			t.Fatal(err)
 		}
@@ -160,9 +174,7 @@ func TestStartRejectsReplacedHomeOrDisk(t *testing.T) {
 				if err := os.Rename(path, path+".old"); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
-					t.Fatal(err)
-				}
+				writeStandaloneDisk(t, path, prepared.DataDisks[0].Size)
 			case "marker":
 				if err := os.Remove(filepath.Join(root, ".barn-home-id")); err != nil {
 					t.Fatal(err)
@@ -208,6 +220,29 @@ func TestStartChecksActualOverlayBacking(t *testing.T) {
 	}
 	if _, err := l.PrepareStart(nodes[0]); err == nil || !strings.Contains(err.Error(), "read backing file") {
 		t.Fatalf("accepted a truncated qcow2 header: %v", err)
+	}
+}
+
+func TestStartChecksStandaloneDataDisk(t *testing.T) {
+	config, nodes := preparedStartFixture(t)
+	l := nativeLifecycle{Deployment: config.Deployment}
+	if _, err := l.PrepareStart(nodes[0]); err != nil {
+		t.Fatalf("rejected standalone data disk: %v", err)
+	}
+
+	data := nodes[0].DataDisks[0].Path
+	writeBootOverlay(t, data, filepath.Join(config.Deployment.Root, "foreign-base.qcow2"))
+	if _, err := l.PrepareStart(nodes[0]); err == nil || !strings.Contains(err.Error(), "data disk") {
+		t.Fatalf("accepted data disk with external backing: %v", err)
+	}
+
+	invalid := make([]byte, 32)
+	copy(invalid, "not qcow2")
+	if err := os.WriteFile(data, invalid, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.PrepareStart(nodes[0]); err == nil || !strings.Contains(err.Error(), "invalid qcow2 header") {
+		t.Fatalf("accepted invalid data disk header: %v", err)
 	}
 }
 

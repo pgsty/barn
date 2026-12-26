@@ -49,8 +49,16 @@ func nodeBasePath(root string, n state.NodeState, arch string) (string, error) {
 	return filepath.Join(root, "images", cache), nil
 }
 
-// Read only the bounded backing name, even while QEMU holds the image lock.
-// Never follow an unverified path from the qcow2 header.
+// Read a fixed qcow2 header without following a final-component symlink.
+func readQCOWFileHeader(path string, info os.FileInfo) (header [32]byte, err error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return header, err
+	}
+	defer func() { _ = f.Close() }()
+	return readQCOWHeader(f, info)
+}
+
 func rootBackingName(path string, info os.FileInfo) (string, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -71,6 +79,17 @@ func rootBackingName(path string, info os.FileInfo) (string, error) {
 		return "", err
 	}
 	return string(name), nil
+}
+
+func checkStandaloneDataDisk(path string, info os.FileInfo) error {
+	header, err := readQCOWFileHeader(path, info)
+	if err != nil {
+		return err
+	}
+	if binary.BigEndian.Uint64(header[8:16]) != 0 || binary.BigEndian.Uint32(header[16:20]) != 0 {
+		return errors.New("data disk has a backing file")
+	}
+	return nil
 }
 
 func inspectBootFiles(root string, node state.NodeState) (bootIdentity, error) {
@@ -108,11 +127,13 @@ func inspectBootFiles(root string, node state.NodeState) (bootIdentity, error) {
 		return id, err
 	}
 	paths := []string{files.RootDisk, base, files.Seed}
+	dataPaths := make(map[string]struct{}, len(files.DataDisks))
 	if files.NVRAM != "" {
 		paths = append(paths, files.NVRAM)
 	}
 	for _, d := range files.DataDisks {
 		paths = append(paths, d.Path)
+		dataPaths[d.Path] = struct{}{}
 	}
 	id.files = append(id.files, home)
 	for _, path := range paths {
@@ -122,6 +143,11 @@ func inspectBootFiles(root string, node state.NodeState) (bootIdentity, error) {
 		}
 		if !info.Mode().IsRegular() {
 			return id, fmt.Errorf("boot file is not a regular file: %s", path)
+		}
+		if _, ok := dataPaths[path]; ok {
+			if err := checkStandaloneDataDisk(path, info); err != nil {
+				return id, fmt.Errorf("check data disk %s: %w", path, err)
+			}
 		}
 		if path == files.RootDisk {
 			backing, err := rootBackingName(path, info)
