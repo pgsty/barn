@@ -1,8 +1,8 @@
 {
   "artifact_base_url": "https://repo.pigsty.cc/barn",
-  "manifest_version": 2026121301,
+  "manifest_version": 2026122601,
   "schema": 1,
-  "source_date_epoch": 1797120000,
+  "source_date_epoch": 1798243200,
   "targets": [
     {
       "arch": "amd64",
@@ -44,11 +44,11 @@
         "schema": 1
       },
       "profile": "d12",
-      "release": "20261209.2687.1",
-      "source_filename": "debian-12-generic-amd64-20261209-2687.qcow2",
-      "source_sha256": "3ebd0e1856e8d80d3faf76209ea0ca41c75aa2b0d8f2ce2e7932ceb9c6df9788",
-      "source_sha512": "8798aa4d5fcda63ffe818fd6bc3b8ee5d8837fe2a7346bebc3bf21fc7ee3935094417e649bb08a5678fb9303b30b2bf18d147da56c2447563f2a21471c5a6adf",
-      "source_uri": "https://cloud.debian.org/images/cloud/bookworm/20261209-2687/debian-12-generic-amd64-20261209-2687.qcow2"
+      "release": "20261217.2695.1",
+      "source_filename": "debian-12-generic-amd64-20261217-2695.qcow2",
+      "source_sha256": "15bdd6ea20281256d787a267b2c4e658a68018c571322e1fc69fc746933c8526",
+      "source_sha512": "f06282cbd7cff52406d93e1bf205ec41c0d841bbac9664fc32044b148bb96033fff736655b5dff045f887927c41973ba7a697198af8ed6a6bca4ff38872f9ef9",
+      "source_uri": "https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.qcow2"
     },
     {
       "arch": "arm64",
@@ -90,11 +90,11 @@
         "schema": 1
       },
       "profile": "d12",
-      "release": "20261209.2687.1",
-      "source_filename": "debian-12-generic-arm64-20261209-2687.qcow2",
-      "source_sha256": "e7ad8ae7d1ffe9ea81cb84ca34cc94a469e532479521dee51ee8deb96de140da",
-      "source_sha512": "8fb40c025a9684d3ab0176e14879f5943384550d10d008f6b6439c16a269109625ebfa26471de76ffef665361467dfac4de0ef79bb52357bd185e9c7006ed169",
-      "source_uri": "https://cloud.debian.org/images/cloud/bookworm/20261209-2687/debian-12-generic-arm64-20261209-2687.qcow2"
+      "release": "20261217.2695.1",
+      "source_filename": "debian-12-generic-arm64-20261217-2695.qcow2",
+      "source_sha256": "26c74b21de72af889b2654ab7bae30210f55f97836c0e6f3effe9d74598723d5",
+      "source_sha512": "b8b49b5b4aff738e0909652086de4d17c6f4018ea936e6ad415136a490315bf40a7b2e6b70dab81fc28f1dac462a88335d1334de02868a28ced292aa66308fa4",
+      "source_uri": "https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-arm64-20261217-2695.qcow2"
     },
     {
       "arch": "amd64",
@@ -136,11 +136,11 @@
         "schema": 1
       },
       "profile": "d13",
-      "release": "20261209.2687.1",
-      "source_filename": "debian-13-generic-amd64-20261209-2687.qcow2",
-      "source_sha256": "3db3aaee83a82db1f4988b7f486d3768318dd75af1a20af13a507196364b499e",
-      "source_sha512": "57c43b80ddfa1d097bbc97d4cade1b13e6804bbd292e529354a5abe492e43a4f9b215f38ec6229cd517621caa2970fba7905a3df5b7869de26faa42e5ad77795",
-      "source_uri": "https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-amd64-20261209-2687.qcow2"
+      "release": "20261217.2695.1",
+      "source_filename": "debian-13-generic-amd64-20261217-2695.qcow2",
+      "source_sha256": "92a8719093c4412930e76414d0a45cda31015dad9a655654a7b30e5aa59ac745",
+      "source_sha512": "9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96",
+      "source_uri": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2"
     },
     {
       "arch": "arm64",
@@ -182,11 +182,11 @@
         "schema": 1
       },
       "profile": "d13",
-      "release": "20261209.2687.1",
-      "source_filename": "debian-13-generic-arm64-20261209-2687.qcow2",
-      "source_sha256": "3debe85f49f39ee713dffd3aa55cfd19080abd1d254a13a7601b6469c5592530",
-      "source_sha512": "926d2b1d837b0ea2fbca66cebf07344f3510762e18f3d0a21c7688cc9992a6f099d0a4e5cd6ad28c8e0a45cc40f6849e5c9f46a61c392199ecade94a27bc92fc",
-      "source_uri": "https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-arm64-20261209-2687.qcow2"
+      "release": "20261217.2695.1",
+      "source_filename": "debian-13-generic-arm64-20261217-2695.qcow2",
+      "source_sha256": "0ed8a8ff784d9757c02a34b0208248996b4732fa3e63708c6a0f2bf17734f1eb",
+      "source_sha512": "659b0c994ed75fc74aeeb1b199b25c584caac2128726546343165e9b5bf5598f838cd6ed72c0a8114498722b796bb5cb3b39fce2a7c435f7f431b3ba03b10a9d",
+      "source_uri": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-arm64-20261217-2695.qcow2"
     },
     {
       "arch": "amd64",
