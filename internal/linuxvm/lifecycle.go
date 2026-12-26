@@ -180,7 +180,7 @@ func (m Manager) stop(ctx context.Context, rebootRoot string) (_ Status, returnE
 		return Status{}, err
 	}
 	if rebootRoot != "" && rebootRoot != deploymentValue.Root {
-		return Status{}, errors.New("Barn home changed before restart")
+		return Status{}, errors.New("selected home changed before restart")
 	}
 	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
 	if err != nil {

@@ -1113,6 +1113,20 @@ func TestDeploymentDiagnosticsRejectUnsupportedNetwork(t *testing.T) {
 	}
 }
 
+func TestBrokenHomeIsNotAnEmptyDeployment(t *testing.T) {
+	alias := filepath.Join(t.TempDir(), "storage")
+	if err := os.Symlink("missing-storage", alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BARN_HOME", filepath.Join(alias, "lab"))
+	for _, args := range [][]string{{"status"}, {"ssh-config"}, {"destroy", "--force"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != exitIntegrity || !strings.Contains(stderr.String(), "BARN_HOME") || !strings.Contains(stderr.String(), "missing-storage") {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
 func TestMissingDeploymentDiagnostics(t *testing.T) {
 	t.Setenv("BARN_HOME", t.TempDir())
 	const missingMessage = "no deployment state found"

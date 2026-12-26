@@ -215,6 +215,11 @@ func loadLifecycleConfig(command, configPath string, nodes []string, input vmInp
 
 func currentDeploymentResolved() (spec.Resolved, error) {
 	root, err := state.ResolveDataRoot()
+	if errors.Is(err, os.ErrNotExist) {
+		// Only a missing state.json means "no deployment". A broken
+		// home link must also prevent destroy from reporting success.
+		return spec.Resolved{}, fmt.Errorf("cannot resolve BARN_HOME: %v", err)
+	}
 	if err != nil {
 		return spec.Resolved{}, err
 	}

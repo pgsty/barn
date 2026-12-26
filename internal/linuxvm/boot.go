@@ -77,7 +77,7 @@ func inspectBootFiles(root string, node state.NodeState) (bootIdentity, error) {
 	var id bootIdentity
 	home, err := os.Lstat(root)
 	if err != nil || !home.IsDir() {
-		return id, fmt.Errorf("Barn home changed before start: %s", root)
+		return id, fmt.Errorf("selected home changed before start: %s", root)
 	}
 	id.homeID, err = platform.HomeID(root, false)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
