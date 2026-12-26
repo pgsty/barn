@@ -10,6 +10,16 @@ import (
 // UserPath interprets a user-selected path without requiring it to exist.
 // Inventory paths use the inventory's directory; CLI paths use the cwd.
 func UserPath(path, directory string) (string, error) {
+	return userPath(path, directory, true)
+}
+
+// InputPath requires directories traversed by ".." to exist. Otherwise a
+// misspelled input can silently select a different file in the parent.
+func InputPath(path, directory string) (string, error) {
+	return userPath(path, directory, false)
+}
+
+func userPath(path, directory string, allowMissing bool) (string, error) {
 	if path == "" || strings.ContainsAny(path, "\x00\r\n") {
 		return "", errors.New("path must be a non-empty single line")
 	}
@@ -39,7 +49,7 @@ func UserPath(path, directory string) (string, error) {
 	for part := range strings.SplitSeq(path, "/") {
 		if part == ".." {
 			info, err := os.Lstat(dir)
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err != nil && (!allowMissing || !errors.Is(err, os.ErrNotExist)) {
 				return "", err
 			}
 			if err == nil && !info.IsDir() {
@@ -62,25 +72,21 @@ func CanonicalPath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	probe := abs
-	missing := make([]string, 0)
-	for {
-		canonical, evalErr := filepath.EvalSymlinks(probe)
-		if evalErr == nil {
-			for index := len(missing) - 1; index >= 0; index-- {
-				canonical = filepath.Join(canonical, missing[index])
-			}
-			return canonical, nil
+	// Stop at the first existing entry, even a dangling symlink. Resolving
+	// it must succeed before we can append a genuinely missing suffix.
+	for probe := abs; ; probe = filepath.Dir(probe) {
+		_, err := os.Lstat(probe)
+		if errors.Is(err, os.ErrNotExist) && probe != "/" {
+			continue
 		}
-		if !errors.Is(evalErr, os.ErrNotExist) {
-			return "", evalErr
+		if err != nil {
+			return "", err
 		}
-		parent := filepath.Dir(probe)
-		if parent == probe {
-			return "", evalErr
+		canonical, err := filepath.EvalSymlinks(probe)
+		if err != nil {
+			return "", err
 		}
-		missing = append(missing, filepath.Base(probe))
-		probe = parent
+		return filepath.Join(canonical, abs[len(probe):]), nil
 	}
 }
 

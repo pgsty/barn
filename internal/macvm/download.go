@@ -117,7 +117,7 @@ func (i *Installer) Validate(expectedBuild, expectedVersion string, expectedSize
 // resolveRegularIPSW resolves a caller-supplied local IPSW path and rejects
 // non-regular files (devices, pipes, directories) and empty files.
 func resolveRegularIPSW(raw string) (string, int64, error) {
-	path, err := fsutil.UserPath(raw, "")
+	path, err := fsutil.InputPath(raw, "")
 	if err != nil {
 		return "", 0, err
 	}

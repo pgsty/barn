@@ -31,7 +31,7 @@ func ResolveExplicitDataRoot(raw string) (string, error) {
 		return "", errors.New("barn data root is empty")
 	}
 	home, _ := os.UserHomeDir()
-	root, err := fsutil.UserPath(raw, "")
+	root, err := fsutil.InputPath(raw, "")
 	if err != nil {
 		return "", err
 	}
@@ -67,8 +67,7 @@ func validateDataRoot(root, canonical, home string) (string, error) {
 	if canonical == "/" || canonical == fsutil.CanonicalOrClean(home) || canonical == fsutil.CanonicalOrClean(login) {
 		return "", fmt.Errorf("unsafe broad Barn data root: %s", root)
 	}
-	// CanonicalPath preserves a missing suffix for setup. A symlink left
-	// at the end of that path is dangling, not a new directory to create.
+	// A missing suffix can still be created during setup.
 	info, err := os.Lstat(canonical)
 	switch {
 	case errors.Is(err, os.ErrNotExist):

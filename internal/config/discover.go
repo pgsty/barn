@@ -79,7 +79,7 @@ func LoadPath(path string, options ...InventoryOptions) (File, error) {
 // A missing configuration returns ErrNoConfig.
 func Discover(cwd, explicit string, options ...InventoryOptions) (File, string, error) {
 	if explicit != "" {
-		absolute, err := fsutil.UserPath(explicit, cwd)
+		absolute, err := fsutil.InputPath(explicit, cwd)
 		if err != nil {
 			return File{}, "", err
 		}

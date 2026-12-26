@@ -41,6 +41,16 @@ func TestLinkedInventoryResolvesSharesBesideItsTarget(t *testing.T) {
 	}
 }
 
+func TestExplicitInventoryCannotSkipMissingDirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "barn.yml"), []byte("all: {hosts: {10.10.10.10: {}}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, path, err := Discover(root, "missing/../barn.yml"); err == nil {
+		t.Fatalf("unexpectedly selected %s", path)
+	}
+}
+
 func TestInventoryAndSharesFollowLinkBeforeParent(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

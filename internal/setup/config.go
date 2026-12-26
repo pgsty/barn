@@ -33,7 +33,7 @@ type Selection struct {
 
 // LoadFile expands a user inventory path, parses it, and resolves it.
 func LoadFile(path string, options ...config.InventoryOptions) (config.File, spec.Resolved, error) {
-	absolute, err := fsutil.UserPath(path, "")
+	absolute, err := fsutil.InputPath(path, "")
 	if err != nil {
 		return config.File{}, spec.Resolved{}, err
 	}
@@ -142,7 +142,7 @@ func ResolveSelection(profileName, filePath, cidr string, options config.Templat
 		return Selection{}, failure.New(failure.Usage, errors.New("--cidr cannot change the network of an existing inventory; edit its addresses instead"))
 	}
 	if filePath != "" {
-		absolute, err := fsutil.UserPath(filePath, "")
+		absolute, err := fsutil.InputPath(filePath, "")
 		if err != nil {
 			return Selection{}, err
 		}

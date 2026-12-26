@@ -77,6 +77,23 @@ func TestDataRootResolvesParentAliasBeforeAndAfterCreation(t *testing.T) {
 	}
 }
 
+func TestDataRootRequiresTraversableParents(t *testing.T) {
+	parent := t.TempDir()
+	alias := filepath.Join(parent, "storage")
+	if err := os.Symlink("missing", alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{filepath.Join(alias, "lab", "barn"), parent + "/missing/../lab"} {
+		t.Setenv("BARN_HOME", root)
+		if got, err := ResolveDataRoot(); !os.IsNotExist(err) {
+			t.Fatalf("BARN_HOME %s returned %q, %v", root, got, err)
+		}
+		if got, err := ResolveExplicitDataRoot(root); !os.IsNotExist(err) {
+			t.Fatalf("explicit root %s returned %q, %v", root, got, err)
+		}
+	}
+}
+
 func TestDataRootAcceptsUserPathSpellings(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

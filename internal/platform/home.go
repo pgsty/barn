@@ -40,7 +40,7 @@ func BarnHome() (root, canonical, home string, err error) {
 	} else {
 		home, _ = AccountHomeDir()
 	}
-	root, err = fsutil.UserPath(raw, "")
+	root, err = fsutil.InputPath(raw, "")
 	if err != nil {
 		return "", "", "", err
 	}
