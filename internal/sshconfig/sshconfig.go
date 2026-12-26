@@ -18,6 +18,7 @@ import (
 	"github.com/pgsty/barn/internal/lock"
 	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/openssh"
+	"github.com/pgsty/barn/internal/state"
 )
 
 const maxConfigBytes = 1 << 20
@@ -89,6 +90,7 @@ var (
 )
 
 const linuxRootPrefix = "# barn:root "
+const linuxIDPrefix = "# barn:home-id "
 
 // LinuxFragmentStatus reports read-only ownership metadata for a Linux SSH
 // configuration fragment without creating ~/.ssh.
@@ -141,7 +143,12 @@ func render(root string, entries []Entry) (string, error) {
 	}
 	header := linuxMarks.begin + "\n"
 	if root != "" {
+		id, err := state.HomeID(root, true)
+		if err != nil {
+			return "", err
+		}
 		header += linuxRootPrefix + root + "\n"
+		header += linuxIDPrefix + id + "\n"
 	}
 	return header + body + linuxMarks.end + "\n", nil
 }
@@ -398,7 +405,23 @@ var errForeignLinuxFragment = errors.New("the SSH fragment belongs to another Ba
 
 func linuxOwner(root string) func([]byte) error {
 	return func(data []byte) error {
-		if root == "" || linuxFragmentOwner(data) != root {
+		owner := linuxFragmentOwner(data)
+		if root == "" || owner == "" {
+			return errForeignLinuxFragment
+		}
+		if owner != root && !fsutil.SameDirectory(owner, root) {
+			return errForeignLinuxFragment
+		}
+		// A reused path is not proof of ownership. Leave legacy fragments
+		// untouched until the next explicit installation records a home ID.
+		id, err := state.HomeID(root, false)
+		if errors.Is(err, os.ErrNotExist) {
+			return errForeignLinuxFragment
+		}
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(data), "\n"+linuxIDPrefix+id+"\n") {
 			return errForeignLinuxFragment
 		}
 		return nil

@@ -98,6 +98,49 @@ func TestInstallThroughLinkedHomeAndSSHDirectory(t *testing.T) {
 	}
 }
 
+func TestLinuxFragmentOwnerAfterMovingHome(t *testing.T) {
+	t.Parallel()
+	home, root := t.TempDir(), t.TempDir()
+	entry := Entry{Name: "barn", Node: "meta", User: "dba", Host: "127.0.0.1", Port: 2222,
+		Identity: filepath.Join(root, "keys", "id_ed25519"), KnownHosts: filepath.Join(root, "keys", "known_hosts"), HostKeyAlias: "barn-fixture-meta"}
+	if _, err := InstallManyForRoot(home, root, []Entry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(root, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := RemoveForRoot(t.Context(), home, "barn", t.TempDir()); err != nil || result.Changed {
+		t.Fatalf("foreign home removed the fragment: %+v, %v", result, err)
+	}
+	other := t.TempDir()
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, root); err != nil {
+		t.Fatal(err)
+	}
+	entry.Node = "other"
+	if result, err := InstallLinux(t.Context(), home, other, []Entry{entry}, false); err != nil || result.Changed {
+		t.Fatalf("replacement refreshed another home's aliases: %+v, %v", result, err)
+	}
+	if result, err := RemoveForRoot(t.Context(), home, "barn", other); err != nil || result.Changed {
+		t.Fatalf("replacement removed another home's aliases: %+v, %v", result, err)
+	}
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := RemoveForRoot(t.Context(), home, "barn", target); err != nil || !result.Changed {
+		t.Fatalf("owner could not remove the fragment: %+v, %v", result, err)
+	}
+}
+
 func TestInstallAndRemoveRefuseUnownedFragment(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
@@ -341,7 +384,7 @@ func TestInspectLinuxFragmentReadsOwnerAndDoesNotCreateSSHDir(t *testing.T) {
 		t.Fatalf("InspectLinuxFragment created ~/.ssh: %v", err)
 	}
 
-	dataRoot := filepath.Join(t.TempDir(), "barn-lab")
+	dataRoot := t.TempDir()
 	entry := Entry{
 		Name: "barn", Node: "meta", Aliases: []string{"meta"},
 		User: "dba", Host: "127.0.0.1", Port: 2222,
@@ -364,5 +407,8 @@ func TestInspectLinuxFragmentReadsOwnerAndDoesNotCreateSSHDir(t *testing.T) {
 	status, err = InspectLinuxFragment(home, "barn")
 	if err != nil || !status.Installed || status.OwnerHome != dataRoot {
 		t.Fatalf("legacy InspectLinuxFragment = %#v, %v", status, err)
+	}
+	if result, err := RemoveForRoot(t.Context(), home, "barn", dataRoot); err != nil || result.Changed {
+		t.Fatalf("legacy fragment without an identity was removed: %+v, %v", result, err)
 	}
 }
