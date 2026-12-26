@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -98,40 +97,6 @@ func runRootResize(journal state.RootResize, actions rootResizeActions) error {
 	return actions.save(nil)
 }
 
-func validateRootInvocation(node state.NodeState, root, serial string) error {
-	if node.RootDisk != root {
-		return errors.New("root disk path does not match the managed node directory")
-	}
-	fileMatches, formatMatches, deviceMatches := false, false, false
-	args := node.Invocation.Args
-	for index := 0; index+1 < len(args); index++ {
-		if args[index] == "-blockdev" {
-			var entry struct {
-				Driver   string `json:"driver"`
-				Filename string `json:"filename"`
-				Name     string `json:"node-name"`
-				File     string `json:"file"`
-			}
-			if err := json.Unmarshal([]byte(args[index+1]), &entry); err != nil {
-				return err
-			}
-			if entry.Name == "root-file" {
-				fileMatches = entry.Driver == "file" && entry.Filename == root
-			}
-			if entry.Name == "root" {
-				formatMatches = entry.Driver == "qcow2" && entry.File == "root-file"
-			}
-		}
-		if args[index] == "-device" && args[index+1] == "virtio-blk-pci,drive=root,serial="+serial+",bootindex=1" {
-			deviceMatches = true
-		}
-	}
-	if !fileMatches || !formatMatches || !deviceMatches {
-		return errors.New("root disk path or serial does not match the recorded QEMU invocation")
-	}
-	return nil
-}
-
 func (m Manager) rootGuest(ctx context.Context, deployment deploymentInfo, node state.NodeState, user, mode string, target int64, expected state.RootFilesystem) (state.RootFilesystem, error) {
 	ssh, err := m.lookPath("ssh")
 	if err != nil {
@@ -167,6 +132,7 @@ func (m Manager) rootGuest(ctx context.Context, deployment deploymentInfo, node 
 type preparedRootResize struct {
 	applied   state.DeploymentState
 	journal   state.RootResize
+	boot      bootIdentity
 	backend   networkBackend
 	qemuImg   string
 	unchanged bool
@@ -193,19 +159,18 @@ func (m Manager) prepareRootResize(ctx context.Context, deployment deploymentInf
 	if node.Phase != state.Running && node.Phase != state.Stopped && node.Phase != state.Prepared {
 		return preparedRootResize{}, interruptedPhaseError(node)
 	}
-	nodeDir, err := deployment.NodeDir(node.Node)
-	if err != nil {
+	if _, err := rootDiskPath(deployment.Root, node); err != nil {
 		return preparedRootResize{}, err
 	}
-	serial, err := identity.DiskSerial(node.Node, "root")
-	if err != nil {
-		return preparedRootResize{}, err
-	}
-	if err := validateRootInvocation(node, filepath.Join(nodeDir, "root.qcow2"), serial); err != nil {
+	if err := validateNodeStorage(node); err != nil {
 		return preparedRootResize{}, err
 	}
 	if node.RootResize == nil && target.RootDisk == before.RootDisk {
 		return preparedRootResize{unchanged: true}, nil
+	}
+	boot, err := inspectBootFiles(deployment.Root, nextBoot(node))
+	if err != nil {
+		return preparedRootResize{}, err
 	}
 	if err := guardSnapshotNodes(deployment.Root, nodeNameSet([]string{node.Node})); err != nil {
 		return preparedRootResize{}, err
@@ -238,7 +203,7 @@ func (m Manager) prepareRootResize(ctx context.Context, deployment deploymentInf
 			return preparedRootResize{}, err
 		}
 	}
-	return preparedRootResize{applied: applied, journal: *node.RootResize, backend: backend, qemuImg: qemuImg}, nil
+	return preparedRootResize{applied: applied, journal: *node.RootResize, boot: boot, backend: backend, qemuImg: qemuImg}, nil
 }
 
 func (m Manager) buildRootResizeActions(ctx context.Context, deployment deploymentInfo, store state.Store, target spec.Node, prepared preparedRootResize) (rootResizeActions, func(*state.RootResize) error) {
@@ -293,8 +258,15 @@ func (m Manager) buildRootResizeActions(ctx context.Context, deployment deployme
 			if observation.Live || observation.Authority != "dead" || node.Process.PID != 0 {
 				return errors.New("root growth requires proven QEMU process death")
 			}
+			if err := prepared.boot.verify(deployment.Root, nextBoot(node)); err != nil {
+				return err
+			}
+			rootDisk, err := rootDiskPath(deployment.Root, node)
+			if err != nil {
+				return err
+			}
 			disks := disk.Manager{QEMUImg: prepared.qemuImg, Runner: m.runner()}
-			info, err := disks.Inspect(ctx, node.RootDisk)
+			info, err := disks.Inspect(ctx, rootDisk)
 			if err != nil {
 				return err
 			}
@@ -302,7 +274,7 @@ func (m Manager) buildRootResizeActions(ctx context.Context, deployment deployme
 				return errors.New("root image capacity is outside the recorded growth interval")
 			}
 			m.report("resize", "Growing stopped root image for "+node.Node)
-			_, _, err = disks.Grow(ctx, node.RootDisk, prepared.journal.Target, true)
+			_, _, err = disks.Grow(ctx, rootDisk, prepared.journal.Target, true)
 			return err
 		},
 		commit: func() error {

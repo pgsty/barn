@@ -16,7 +16,6 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/process"
-	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/runtimepath"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
@@ -41,6 +40,8 @@ type nativeLifecycle struct {
 	PrivateKey      string
 	KnownHosts      string
 	DarwinSocket    string
+	// Prepared serially, then read by parallel start workers.
+	boots map[string]bootIdentity
 }
 
 func (l nativeLifecycle) stageControlSSH(ctx context.Context, node state.NodeState) error {
@@ -73,10 +74,11 @@ func (l nativeLifecycle) stageControlSSH(ctx context.Context, node state.NodeSta
 	return nil
 }
 
-func (l nativeLifecycle) PrepareStart(node state.NodeState) (state.NodeState, error) {
-	if node.PendingInvocation.Binary != "" {
-		node.Invocation = node.PendingInvocation
-		node.PendingInvocation = qemu.Invocation{}
+func (l *nativeLifecycle) PrepareStart(node state.NodeState) (state.NodeState, error) {
+	node = nextBoot(node)
+	id, err := inspectBootFiles(l.Deployment.Root, node)
+	if err != nil {
+		return node, err
 	}
 	invocation, err := node.Invocation.WithoutNetworkROM().WithHostRTC()
 	if err != nil {
@@ -91,7 +93,14 @@ func (l nativeLifecycle) PrepareStart(node state.NodeState) (state.NodeState, er
 		return node, err
 	}
 	node.Invocation, err = bundle.BindInvocation(node.Invocation)
-	return node, errors.Join(err, bundle.Close())
+	if err := errors.Join(err, bundle.Close()); err != nil {
+		return node, err
+	}
+	if l.boots == nil {
+		l.boots = make(map[string]bootIdentity)
+	}
+	l.boots[node.Node] = id
+	return node, nil
 }
 
 func (l nativeLifecycle) privateNetworkFile() (*os.File, error) {
@@ -115,7 +124,7 @@ func (l nativeLifecycle) privateNetworkFile() (*os.File, error) {
 	return file, nil
 }
 
-func (l nativeLifecycle) Start(ctx context.Context, node state.NodeState) (_ process.Identity, returnErr error) {
+func (l *nativeLifecycle) Start(ctx context.Context, node state.NodeState) (_ process.Identity, returnErr error) {
 	bundle, err := openPrivateNodeShares(l.Deployment, l.Shares, node)
 	if err != nil {
 		return process.Identity{}, err
@@ -149,6 +158,9 @@ func (l nativeLifecycle) Start(ctx context.Context, node state.NodeState) (_ pro
 	}
 	extraFiles = append(extraFiles, shareFiles...)
 
+	if err := l.boots[node.Node].verify(l.Deployment.Root, node); err != nil {
+		return process.Identity{}, err
+	}
 	var identityValue process.Identity
 	if len(extraFiles) == 0 {
 		identityValue, err = l.VM.Start(ctx, node.Invocation, node.Runtime.QMP, node.Runtime.PIDFile, node.Node, node.VMUUID)

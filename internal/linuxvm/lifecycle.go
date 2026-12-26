@@ -132,7 +132,7 @@ func (m Manager) startExistingLocked(ctx context.Context, deploymentValue deploy
 	default:
 		m.report("guest-ready", fmt.Sprintf("Starting %d node(s) and waiting up to %s for guest readiness", starting, readyTimeout))
 	}
-	outcomes, err := startPrepared(ctx, startOptions{Deployment: deploymentValue, Lifecycle: lifecycle, Nodes: names, NodeAddresses: resolvedNodeAddresses(deploymentState.Resolved), Concurrency: m.concurrency(len(names)), ReadyTimeout: readyTimeout, NoWait: m.NoWait, Progress: m.Progress})
+	outcomes, err := startPrepared(ctx, startOptions{Deployment: deploymentValue, Lifecycle: &lifecycle, Nodes: names, NodeAddresses: resolvedNodeAddresses(deploymentState.Resolved), Concurrency: m.concurrency(len(names)), ReadyTimeout: readyTimeout, NoWait: m.NoWait, Progress: m.Progress})
 	if err != nil {
 		return Status{}, err
 	}
@@ -241,6 +241,9 @@ func (m Manager) Restart(ctx context.Context) (Status, error) {
 		return Status{}, selectionErr
 	}
 	if err := m.preflightShares(ctx, deploymentValue, store, deploymentState.Resolved, deploymentState.Resolved, selected); err != nil {
+		return Status{}, err
+	}
+	if err := preflightReboot(store, selected); err != nil {
 		return Status{}, err
 	}
 	if _, err := m.Stop(ctx); err != nil {

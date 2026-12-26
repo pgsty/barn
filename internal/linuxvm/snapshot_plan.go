@@ -10,14 +10,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/pgsty/barn/internal/disk"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/identity"
-	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/persistent"
 	"github.com/pgsty/barn/internal/process"
@@ -410,11 +408,10 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 		}
 		sort.Strings(fingerprints)
 		arch := invocationGuestArch(n.Invocation.Binary, n.Invocation.Args)
-		cache := image.CacheFile(n.Image.Alias, n.Image.Release, arch, n.Image.Digest)
-		if !filepath.IsLocal(cache) || strings.Contains(cache, "..") || arch == "" || !validImageDigest(n.Image.Digest) {
-			return p, errors.New("invalid base image identity")
+		base, err := nodeBasePath(s.Root, n, arch)
+		if err != nil {
+			return p, err
 		}
-		base := filepath.Join(s.Root, "images", cache)
 		node := snapshot.Node{Name: name, UUID: n.VMUUID, Created: n.CreatedAt, Generation: n.Generation, Spec: hash, Guest: n.GuestSpecHash, Keys: fingerprints, Control: def.Control, Arch: arch, Image: n.Image, Base: base, Shares: def.Shares, Mode: "offline"}
 		node.Compatibility, err = snapshotSpecHash(applied.Resolved, name)
 		if err != nil {

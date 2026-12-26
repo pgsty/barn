@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -15,6 +16,52 @@ import (
 
 func rootResizeFixture() state.RootResize {
 	return state.RootResize{Original: 8 * spec.GiB, Target: 10 * spec.GiB, Stage: "preflight", Guest: state.RootFilesystem{Serial: "serial", Partition: 1, Start: 1 << 20, UUID: "uuid", PartUUID: "part", Filesystem: "ext4", DiskBytes: 8 * spec.GiB, PartBytes: 8*spec.GiB - 2<<20, FSBytes: 8*spec.GiB - 2<<20}}
+}
+
+func TestRootResizeChecksMovedHomeAgainstRecordedInvocation(t *testing.T) {
+	m, store, resolved := snapshotFixture(t)
+	store.Root = moveHomeBehindSymlink(t, store.Root)
+	deployment := deploymentInfo{Root: store.Root}
+	target := resolved.Nodes[0]
+	result, err := m.prepareRootResize(t.Context(), deployment, store, target)
+	if err != nil || !result.unchanged {
+		t.Fatalf("unchanged root rejected: %v", err)
+	}
+	node, err := store.ReadNode(target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.RootDisk = node.Seed
+	if err := store.WriteNode(node); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.prepareRootResize(t.Context(), deployment, store, target); err == nil {
+		t.Fatal("accepted the wrong root disk")
+	}
+}
+
+func TestRootResizeRechecksDiskAfterStop(t *testing.T) {
+	config, nodes := preparedStartFixture(t)
+	store := state.Store{Root: config.Deployment.Root}
+	node := nodes[0]
+	boot, err := inspectBootFiles(store.Root, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions, _ := (Manager{}).buildRootResizeActions(t.Context(), config.Deployment, store, spec.Node{Name: node.Node}, preparedRootResize{boot: boot})
+	data, err := os.ReadFile(node.RootDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(node.RootDisk, node.RootDisk+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(node.RootDisk, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := actions.grow(); err == nil || !strings.Contains(err.Error(), "boot files changed") {
+		t.Fatalf("missed disk replacement between preflight and growth: %v", err)
+	}
 }
 
 func TestRootResizeRecoveryAtEveryBoundary(t *testing.T) {

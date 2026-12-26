@@ -63,23 +63,30 @@ func virtualDiskSize(dir *os.Root, path string, info os.FileInfo) (int64, error)
 		return 0, err
 	}
 	defer func() { _ = f.Close() }()
-	current, err := f.Stat()
+	header, err := readQCOWHeader(f, info)
 	if err != nil {
 		return 0, err
 	}
-	if !os.SameFile(info, current) || !current.Mode().IsRegular() {
-		return 0, errors.New("file changed during inspection")
+	return int64(binary.BigEndian.Uint64(header[24:32])), nil
+}
+
+func readQCOWHeader(f *os.File, info os.FileInfo) (header [32]byte, err error) {
+	current, err := f.Stat()
+	if err != nil {
+		return header, err
 	}
-	var header [32]byte
+	if !os.SameFile(info, current) || !current.Mode().IsRegular() {
+		return header, errors.New("file changed during inspection")
+	}
 	if _, err := io.ReadFull(f, header[:]); err != nil {
-		return 0, err
+		return header, err
 	}
 	version := binary.BigEndian.Uint32(header[4:8])
 	size := binary.BigEndian.Uint64(header[24:32])
 	if string(header[:4]) != "QFI\xfb" || (version != 2 && version != 3) || size == 0 || size > math.MaxInt64 {
-		return 0, errors.New("invalid qcow2 header")
+		return header, errors.New("invalid qcow2 header")
 	}
-	return int64(size), nil
+	return header, nil
 }
 
 // A retained disk can be reattached directly under disks/. Only its current

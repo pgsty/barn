@@ -2,6 +2,7 @@ package linuxvm
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/vm"
@@ -89,6 +91,21 @@ func TestStartPreparedNoWaitStopsAtVerifiedProcessStart(t *testing.T) {
 	}
 }
 
+// The boot preflight reads the qcow2 backing name without opening the base.
+func writeBootOverlay(t *testing.T, path, base string) {
+	t.Helper()
+	header := make([]byte, 104)
+	copy(header, "QFI\xfb")
+	binary.BigEndian.PutUint32(header[4:], 3)
+	binary.BigEndian.PutUint64(header[8:], uint64(len(header)))
+	binary.BigEndian.PutUint32(header[16:], uint32(len(base)))
+	binary.BigEndian.PutUint32(header[20:], 16)
+	binary.BigEndian.PutUint64(header[24:], 8<<30)
+	if err := os.WriteFile(path, append(header, base...), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func preparedStartFixture(t *testing.T) (startOptions, []state.NodeState) {
 	t.Helper()
 	deploymentValue, prepareConfig, outcomes := commitFixture(t, &fakePrivateDisks{})
@@ -96,7 +113,15 @@ func preparedStartFixture(t *testing.T) (startOptions, []state.NodeState) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	base := filepath.Join(deploymentValue.Root, "images", image.CacheFile("u24", "test", "arm64", ""))
+	if err := os.MkdirAll(filepath.Dir(base), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(base, []byte("fixture"), 0400); err != nil {
+		t.Fatal(err)
+	}
 	for _, node := range committed.Nodes {
+		writeBootOverlay(t, node.RootDisk, base)
 		if err := finalizePrepared(deploymentValue, node.Node); err != nil {
 			t.Fatal(err)
 		}
@@ -105,6 +130,165 @@ func preparedStartFixture(t *testing.T) (startOptions, []state.NodeState) {
 		Deployment: deploymentValue, Nodes: []string{"meta", "node-1"},
 		Concurrency: 2, ReadyTimeout: time.Second, SetupRuntime: func(string) error { return nil },
 	}, committed.Nodes
+}
+
+func TestStartRejectsReplacedHomeOrDisk(t *testing.T) {
+	for _, replace := range []string{"home", "disk", "marker"} {
+		t.Run(replace, func(t *testing.T) {
+			config, nodes := preparedStartFixture(t)
+			root := config.Deployment.Root
+			if _, err := state.HomeID(root, true); err != nil {
+				t.Fatal(err)
+			}
+			l := nativeLifecycle{Deployment: config.Deployment}
+			prepared, err := l.PrepareStart(nodes[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch replace {
+			case "home":
+				other, _ := preparedStartFixture(t)
+				if err := os.Rename(root, root+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(other.Deployment.Root, root); err != nil {
+					t.Fatal(err)
+				}
+			case "disk":
+				path := prepared.DataDisks[0].Path
+				if err := os.Rename(path, path+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "marker":
+				if err := os.Remove(filepath.Join(root, ".barn-home-id")); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := state.HomeID(root, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := l.Start(t.Context(), prepared); err == nil || !strings.Contains(err.Error(), "changed") {
+				t.Fatalf("missed replacement of %s: %v", replace, err)
+			}
+		})
+	}
+}
+
+func TestStartChecksActualOverlayBacking(t *testing.T) {
+	config, nodes := preparedStartFixture(t)
+	root := config.Deployment.Root
+	l := nativeLifecycle{Deployment: config.Deployment}
+	base := filepath.Join(root, "images", image.CacheFile("u24", "test", "arm64", ""))
+	if err := os.Rename(base, base+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(base+".old", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.PrepareStart(nodes[0]); err == nil {
+		t.Fatal("accepted a linked base")
+	}
+	if err := os.Rename(base+".old", base); err != nil {
+		t.Fatal(err)
+	}
+	writeBootOverlay(t, nodes[0].RootDisk, filepath.Join(root, "base.qcow2"))
+	if _, err := l.PrepareStart(nodes[0]); err == nil {
+		t.Fatal("accepted a foreign backing path in the root disk")
+	}
+	writeBootOverlay(t, nodes[0].RootDisk, strings.Repeat("a", 1024))
+	if _, err := l.PrepareStart(nodes[0]); err == nil || !strings.Contains(err.Error(), "invalid qcow2 backing name") {
+		t.Fatalf("unbounded qcow2 backing name: %v", err)
+	}
+	if err := os.Truncate(nodes[0].RootDisk, 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.PrepareStart(nodes[0]); err == nil || !strings.Contains(err.Error(), "read backing file") {
+		t.Fatalf("accepted a truncated qcow2 header: %v", err)
+	}
+}
+
+func TestRebootChecksNextBootBeforeStop(t *testing.T) {
+	for _, command := range []string{"restart", "reload"} {
+		t.Run(command, func(t *testing.T) {
+			config, nodes := preparedStartFixture(t)
+			t.Setenv("BARN_HOME", config.Deployment.Root)
+			store := state.Store{Root: config.Deployment.Root}
+			d, err := store.ReadDeployment()
+			if err != nil {
+				t.Fatal(err)
+			}
+			node := nodes[0]
+			// Reaching Stop would instead fail on the missing process ID.
+			node.Phase = state.Running
+			node.PendingInvocation = node.Invocation
+			node.PendingInvocation.Args = slices.Clone(node.Invocation.Args)
+			for i, arg := range node.PendingInvocation.Args {
+				node.PendingInvocation.Args[i] = strings.ReplaceAll(arg, node.RootDisk, nodes[1].RootDisk)
+			}
+			if err := store.WriteNode(node); err != nil {
+				t.Fatal(err)
+			}
+			m := privateShareCapabilityManager(t, config, &rejectingPrivateShareRunner{})
+			if command == "reload" {
+				_, err = m.Reload(t.Context(), d.Resolved)
+			} else {
+				_, err = m.Restart(t.Context())
+			}
+			if err == nil || !strings.Contains(err.Error(), "disk attachments") {
+				t.Fatalf("missed bad next-boot disk before stop: %v", err)
+			}
+		})
+	}
+}
+
+func TestStartChecksMovedHomeBeforeLaunching(t *testing.T) {
+	config, nodes := preparedStartFixture(t)
+	other, _ := preparedStartFixture(t)
+	old := config.Deployment.Root
+	l := nativeLifecycle{Deployment: deploymentInfo{Root: moveHomeBehindSymlink(t, old)}}
+	prepared, err := l.PrepareStart(nodes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other.Deployment.Root, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.PrepareStart(nodes[0]); err == nil {
+		t.Fatal("accepted another deployment's disks")
+	}
+	if _, err := l.Start(t.Context(), prepared); err == nil || !strings.Contains(err.Error(), "root.qcow2") {
+		t.Fatalf("missed home change between preparation and launch: %v", err)
+	}
+}
+
+func TestStartRejectsLinkedDiskAndForeignPendingInvocation(t *testing.T) {
+	config, nodes := preparedStartFixture(t)
+	l := nativeLifecycle{Deployment: config.Deployment}
+	node := nodes[0]
+	node.PendingInvocation = node.Invocation
+	node.PendingInvocation.Args = slices.Clone(node.Invocation.Args)
+	for i, arg := range node.PendingInvocation.Args {
+		node.PendingInvocation.Args[i] = strings.ReplaceAll(arg, node.RootDisk, nodes[1].RootDisk)
+	}
+	if _, err := l.PrepareStart(node); err == nil || !strings.Contains(err.Error(), "disk attachments") {
+		t.Fatalf("wrong next boot disk: %v", err)
+	}
+	disk := node.DataDisks[0].Path
+	if err := os.Rename(disk, disk+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(disk+".moved", disk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.PrepareStart(nodes[0]); err == nil {
+		t.Fatal("accepted a symlink below the node directory")
+	}
 }
 
 func TestStartPreparedParallelSuccess(t *testing.T) {

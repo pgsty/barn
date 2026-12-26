@@ -91,6 +91,9 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 		}
 	}
 	if len(stopper.Nodes) != 0 {
+		if err := preflightReboot(store, stopper.Nodes); err != nil {
+			return Status{}, err
+		}
 		if _, err := stopper.Stop(ctx); err != nil {
 			return Status{}, err
 		}
@@ -365,7 +368,7 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 	if len(createNodes) != 0 {
 		startNodes = append([]string(nil), createNodes...)
 	}
-	controller := vmController{Deployment: deploymentValue, Prepare: prepare, Lifecycle: lifecycle, Concurrency: m.concurrency(len(resolved.Nodes)), ReadyTimeout: readyTimeout, NoWait: m.NoWait, CreateNodes: createNodes, StartNodes: startNodes, Version: m.BarnVersion, Progress: m.Progress}
+	controller := vmController{Deployment: deploymentValue, Prepare: prepare, Lifecycle: &lifecycle, Concurrency: m.concurrency(len(resolved.Nodes)), ReadyTimeout: readyTimeout, NoWait: m.NoWait, CreateNodes: createNodes, StartNodes: startNodes, Version: m.BarnVersion, Progress: m.Progress}
 	createResult, err := controller.CreateAndStart(ctx)
 	if err != nil && m.RollbackFailed {
 		err = rollbackCreateFailure(deploymentValue, createResult, err)
