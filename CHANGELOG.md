@@ -8,7 +8,7 @@ Notable user-visible changes.
   then reuse recorded disk paths and snapshots and resume interrupted
   Linux preparation or Mac VM recreation. Cleanup preserves the home link.
 - Check Linux boot disks and the root image's backing path before stopping
-  nodes for restart, reload or root growth. Recheck file identities before
+  nodes for restart, reload or offline resize. Recheck file identities before
   launching QEMU or growing a disk.
 - Keep clock exceptions with the registered home when it moves. Automatic
   SSH alias updates and removal require a matching home ID. Reinstall

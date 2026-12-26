@@ -91,13 +91,11 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 		}
 	}
 	if len(stopper.Nodes) != 0 {
-		if err := preflightReboot(store, stopper.Nodes); err != nil {
-			return Status{}, err
-		}
-		if _, err := stopper.Stop(ctx); err != nil {
+		if _, err := stopper.stop(ctx, deploymentValue.Root); err != nil {
 			return Status{}, err
 		}
 	}
+	m.DataRoot = deploymentValue.Root
 	return m.upWithBackend(ctx, requested, &boot.Backend)
 }
 

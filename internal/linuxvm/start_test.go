@@ -212,7 +212,7 @@ func TestStartChecksActualOverlayBacking(t *testing.T) {
 }
 
 func TestRebootChecksNextBootBeforeStop(t *testing.T) {
-	for _, command := range []string{"restart", "reload"} {
+	for _, command := range []string{"restart", "reload", "resize"} {
 		t.Run(command, func(t *testing.T) {
 			config, nodes := preparedStartFixture(t)
 			t.Setenv("BARN_HOME", config.Deployment.Root)
@@ -233,13 +233,57 @@ func TestRebootChecksNextBootBeforeStop(t *testing.T) {
 				t.Fatal(err)
 			}
 			m := privateShareCapabilityManager(t, config, &rejectingPrivateShareRunner{})
+			switch command {
+			case "resize":
+				desired := d.Resolved.Nodes[0]
+				desired.CPUs++
+				_, err = m.resizeOffline(t.Context(), desired)
+			case "reload":
+				_, err = m.Reload(t.Context(), d.Resolved)
+			default:
+				_, err = m.Restart(t.Context())
+			}
+			if err == nil || !strings.Contains(err.Error(), "disk attachments") {
+				t.Fatalf("missed bad next-boot disk before stop: %v", err)
+			}
+		})
+	}
+}
+
+func TestRebootCannotStopAnotherHomeAfterPreflight(t *testing.T) {
+	for _, command := range []string{"restart", "reload"} {
+		t.Run(command, func(t *testing.T) {
+			config, _ := preparedStartFixture(t)
+			alias, other := filepath.Join(t.TempDir(), "current"), t.TempDir()
+			if err := os.Symlink(config.Deployment.Root, alias); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("BARN_HOME", alias)
+			d, err := (state.Store{Root: config.Deployment.Root}).ReadDeployment()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := privateShareCapabilityManager(t, config, &rejectingPrivateShareRunner{})
+			profile := m.nativeProfileFn
+			m.nativeProfileFn = func() (platform.Profile, error) {
+				if err := os.Remove(alias); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(other, alias); err != nil {
+					t.Fatal(err)
+				}
+				return profile()
+			}
 			if command == "reload" {
 				_, err = m.Reload(t.Context(), d.Resolved)
 			} else {
 				_, err = m.Restart(t.Context())
 			}
-			if err == nil || !strings.Contains(err.Error(), "disk attachments") {
-				t.Fatalf("missed bad next-boot disk before stop: %v", err)
+			if _, statErr := os.Lstat(deploymentLockPath(other)); !os.IsNotExist(statErr) {
+				t.Fatalf("attempted to stop the replacement deployment: %v", err)
+			}
+			if err == nil || !strings.Contains(err.Error(), "home changed") {
+				t.Fatalf("home change was not reported: %v", err)
 			}
 		})
 	}

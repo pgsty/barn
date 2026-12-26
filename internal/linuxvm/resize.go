@@ -494,17 +494,18 @@ func (m Manager) resizeOffline(ctx context.Context, desired spec.Node) (string, 
 		if !exists || node.RootResize != nil || definition.RootDisk != desired.RootDisk {
 			return errors.New("root size changed before CPU/memory resize; retry the command")
 		}
-		base := node.Invocation
-		if node.PendingInvocation.Binary != "" {
-			base = node.PendingInvocation
-		}
-		next, err := qemu.ConfigureResources(base, desired.CPUs, desired.Memory)
+		boot := nextBoot(node)
+		next, err := qemu.ConfigureResources(boot.Invocation, desired.CPUs, desired.Memory)
 		if err != nil {
 			return err
 		}
 		wasRunning = node.Phase == state.Running
 		if wasRunning {
-			if err := m.checkBootDevices(ctx, base.Binary, len(definition.Shares) > 0); err != nil {
+			boot.Invocation = next
+			if _, err := inspectBootFiles(deploymentValue.Root, boot); err != nil {
+				return err
+			}
+			if err := m.checkBootDevices(ctx, next.Binary, len(definition.Shares) > 0); err != nil {
 				return err
 			}
 			stopper := m
@@ -550,6 +551,7 @@ func (m Manager) Resize(ctx context.Context, requested spec.Resolved) (Status, e
 	if err != nil {
 		return Status{}, err
 	}
+	m.DataRoot = deploymentValue.Root
 	current, err := (state.Store{Root: deploymentValue.Root}).ReadDeployment()
 	if err != nil {
 		return Status{}, errors.New("the deployment has no valid state")

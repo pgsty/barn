@@ -169,10 +169,18 @@ func (m Manager) Start(ctx context.Context) (Status, error) {
 	return m.startExisting(ctx, deploymentValue, deploymentState, profile)
 }
 
-func (m Manager) Stop(ctx context.Context) (_ Status, returnErr error) {
+func (m Manager) Stop(ctx context.Context) (Status, error) {
+	return m.stop(ctx, "")
+}
+
+// Restart and reload pass the home and exact node selection they preflighted.
+func (m Manager) stop(ctx context.Context, rebootRoot string) (_ Status, returnErr error) {
 	deploymentValue, err := m.openDeployment(false)
 	if err != nil {
 		return Status{}, err
+	}
+	if rebootRoot != "" && rebootRoot != deploymentValue.Root {
+		return Status{}, errors.New("Barn home changed before restart")
 	}
 	deploymentLock, err := acquireDeploymentLock(ctx, deploymentValue.Root, false, m.Progress)
 	if err != nil {
@@ -181,6 +189,11 @@ func (m Manager) Stop(ctx context.Context) (_ Status, returnErr error) {
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment stop lock")
 	}()
+	if rebootRoot != "" {
+		if err := preflightReboot(state.Store{Root: rebootRoot}, m.Nodes); err != nil {
+			return Status{}, err
+		}
+	}
 	return m.stopLocked(ctx, deploymentValue)
 }
 
@@ -243,10 +256,8 @@ func (m Manager) Restart(ctx context.Context) (Status, error) {
 	if err := m.preflightShares(ctx, deploymentValue, store, deploymentState.Resolved, deploymentState.Resolved, selected); err != nil {
 		return Status{}, err
 	}
-	if err := preflightReboot(store, selected); err != nil {
-		return Status{}, err
-	}
-	if _, err := m.Stop(ctx); err != nil {
+	m.Nodes = selected
+	if _, err := m.stop(ctx, deploymentValue.Root); err != nil {
 		return Status{}, err
 	}
 	return m.startExistingWithBackend(ctx, deploymentValue, deploymentState, profile, &backend)
