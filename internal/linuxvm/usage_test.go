@@ -90,20 +90,25 @@ func TestDiskUsageRecognizesReattachedPersistentDisk(t *testing.T) {
 	if err := store.WriteNode(node); err != nil {
 		t.Fatal(err)
 	}
-	got, err := InspectDiskUsage(t.Context(), store.Root, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, item := range got.Details {
-		if filepath.Join(store.Root, item.Path) == d.Path {
-			found = true
-			if item.Category != "data" || item.VirtualBytes != d.Size {
-				t.Fatalf("wrong classification: %+v", item)
+	check := func(root string) {
+		t.Helper()
+		got, err := InspectDiskUsage(t.Context(), root, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, item := range got.Details {
+			if filepath.Join(store.Root, item.Path) == d.Path {
+				found = true
+				if item.Category != "data" || item.VirtualBytes != d.Size {
+					t.Fatalf("wrong classification: %+v", item)
+				}
 			}
 		}
+		if !found || len(got.Warnings) == 0 {
+			t.Fatalf("missing attached disk or missing diagnostic for invalid fixture qcow2: %+v", got)
+		}
 	}
-	if !found || len(got.Warnings) == 0 {
-		t.Fatalf("missing attached disk or missing diagnostic for invalid fixture qcow2: %+v", got)
-	}
+	check(store.Root)
+	check(moveHomeBehindSymlink(t, store.Root))
 }

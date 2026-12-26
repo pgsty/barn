@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -15,8 +16,12 @@ import (
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/disk"
 	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
+	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/naming"
+	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/snapshot"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/sshconfig"
@@ -35,6 +40,90 @@ func (d deploymentInfo) NodeDir(name string) (string, error) {
 
 func (d deploymentInfo) EnsureNodeDir(name string) (string, error) {
 	return state.Store{Root: d.Root}.EnsureNodeDir(name)
+}
+
+// Only the home may be an alias. A mismatched record must never select
+// a file in a different deployment, even when both have the same node names.
+func checkHomeFile(root, recorded, expected string) error {
+	if !sameHomeFile(root, recorded, expected) {
+		return fmt.Errorf("recorded path %s no longer matches %s in this Barn home", recorded, expected)
+	}
+	return fsutil.CheckManagedPath(root, expected)
+}
+
+func rootDiskPath(root string, node state.NodeState) (string, error) {
+	path := filepath.Join(root, "nodes", node.Node, "root.qcow2")
+	return path, checkHomeFile(root, node.RootDisk, path)
+}
+
+// Return paths for filesystem access without changing the recorded QEMU argv.
+func nodeFilesAtRoot(root string, node state.NodeState) (state.NodeState, error) {
+	var err error
+	node.RootDisk, err = rootDiskPath(root, node)
+	if err != nil {
+		return state.NodeState{}, err
+	}
+	dir := filepath.Dir(node.RootDisk)
+	seed := filepath.Join(dir, "seed.iso")
+	if err := checkHomeFile(root, node.Seed, seed); err != nil {
+		return state.NodeState{}, err
+	}
+	node.Seed = seed
+	if node.NVRAM != "" {
+		nvram := filepath.Join(dir, "nvram.fd")
+		if err := checkHomeFile(root, node.NVRAM, nvram); err != nil {
+			return state.NodeState{}, err
+		}
+		node.NVRAM = nvram
+	}
+	node.DataDisks = slices.Clone(node.DataDisks)
+	for i := range node.DataDisks {
+		disk := &node.DataDisks[i]
+		if !naming.ValidDiskName(disk.Name) || disk.Name == "root" {
+			return state.NodeState{}, fmt.Errorf("invalid data disk name %q", disk.Name)
+		}
+		path := filepath.Join(dir, disk.Name+".qcow2")
+		if disk.Persistent && !sameHomeFile(root, disk.Path, path) {
+			path = filepath.Join(root, "disks", node.Node, disk.Name, "disk.qcow2")
+		}
+		if err := checkHomeFile(root, disk.Path, path); err != nil {
+			return state.NodeState{}, err
+		}
+		disk.Path = path
+	}
+	return node, nil
+}
+
+// Validate against the original recorded names, including for a moved home.
+func validateNodeStorage(node state.NodeState) error {
+	serial, err := identity.DiskSerial(node.Node, "root")
+	if err != nil {
+		return err
+	}
+	root := qemu.Disk{Path: node.RootDisk, Serial: serial}
+	data := make([]qemu.Disk, len(node.DataDisks))
+	for i, disk := range node.DataDisks {
+		data[i] = qemu.Disk{Path: disk.Path, Serial: disk.Serial}
+	}
+	if err := node.Invocation.ValidateStorage(root, data, node.Seed, node.NVRAM); err != nil {
+		return err
+	}
+	if node.PendingInvocation.Binary != "" {
+		if err := node.PendingInvocation.ValidateStorage(root, data, node.Seed, node.NVRAM); err != nil {
+			return fmt.Errorf("next boot: %w", err)
+		}
+	}
+	return nil
+}
+
+// sameHomeFile compares a recorded name with a path built from the current
+// home. Only the home itself may be reached through a directory alias.
+func sameHomeFile(root, recorded, expected string) bool {
+	if recorded == expected {
+		return true
+	}
+	relative, err := filepath.Rel(root, expected)
+	return err == nil && filepath.IsLocal(relative) && fsutil.RebaseRootAlias(root, recorded, relative) == expected
 }
 
 // openDeploymentForRoot resolves an explicit or environment-configured
@@ -453,11 +542,15 @@ func CheckImageCacheInUse(dataRoot string) image.CacheReferenceCheck {
 			if recorded.Image.Digest == entry.SHA256 || recorded.Image.Alias == entry.Alias && recorded.Image.Release == entry.Release {
 				return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", name)
 			}
-			base, err := inspect(ctx, recorded.RootDisk)
+			path, err := rootDiskPath(dataRoot, recorded)
+			if err != nil {
+				return err
+			}
+			base, err := inspect(ctx, path)
 			if err != nil {
 				return fmt.Errorf("cannot establish backing file for node %s: %w", name, err)
 			}
-			if base.FullBackingFilename == cachePath {
+			if sameHomeFile(dataRoot, base.FullBackingFilename, cachePath) {
 				return fmt.Errorf("cached image is still referenced by node %s; its backing file was preserved", name)
 			}
 		}

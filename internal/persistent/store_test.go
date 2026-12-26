@@ -192,6 +192,57 @@ func TestSourcePermissionCompatibilityRejectsWritableOrLinkedDisks(t *testing.T)
 	}
 }
 
+func TestPendingPreserveAfterMovingHome(t *testing.T) {
+	for _, stage := range []string{"source", "moved", "published"} {
+		t.Run(stage, func(t *testing.T) {
+			root, id, source := persistentFixture(t)
+			record, err := Preserve(root, id, source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Dir(record.Path)
+			data, err := pendingMarkerData(pendingRecord{Schema: Schema, Record: record, Source: source})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, pendingName), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if stage != "published" {
+				if err := os.Remove(filepath.Join(dir, markerName)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stage == "source" {
+				if err := os.Rename(record.Path, source); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := filepath.Join(t.TempDir(), "moved")
+			if err := os.Rename(root, target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, root); err != nil {
+				t.Fatal(err)
+			}
+			records, err := Inventory(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stage == "source" {
+				if data, err := os.ReadFile(source); err != nil || string(data) != "retained-data" || len(records) != 0 {
+					t.Fatalf("original disk changed: %q, %v, %+v", data, err, records)
+				}
+			} else if len(records) != 1 || records[0].Path != filepath.Join(target, rootName, id.Node, id.Name, diskFileName) {
+				t.Fatalf("recovered disks: %+v", records)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, pendingName)); !os.IsNotExist(err) {
+				t.Fatalf("pending marker remained: %v", err)
+			}
+		})
+	}
+}
+
 func TestInventoryRecoversPendingPreserveAfterRename(t *testing.T) {
 	root, identity, source := persistentFixture(t)
 	directory, target, marker, err := paths(root, identity)

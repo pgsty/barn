@@ -106,6 +106,24 @@ func SameDirectory(a, b string) bool {
 	return err == nil && os.SameFile(first, second)
 }
 
+// RebaseRootAlias substitutes the verified root only when the entire managed
+// suffix matches. Resolving the full path would also follow links inside the
+// deployment. Leave mismatches intact for the caller's usual path checks.
+func RebaseRootAlias(root, recorded, relative string) string {
+	expected := filepath.Join(root, relative)
+	if recorded == "" || recorded == expected {
+		return recorded
+	}
+	alias, ok := strings.CutSuffix(recorded, string(filepath.Separator)+relative)
+	if !ok || !filepath.IsAbs(alias) || filepath.Clean(alias) != alias || !filepath.IsLocal(relative) {
+		return recorded
+	}
+	if SameDirectory(alias, root) {
+		return expected
+	}
+	return recorded
+}
+
 // ResolveParent follows directory aliases while leaving the final entry alone:
 // creating a file must not replace an existing file or follow its symlink.
 func ResolveParent(path string) (string, error) {

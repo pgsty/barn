@@ -157,10 +157,19 @@ func decodeOwnedJSON(path, label string, target any) error {
 	return nil
 }
 
-func decodeMarker(path string) (Record, error) {
+// Only use the node and disk names already checked during the store walk.
+func (r *Record) rebasePath(root, directory string) {
+	node, name := filepath.Base(filepath.Dir(directory)), filepath.Base(directory)
+	r.Path = fsutil.RebaseRootAlias(root, r.Path, filepath.Join(rootName, node, name, diskFileName))
+}
+
+func decodeMarker(root, directory string) (Record, error) {
 	var record Record
-	err := decodeOwnedJSON(path, "persistent disk ownership marker", &record)
-	return record, err
+	if err := decodeOwnedJSON(filepath.Join(directory, markerName), "persistent disk ownership marker", &record); err != nil {
+		return Record{}, err
+	}
+	record.rebasePath(root, directory)
+	return record, nil
 }
 
 func decodePending(path string) (pendingRecord, error) {
@@ -246,6 +255,8 @@ func recoverPending(root, directory, nodeDir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	pending.Record.rebasePath(root, directory)
+	pending.Source = fsutil.RebaseRootAlias(root, pending.Source, filepath.Join("nodes", filepath.Base(nodeDir), filepath.Base(directory)+".qcow2"))
 	if err := validatePending(root, directory, pending); err != nil {
 		return false, err
 	}
@@ -274,11 +285,11 @@ func recoverPending(root, directory, nodeDir string) (bool, error) {
 		if targetErr != nil {
 			return false, errors.New("persistent disk ownership marker exists without its disk")
 		}
-		marker, decodeErr := decodeMarker(markerPath)
-		if decodeErr != nil || !reflect.DeepEqual(marker, pending.Record) {
-			if decodeErr != nil {
-				return false, decodeErr
-			}
+		marker, decodeErr := decodeMarker(root, directory)
+		if decodeErr != nil {
+			return false, decodeErr
+		}
+		if !reflect.DeepEqual(marker, pending.Record) {
 			return false, errors.New("persistent disk pending and ownership markers differ")
 		}
 		if err := validateRecord(root, marker); err != nil {
@@ -452,7 +463,7 @@ func inventory(deploymentRoot string, recoverMoves bool) ([]Record, error) {
 			if len(filtered) != 2 || filtered[0].Name() != diskFileName || filtered[1].Name() != markerName {
 				return nil, fmt.Errorf("persistent disk directory contains unexpected artifacts: %s", diskDir)
 			}
-			record, err := decodeMarker(filepath.Join(diskDir, markerName))
+			record, err := decodeMarker(deploymentRoot, diskDir)
 			if err != nil {
 				return nil, err
 			}

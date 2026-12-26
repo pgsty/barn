@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pgsty/barn/internal/process"
@@ -18,6 +19,43 @@ func isolatedDiscovery(t *testing.T) GlobalDiscoverOptions {
 	t.Setenv("BARN_HOME", filepath.Join(userHome, ".barn"))
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	return GlobalDiscoverOptions{ForNuke: true, UserHome: userHome, Registry: &state.HomeRegistry{}, ProcessesSet: true, InspectTime: func(context.Context) (timejob.Status, error) { return timejob.Status{}, nil }}
+}
+
+// Moving an existing deployment leaves the original absolute paths in node
+// records and in any QEMU processes that were already running.
+func moveHomeBehindSymlink(t *testing.T, root string) string {
+	t.Helper()
+	target := filepath.Join(t.TempDir(), "moved lab")
+	if err := os.Rename(root, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+func TestRecordEventUsesCurrentNodeDirectoryAfterMovingHome(t *testing.T) {
+	m, store, _ := snapshotFixture(t)
+	m.DataRoot = moveHomeBehindSymlink(t, store.Root)
+	m.OperationID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+	if err := os.Remove(store.Root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), store.Root); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RecordEvent(t.Context(), "up", "info", "moved home"); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(filepath.Join(m.DataRoot, "nodes", "meta", "qemu.log"))
+	if err != nil || !strings.Contains(string(log), "moved home") {
+		t.Fatalf("current log: %s, %v", log, err)
+	}
 }
 
 func TestGlobalDiscoveryRetainsSameNameOrphan(t *testing.T) {

@@ -117,7 +117,10 @@ func usageCategory(root, rel string, attached map[string]map[string]bool) (strin
 			}
 			attached[name] = map[string]bool{}
 			for _, d := range node.DataDisks {
-				attached[name][d.Path] = true
+				path := filepath.Join(root, "disks", name, d.Name, "disk.qcow2")
+				if d.Persistent && sameHomeFile(root, d.Path, path) {
+					attached[name][path] = true
+				}
 			}
 		}
 		if attached[name][filepath.Join(root, rel)] {

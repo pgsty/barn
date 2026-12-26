@@ -141,28 +141,8 @@ func (s Store) Saved(id string) string { return filepath.Join(s.Dir(), "saved", 
 func (s Store) Work() string           { return filepath.Join(s.Dir(), "work") }
 func (s Store) Stage() string          { return filepath.Join(s.Work(), "stage") }
 
-// Check every component below the already resolved Barn home. /tmp itself
-// can be a symlink on Darwin. A missing suffix is allowed for new targets.
 func (s Store) CheckPath(path string) error {
-	rel, err := filepath.Rel(s.Root, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return fmt.Errorf("path outside Barn home: %s", path)
-	}
-	p := s.Root
-	for _, component := range strings.Split(rel, string(filepath.Separator)) {
-		p = filepath.Join(p, component)
-		info, err := os.Lstat(p)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&022 != 0 || p != path && !info.IsDir() {
-			return fmt.Errorf("unsafe snapshot path: %s", p)
-		}
-	}
-	return nil
+	return fsutil.CheckManagedPath(s.Root, path)
 }
 
 type Stamp struct {

@@ -158,6 +158,34 @@ func TestRecreateJournalRestoresMachineAfterInterruption(t *testing.T) {
 	}
 }
 
+func TestRecreateJournalAfterMovingHome(t *testing.T) {
+	m, _ := testManager(t)
+	old := testMachine(t, m, "dev", "10.10.30.0/24", true)
+	held := holdStore(t, m.Store)
+	if err := m.Store.BeginRecreate(held, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Dir(m.Store.Root)
+	target := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(root, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.LoadMachine("dev")
+	if err != nil || got.InstanceID != old.InstanceID {
+		t.Fatalf("moved home recovery: %v, %v", got, err)
+	}
+}
+
 func TestRecreateJournalFinalizesNewMachine(t *testing.T) {
 	m, _ := testManager(t)
 	old := testMachine(t, m, "dev", "10.10.30.0/24", true)

@@ -72,6 +72,14 @@ func readPrepareJournal(path string) (prepareJournal, error) {
 	if err := fsutil.ReadStrictJSON(path, maxPrepareJournalBytes, &value); err != nil {
 		return prepareJournal{}, err
 	}
+	nodeDir := filepath.Dir(path)
+	root := filepath.Dir(filepath.Dir(nodeDir))
+	relative := filepath.Join("nodes", filepath.Base(nodeDir))
+	value.StatePath = fsutil.RebaseRootAlias(root, value.StatePath, filepath.Join(relative, "state.json"))
+	for i := range value.Completed {
+		artifact := &value.Completed[i]
+		artifact.Path = fsutil.RebaseRootAlias(root, artifact.Path, filepath.Join(relative, filepath.Base(artifact.Path)))
+	}
 	if err := validatePrepareJournal(path, value); err != nil {
 		return prepareJournal{}, err
 	}

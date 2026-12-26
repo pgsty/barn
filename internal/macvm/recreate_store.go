@@ -51,6 +51,7 @@ func (s *Store) readRecreateJournal(name string) (recreateJournal, string, error
 	if err != nil {
 		return recreateJournal{}, path, err
 	}
+	journal.Backup = fsutil.RebaseRootAlias(filepath.Dir(s.Root), journal.Backup, filepath.Join("mac", "slots", recreateBackupPrefix+name))
 	if journal.Schema != 1 || journal.Name != name || journal.Backup != backup {
 		return recreateJournal{}, path, errors.New("mac recreate journal identity is invalid")
 	}

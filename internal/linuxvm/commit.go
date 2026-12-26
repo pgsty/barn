@@ -218,6 +218,10 @@ func finishPrepareJournal(store state.Store, node state.NodeState) error {
 	if err != nil {
 		return err
 	}
+	node, err = nodeFilesAtRoot(store.Root, node)
+	if err != nil {
+		return err
+	}
 	// WriteNode is the durable commit. A crash can leave the preceding
 	// prepared journal on disk before its StateCommitted rewrite.
 	if !journal.Prepared || node.Node != journal.Node || node.VMUUID != journal.VMUUID ||

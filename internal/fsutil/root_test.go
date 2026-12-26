@@ -37,6 +37,30 @@ func TestUserPathParentAfterDirectoryLink(t *testing.T) {
 	}
 }
 
+func TestRebaseRootAliasOnlyMatchesTheRoot(t *testing.T) {
+	t.Parallel()
+	root, other := t.TempDir(), t.TempDir()
+	link := filepath.Join(other, "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "keys"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "keys"), filepath.Join(other, "keys")); err != nil {
+		t.Fatal(err)
+	}
+	relative := filepath.Join("keys", "known_hosts")
+	if got := RebaseRootAlias(root, filepath.Join(link, relative), relative); got != filepath.Join(root, relative) {
+		t.Fatalf("home alias not resolved: %s", got)
+	}
+	// The same key directory reached through a different home is out of scope.
+	foreign := filepath.Join(other, relative)
+	if got := RebaseRootAlias(root, foreign, relative); got != foreign {
+		t.Fatalf("link below another root accepted: %s", got)
+	}
+}
+
 func TestUnixModeIncludesSetuidAndSetgid(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

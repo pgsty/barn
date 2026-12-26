@@ -17,6 +17,7 @@ import (
 	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/image"
 	"github.com/pgsty/barn/internal/openssh"
+	"github.com/pgsty/barn/internal/qmp"
 	"github.com/pgsty/barn/internal/snapshot"
 	"github.com/pgsty/barn/internal/spec"
 	"github.com/pgsty/barn/internal/state"
@@ -101,6 +102,58 @@ func snapshotFixture(t *testing.T) (Manager, state.Store, spec.Resolved) {
 		t.Fatal(err)
 	}
 	return Manager{DataRoot: d.Root, execRunner: snapshotInspector{base}, lookPathFn: func(s string) (string, error) { return s, nil }}, store, c.Resolved
+}
+
+func TestLiveSnapshotDisksAfterMovingHome(t *testing.T) {
+	root := t.TempDir()
+	target := moveHomeBehindSymlink(t, root)
+	base := filepath.Join("images", "u24", "base.qcow2")
+	file := snapshot.File{Node: "meta", Name: "root.qcow2", Role: "root", Path: "nodes/meta/root.qcow2", Size: 8 * spec.GiB}
+	block := qmp.Block{Node: "root", File: filepath.Join(root, file.Path), Format: "qcow2"}
+	block.Image.Size, block.Image.Backing = file.Size, filepath.Join(root, base)
+	plan := snapshotPlan{Store: snapshot.Store{Root: target}, sources: map[string]string{}}
+	match := func() error {
+		return plan.matchLiveDisks([]qmp.Block{block}, []snapshot.File{file}, filepath.Join(target, base))
+	}
+	if err := match(); err != nil || plan.sources[file.Path] != "root" {
+		t.Fatalf("live disk match: %v, %v", plan.sources, err)
+	}
+	block.Image.Backing = filepath.Join(t.TempDir(), base)
+	if err := match(); err == nil {
+		t.Fatal("foreign backing file accepted")
+	}
+}
+
+func TestSnapshotAcrossMovedHome(t *testing.T) {
+	m, store, _ := snapshotFixture(t)
+	m.Nodes = []string{"meta"}
+	ctx := t.Context()
+	before, err := m.Snapshot(ctx, SnapshotOptions{Action: "save", Name: "before"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := moveHomeBehindSymlink(t, store.Root)
+	m.Nodes = nil
+	if _, err := m.Snapshot(ctx, SnapshotOptions{Action: "verify", Name: "before"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Snapshot(ctx, SnapshotOptions{Action: "save", Name: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	disk := filepath.Join(target, "nodes", "meta", "root.qcow2")
+	if err := os.WriteFile(disk, []byte("new contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Snapshot(ctx, SnapshotOptions{Action: "restore", Name: "before"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(disk); err != nil || string(got) != "fake-qcow2" {
+		t.Fatalf("restored root = %q, %v", got, err)
+	}
+	m.execRunner = snapshotInspector{filepath.Join(t.TempDir(), filepath.Base(before.Nodes[0].Base))}
+	if _, err := m.Snapshot(ctx, SnapshotOptions{Action: "verify", Name: "before"}); err == nil {
+		t.Fatal("accepted a backing file from another directory")
+	}
 }
 
 func TestSnapshotOfflineRoundTripAndGuards(t *testing.T) {

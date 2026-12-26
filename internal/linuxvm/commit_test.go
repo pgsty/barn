@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/state"
 )
 
@@ -19,7 +20,7 @@ func commitFixture(t *testing.T, disks diskOps) (deploymentInfo, prepareOptions,
 	// privatePrepareConfig creates a fresh intent; rebuild it for the current
 	// owner before preparing or committing state.
 	var err error
-	config.Plan, err = buildPlanForRoot(canonicalOrClean(root), config.Resolved, os.Getuid(), nil, nil)
+	config.Plan, err = buildPlanForRoot(fsutil.CanonicalOrClean(root), config.Resolved, os.Getuid(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +35,28 @@ func commitFixture(t *testing.T, disks diskOps) (deploymentInfo, prepareOptions,
 	}
 	outcomes := prepareAll(context.Background(), config, 2)
 	return deploymentValue, config, outcomes
+}
+
+func TestPrepareJournalAfterMovingHome(t *testing.T) {
+	deployment, config, outcomes := commitFixture(t, &fakePrivateDisks{})
+	if _, err := commitPrepared(deployment, config, outcomes[:1], "test"); err != nil {
+		t.Fatal(err)
+	}
+	deployment.Root = moveHomeBehindSymlink(t, deployment.Root)
+	if err := finalizePrepared(deployment, outcomes[0].Node); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rollbackPrepared(deployment, outcomes[1].Node, true); err != nil {
+		t.Fatal(err)
+	}
+	for i, outcome := range outcomes {
+		if _, err := os.Lstat(outcome.Artifacts.Journal); !os.IsNotExist(err) {
+			t.Fatalf("journal for %s remains: %v", outcome.Node, err)
+		}
+		if _, err := os.Stat(outcome.Artifacts.Root); (i == 0 && err != nil) || (i == 1 && !os.IsNotExist(err)) {
+			t.Fatalf("wrong disk outcome for %s: %v", outcome.Node, err)
+		}
+	}
 }
 
 func TestCommitPreparedStateAndFinalization(t *testing.T) {

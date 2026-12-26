@@ -30,6 +30,30 @@ func EnsurePrivateDir(path string, mode os.FileMode) error {
 	return os.Chmod(path, mode)
 }
 
+// CheckManagedPath checks every component below the already resolved Barn home. /tmp itself
+// can be a symlink on Darwin. A missing suffix is allowed for new targets.
+func CheckManagedPath(root, path string) error {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("path outside Barn home: %s", path)
+	}
+	p := root
+	for _, component := range strings.Split(rel, string(filepath.Separator)) {
+		p = filepath.Join(p, component)
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&022 != 0 || p != path && !info.IsDir() {
+			return fmt.Errorf("unsafe path in Barn home: %s", p)
+		}
+	}
+	return nil
+}
+
 // NoSymlinks walks upward from path and rejects any existing symlink component.
 func NoSymlinks(path string) error {
 	for current := filepath.Clean(path); current != "/" && current != "."; current = filepath.Dir(current) {

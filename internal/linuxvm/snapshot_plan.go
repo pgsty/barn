@@ -21,7 +21,6 @@ import (
 	"github.com/pgsty/barn/internal/openssh"
 	"github.com/pgsty/barn/internal/persistent"
 	"github.com/pgsty/barn/internal/process"
-	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/qmp"
 	"github.com/pgsty/barn/internal/snapshot"
 	"github.com/pgsty/barn/internal/spec"
@@ -114,7 +113,16 @@ func snapshotRuntime(ctx context.Context, node state.NodeState, procs []Orphaned
 
 func backupClient() *qmp.Client { return &qmp.Client{Timeout: 10 * time.Second, MaxRead: 16 << 20} }
 
-func snapshotFiles(root string, node state.NodeState, def spec.Node, retained map[string]persistent.Record) ([]snapshot.File, error) {
+func snapshotFiles(root string, recorded state.NodeState, def spec.Node, retained map[string]persistent.Record) ([]snapshot.File, error) {
+	// The stored QEMU arguments must still match the original node record
+	// byte for byte. Only filesystem operations use the current home.
+	node, err := nodeFilesAtRoot(root, recorded)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateNodeStorage(recorded); err != nil {
+		return nil, err
+	}
 	var files []snapshot.File
 	add := func(role, name, path string, size int64, persist bool) error {
 		rel, err := filepath.Rel(root, path)
@@ -132,8 +140,6 @@ func snapshotFiles(root string, node state.NodeState, def spec.Node, retained ma
 	if err != nil {
 		return nil, err
 	}
-	rootDisk := qemu.Disk{Path: node.RootDisk, Serial: serial}
-	var data []qemu.Disk
 	if err := add("root", "root.qcow2", node.RootDisk, def.RootDisk, false); err != nil {
 		return nil, err
 	}
@@ -151,7 +157,6 @@ func snapshotFiles(root string, node state.NodeState, def spec.Node, retained ma
 			return nil, err
 		}
 		f := &files[len(files)-1]
-		data = append(data, qemu.Disk{Path: d.Path, Serial: serial})
 		f.Serial, f.Mount, f.FS = d.Serial, d.Mount, want.Filesystem
 		if f.Path != f.Relative() {
 			r, ok := retained[d.Path]
@@ -164,23 +169,12 @@ func snapshotFiles(root string, node state.NodeState, def spec.Node, retained ma
 		if boot.path == "" && boot.role == "nvram" {
 			continue
 		}
-		if err := (snapshot.Store{Root: root}).CheckPath(boot.path); err != nil {
-			return nil, err
-		}
 		st, err := snapshot.Stat(boot.path)
 		if err != nil {
 			return nil, err
 		}
 		if err := add(boot.role, boot.name, boot.path, st.Length, false); err != nil {
 			return nil, err
-		}
-	}
-	if err := node.Invocation.ValidateStorage(rootDisk, data, node.Seed, node.NVRAM); err != nil {
-		return nil, err
-	}
-	if node.PendingInvocation.Binary != "" {
-		if err := node.PendingInvocation.ValidateStorage(rootDisk, data, node.Seed, node.NVRAM); err != nil {
-			return nil, fmt.Errorf("next boot: %w", err)
 		}
 	}
 	return files, nil
@@ -197,7 +191,7 @@ func (p *snapshotPlan) verifyOffline(ctx context.Context, path string, f snapsho
 	if err := disk.ValidateRuntime(info, f.Role == "root"); err != nil {
 		return err
 	}
-	if info.VirtualSize != f.Size || f.Role == "root" && (info.BackingFilename != base || info.FullBackingFilename != base) {
+	if info.VirtualSize != f.Size || f.Role == "root" && (!sameHomeFile(p.Root, info.BackingFilename, base) || !sameHomeFile(p.Root, info.FullBackingFilename, base)) {
 		return fmt.Errorf("snapshot disk size or base mismatch for %s", path)
 	}
 	return p.disks.CheckBase(ctx, path)
@@ -208,36 +202,45 @@ func (p *snapshotPlan) inspectLive(ctx context.Context, node state.NodeState, fi
 	if err != nil {
 		return failure.New(failure.Capability, fmt.Errorf("node %s: %w", node.Node, err))
 	}
-	byPath := map[string]qmp.Block{}
+	return p.matchLiveDisks(blocks, files, base)
+}
+
+func (p *snapshotPlan) matchLiveDisks(blocks []qmp.Block, files []snapshot.File, base string) error {
+	byNode := map[string]qmp.Block{}
+	var nvram string
 	for _, b := range blocks {
 		if b.ReadOnly {
 			continue
 		}
-		if _, exists := byPath[b.File]; exists {
+		if _, exists := byNode[b.Node]; exists {
 			return errors.New("duplicate writable QEMU device")
 		}
-		byPath[b.File] = b
+		byNode[b.Node] = b
+		if b.Format == "raw" {
+			nvram = b.Node // QEMU assigns the writable pflash node name.
+		}
 	}
 	for i, f := range files {
 		if f.Role == "seed" {
 			continue
 		}
 		path := filepath.Join(p.Root, f.Path)
-		b, ok := byPath[path]
-		fmtName, wantBase, wantNode := "qcow2", "", fmt.Sprintf("data%d", i-1)
+		format, backing, name := "qcow2", "", fmt.Sprintf("data%d", i-1)
 		switch f.Role {
 		case "root":
-			wantBase, wantNode = base, "root"
+			backing, name = base, "root"
 		case "nvram":
-			fmtName, wantNode = "raw", b.Node
+			format, name = "raw", nvram
 		}
-		if !ok || b.Node == "" || b.Node != wantNode || b.Format != fmtName || b.Image.Size != f.Size || b.Image.Backing != wantBase {
+		b, ok := byNode[name]
+		if !ok || name == "" || b.Format != format || b.Image.Size != f.Size ||
+			!sameHomeFile(p.Root, b.File, path) || !sameHomeFile(p.Root, b.Image.Backing, backing) {
 			return fmt.Errorf("unexpected live disk for %s", path)
 		}
-		p.sources[f.Path] = b.Node
-		delete(byPath, path)
+		p.sources[f.Path] = name
+		delete(byNode, name)
 	}
-	if len(byPath) > 0 {
+	if len(byNode) > 0 {
 		return errors.New("QEMU has additional writable disks")
 	}
 	return nil
@@ -296,12 +299,15 @@ func sameSnapshotSpec(saved, current snapshot.Node) bool {
 	return saved.Compatibility == current.Compatibility
 }
 
-func snapshotCompatibility(saved, now snapshot.Manifest) error {
+func snapshotCompatibility(root string, saved, now snapshot.Manifest) error {
 	if saved.Home != now.Home || saved.Key != now.Key || len(saved.Nodes) != len(now.Nodes) || len(saved.Files) != len(now.Files) {
 		return snapshotConflict("snapshot %s belongs to a different deployment, key or disk set", saved.Name)
 	}
 	for i, n := range saved.Nodes {
 		current := now.Nodes[i]
+		if sameHomeFile(root, n.Base, current.Base) {
+			n.Base = current.Base
+		}
 		n.Mode, n.Start, n.End = current.Mode, time.Time{}, time.Time{}
 		if sameSnapshotSpec(n, current) {
 			n.Spec, n.Guest, n.Compatibility = current.Spec, current.Guest, current.Compatibility
@@ -438,7 +444,7 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 	// Report the entire proposed scope even if a VM cannot be captured.
 	if saved == nil {
 		out.Manifest = now
-	} else if err := snapshotCompatibility(*saved, now); err != nil {
+	} else if err := snapshotCompatibility(s.Root, *saved, now); err != nil {
 		return p, err
 	}
 	if saved != nil && !quick && out.Action == "restore" {
@@ -505,7 +511,7 @@ func (m Manager) planSnapshot(ctx context.Context, s snapshot.Store, out *Snapsh
 			if digest != f.Digest {
 				return p, fmt.Errorf("snapshot SHA-256 mismatch for %s", f.Path)
 			}
-			if err := p.verifyOffline(ctx, path, f, verifiedBase(saved.Nodes, f.Node)); err != nil {
+			if err := p.verifyOffline(ctx, path, f, verifiedBase(now.Nodes, f.Node)); err != nil {
 				return p, err
 			}
 		}
