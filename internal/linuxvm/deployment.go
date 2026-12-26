@@ -78,20 +78,24 @@ func nodeFilesAtRoot(root string, node state.NodeState) (state.NodeState, error)
 	}
 	node.DataDisks = slices.Clone(node.DataDisks)
 	for i := range node.DataDisks {
-		disk := &node.DataDisks[i]
-		if !naming.ValidDiskName(disk.Name) || disk.Name == "root" {
-			return state.NodeState{}, fmt.Errorf("invalid data disk name %q", disk.Name)
-		}
-		path := filepath.Join(dir, disk.Name+".qcow2")
-		if disk.Persistent && !sameHomeFile(root, disk.Path, path) {
-			path = filepath.Join(root, "disks", node.Node, disk.Name, "disk.qcow2")
-		}
-		if err := checkHomeFile(root, disk.Path, path); err != nil {
+		d := &node.DataDisks[i]
+		d.Path, err = dataDiskPath(root, node.Node, *d)
+		if err != nil {
 			return state.NodeState{}, err
 		}
-		disk.Path = path
 	}
 	return node, nil
+}
+
+func dataDiskPath(root, node string, disk state.DataDisk) (string, error) {
+	if !naming.ValidDiskName(disk.Name) || disk.Name == "root" {
+		return "", fmt.Errorf("invalid data disk name %q", disk.Name)
+	}
+	path := filepath.Join(root, "nodes", node, disk.Name+".qcow2")
+	if disk.Persistent && !sameHomeFile(root, disk.Path, path) {
+		path = filepath.Join(root, "disks", node, disk.Name, "disk.qcow2")
+	}
+	return path, checkHomeFile(root, disk.Path, path)
 }
 
 // Validate against the original recorded names, including for a moved home.

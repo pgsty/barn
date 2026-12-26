@@ -194,16 +194,6 @@ type GlobalNukeResult struct {
 	Failures     []GlobalNukeFailure     `json:"failures,omitempty"`
 }
 
-func canonicalOrClean(path string) string {
-	if path == "" {
-		return ""
-	}
-	if canonical, err := fsutil.CanonicalPath(path); err == nil {
-		return canonical
-	}
-	return filepath.Clean(path)
-}
-
 func parseMgmtSSHPort(netdev string) uint16 {
 	if !strings.HasPrefix(netdev, "user,id=mgmt") {
 		return 0
@@ -329,9 +319,14 @@ func parseBarnQEMUProcess(proc process.LiveProcess, uid int) (OrphanedQEMU, bool
 		return OrphanedQEMU{}, false
 	}
 	cleanRoot := filepath.Clean(rawRoot)
-	canonicalRoot := canonicalOrClean(cleanRoot)
+	canonicalRoot := fsutil.CanonicalOrClean(cleanRoot)
 	if !runtimepath.MatchesRootScope(runtimeDir, canonicalRoot, name, uid) && !runtimepath.MatchesRootScope(runtimeDir, cleanRoot, name, uid) {
-		return OrphanedQEMU{}, false
+		// Before a move the root itself was a directory, but its parents
+		// could already be aliases (e.g. /var on macOS).
+		original, err := fsutil.ResolveParent(cleanRoot)
+		if err != nil || !runtimepath.MatchesRootScope(runtimeDir, original, name, uid) {
+			return OrphanedQEMU{}, false
+		}
 	}
 	invocation := qemu.Invocation{Binary: proc.Argv[0], Args: append([]string(nil), args...)}
 	resources, _ := qemu.InvocationResources(invocation)
@@ -384,6 +379,9 @@ func resolveDiscoverDefaults(ctx context.Context, opts GlobalDiscoverOptions) (
 	}
 	if opts.DefaultHome != "" {
 		defaultHome, err = state.ResolveExplicitDataRoot(opts.DefaultHome)
+		if errors.Is(err, os.ErrNotExist) {
+			defaultHome, err = "", nil
+		}
 	} else {
 		defaultHome, err = state.DefaultUserDataRoot()
 	}
@@ -775,32 +773,6 @@ func orphanNodeView(proc OrphanedQEMU, note string) GlobalNodeStatus {
 	}
 }
 
-// effectiveDeploymentRoot prefers the root path spelling recorded inside
-// committed node state (e.g. /tmp/lab vs /private/tmp/lab on macOS) so lexical
-// path containment checks in destroy match the spelling used at creation time.
-func effectiveDeploymentRoot(root string) string {
-	store := state.Store{Root: root}
-	names, err := store.ListNodes()
-	if err != nil {
-		return root
-	}
-	wantCanonical := canonicalOrClean(root)
-	for _, name := range names {
-		if name == ".DS_Store" {
-			continue
-		}
-		recorded, readErr := store.ReadNode(name)
-		if readErr != nil || recorded.RootDisk == "" {
-			continue
-		}
-		candidate := filepath.Dir(filepath.Dir(filepath.Dir(recorded.RootDisk)))
-		if filepath.IsAbs(candidate) && canonicalOrClean(candidate) == wantCanonical {
-			return filepath.Clean(candidate)
-		}
-	}
-	return root
-}
-
 // DiscoverGlobal merges kernel process discovery, the user BARN_HOME soft
 // ledger, and Linux user integrations into a single read-only view.
 func DiscoverGlobal(ctx context.Context, opts GlobalDiscoverOptions) (GlobalStatus, error) {
@@ -808,61 +780,49 @@ func DiscoverGlobal(ctx context.Context, opts GlobalDiscoverOptions) (GlobalStat
 	if err != nil {
 		return GlobalStatus{}, err
 	}
-	currentKey := canonicalOrClean(currentHome)
-	liveByKey := make(map[string][]OrphanedQEMU)
-	candidateSpelling := make(map[string]string)
-	addCandidate := func(path string) {
-		if path == "" {
-			return
+	// Resolved roots are both the filesystem locations and the deduplication
+	// keys. Keep the original process arguments for identity checks only.
+	live := make(map[string][]OrphanedQEMU)
+	if defaultHome != "" {
+		live[defaultHome] = nil
+	}
+	for _, path := range append([]string{integrations.SSHConfig.OwnerHome, integrations.TimeAuto.OwnerHome}, opts.AdditionalRoots...) {
+		if root, err := state.ResolveExplicitDataRoot(path); err == nil {
+			live[root] = nil
 		}
-		resolved, rootErr := state.ResolveExplicitDataRoot(path)
-		if rootErr != nil {
-			return
+	}
+	registered := make(map[string]state.HomeRecord)
+	if registry.Dir != "" {
+		records, err := registry.List(ctx)
+		if err != nil {
+			return GlobalStatus{}, fmt.Errorf("inspect Barn home registry: %w", err)
 		}
-		key := canonicalOrClean(resolved)
-		if _, exists := candidateSpelling[key]; !exists {
-			candidateSpelling[key] = resolved
+		for _, record := range records {
+			live[record.Root] = nil
+			registered[record.Root] = record
 		}
 	}
 	for _, proc := range processes {
 		if matched, ok := parseBarnQEMUProcess(proc, uid); ok {
-			key := canonicalOrClean(matched.DataRoot)
-			liveByKey[key] = append(liveByKey[key], matched)
-			candidateSpelling[key] = matched.DataRoot
+			root, err := state.ResolveExplicitDataRoot(matched.DataRoot)
+			if err != nil {
+				if opts.ForNuke || !errors.Is(err, os.ErrNotExist) {
+					return GlobalStatus{}, err
+				}
+				// A process can outlive its home link. Keep it visible as
+				// an orphan without accepting the link for deletion.
+				root = matched.DataRoot
+			}
+			live[root] = append(live[root], matched)
 		}
 	}
-	addCandidate(currentHome)
-	addCandidate(defaultHome)
-	addCandidate(integrations.SSHConfig.OwnerHome)
-	addCandidate(integrations.TimeAuto.OwnerHome)
-	for _, extra := range opts.AdditionalRoots {
-		addCandidate(extra)
-	}
-	registered := make(map[string]state.HomeRecord)
-	if registry.Dir != "" {
-		records, listErr := registry.List(ctx)
-		if listErr != nil {
-			return GlobalStatus{}, fmt.Errorf("inspect Barn home registry: %w", listErr)
-		}
-		for _, record := range records {
-			addCandidate(record.Root)
-			registered[canonicalOrClean(record.Root)] = record
+	roots := []string{currentHome}
+	for root := range live {
+		if root != currentHome {
+			roots = append(roots, root)
 		}
 	}
-
-	keys := make([]string, 0, len(candidateSpelling))
-	for key := range candidateSpelling {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i] == currentKey {
-			return true
-		}
-		if keys[j] == currentKey {
-			return false
-		}
-		return candidateSpelling[keys[i]] < candidateSpelling[keys[j]]
-	})
+	slices.Sort(roots[1:])
 
 	result := GlobalStatus{
 		Schema:       GlobalSchema,
@@ -870,17 +830,15 @@ func DiscoverGlobal(ctx context.Context, opts GlobalDiscoverOptions) (GlobalStat
 		Integrations: integrations,
 		Homes:        []GlobalHomeStatus{},
 	}
-	for _, key := range keys {
-		root := effectiveDeploymentRoot(candidateSpelling[key])
+	for _, root := range roots {
 		var scope *nukeScope
 		if opts.ForNuke {
-			var err error
-			scope, err = captureNukeScope(root, liveByKey[key])
+			scope, err = captureNukeScope(root, live[root])
 			if err != nil {
 				return result, err
 			}
 		}
-		home, ok, err := inspectGlobalHome(ctx, root, key == currentKey && currentKey != "", opts.BarnVersion, liveByKey[key])
+		home, ok, err := inspectGlobalHome(ctx, root, root == currentHome, opts.BarnVersion, live[root])
 		if err != nil {
 			return result, err
 		}
@@ -890,16 +848,16 @@ func DiscoverGlobal(ctx context.Context, opts GlobalDiscoverOptions) (GlobalStat
 		// Loose filenames do not prove this directory still belongs to Barn.
 		// A process may outlive its root and an SSH fragment may outlive both.
 		_, deploymentErr := os.Lstat(filepath.Join(root, "state.json"))
-		if errors.Is(deploymentErr, os.ErrNotExist) && len(home.orphans) > 0 && home.TotalNodes == len(home.orphans) && home.PersistentDisks == 0 && home.Snapshots == 0 && registered[key].RootID == "" {
+		if errors.Is(deploymentErr, os.ErrNotExist) && len(home.orphans) > 0 && home.TotalNodes == len(home.orphans) && home.PersistentDisks == 0 && home.Snapshots == 0 && registered[root].RootID == "" {
 			home.processOnly = true
 		}
 		if home.State == "residual" && home.TotalNodes == 0 && home.PersistentDisks == 0 && home.Snapshots == 0 {
-			record, exists := registered[key]
+			record, exists := registered[root]
 			if !exists || record.RootID == "" {
 				continue
 			}
 		}
-		if record, ok := registered[key]; ok && record.RootID != "" {
+		if record, ok := registered[root]; ok && record.RootID != "" {
 			if matches, err := record.MatchesDirectory(); err != nil {
 				return result, err
 			} else if !matches {
@@ -910,7 +868,7 @@ func DiscoverGlobal(ctx context.Context, opts GlobalDiscoverOptions) (GlobalStat
 			continue
 		}
 		if scope != nil {
-			confirmed, err := captureNukeScope(root, liveByKey[key])
+			confirmed, err := captureNukeScope(root, live[root])
 			if err != nil {
 				return result, err
 			}
@@ -937,14 +895,13 @@ func DiscoverGlobal(ctx context.Context, opts GlobalDiscoverOptions) (GlobalStat
 // ActiveForeignAddresses discovers private IPv4 addresses currently held by
 // running Barn Linux VMs in any BARN_HOME other than currentRoot.
 func ActiveForeignAddresses(ctx context.Context, currentRoot string) map[string]ForeignAddressOwner {
-	canonicalCurrent := canonicalOrClean(currentRoot)
-	status, err := DiscoverGlobal(ctx, GlobalDiscoverOptions{CurrentHome: canonicalCurrent})
+	status, err := DiscoverGlobal(ctx, GlobalDiscoverOptions{CurrentHome: currentRoot})
 	if err != nil {
 		return nil
 	}
 	owners := make(map[string]ForeignAddressOwner)
 	for _, home := range status.Homes {
-		if canonicalOrClean(home.Root) == canonicalCurrent || home.RunningNodes == 0 {
+		if home.Current || home.RunningNodes == 0 {
 			continue
 		}
 		for _, node := range home.Nodes {
@@ -1042,7 +999,6 @@ func GlobalDeploymentInUse(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("cannot verify whether a Barn deployment is active: %w", err)
 	}
-	canonicalCurrent := canonicalOrClean(currentRoot)
 	uid := os.Geteuid()
 	processes, err := process.ListUserProcesses(uid)
 	if err != nil {
@@ -1053,12 +1009,12 @@ func GlobalDeploymentInUse(ctx context.Context) error {
 			return fmt.Errorf("node %s (pid %d) is running in BARN_HOME=%s; inspect with barn ps and stop it first", matched.Node, matched.Identity.PID, matched.DataRoot)
 		}
 	}
-	checked := map[string]bool{canonicalCurrent: true}
+	checked := map[string]bool{currentRoot: true}
 	defaultHome, err := state.DefaultUserDataRoot()
 	if err != nil {
 		return err
 	}
-	extraRoots := []string{canonicalOrClean(defaultHome)}
+	extraRoots := []string{defaultHome}
 	registry, err := state.DefaultHomeRegistry()
 	if err != nil {
 		return err
@@ -1068,7 +1024,7 @@ func GlobalDeploymentInUse(ctx context.Context) error {
 		return fmt.Errorf("inspect Barn home registry: %w", err)
 	}
 	for _, record := range records {
-		extraRoots = append(extraRoots, canonicalOrClean(record.Root))
+		extraRoots = append(extraRoots, record.Root)
 	}
 	for _, root := range extraRoots {
 		if root == "" || checked[root] {
@@ -1129,6 +1085,11 @@ func NukeGlobal(ctx context.Context, discovered GlobalStatus, opts GlobalNukeOpt
 	result := GlobalNukeResult{
 		Schema: GlobalSchema,
 		Homes:  []GlobalHomeNukeOutcome{},
+	}
+	if discovered.CurrentHome != currentHome {
+		result.State = "failed"
+		result.Message = "nothing was changed"
+		return result, failure.New(failure.Conflict, errors.New("current Barn home changed since discovery")).Then("review which Linux VMs and data would be deleted with barn nuke --ask")
 	}
 	if discovered.Integrations != integrations {
 		return result, failure.New(failure.Conflict, errors.New("user integrations changed since discovery; review the scope again"))

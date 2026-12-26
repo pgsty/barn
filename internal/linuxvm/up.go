@@ -335,7 +335,7 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 			return Status{}, err
 		}
 	}
-	plan, err := buildPlanForRoot(canonicalOrClean(deploymentValue.Root), resolved, os.Getuid(), knownUUIDs, nil)
+	plan, err := buildPlanForRoot(deploymentValue.Root, resolved, os.Getuid(), knownUUIDs, nil)
 	if err != nil {
 		return Status{}, err
 	}

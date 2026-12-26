@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgsty/barn/internal/failure"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/timejob"
@@ -55,6 +57,156 @@ func TestRecordEventUsesCurrentNodeDirectoryAfterMovingHome(t *testing.T) {
 	log, err := os.ReadFile(filepath.Join(m.DataRoot, "nodes", "meta", "qemu.log"))
 	if err != nil || !strings.Contains(string(log), "moved home") {
 		t.Fatalf("current log: %s, %v", log, err)
+	}
+}
+
+func TestGlobalNukeMovedHome(t *testing.T) {
+	for _, name := range []string{"applied", "residual", "retained"} {
+		t.Run(name, func(t *testing.T) {
+			opts := isolatedDiscovery(t)
+			fixture, _ := preparedStartFixture(t)
+			root := fixture.Deployment.Root
+			markFixtureDiskPersistent(t, state.Store{Root: root})
+			writeDestroyKeyFixtures(t, root)
+			opts.Registry = &state.HomeRegistry{Dir: t.TempDir()}
+			if err := opts.Registry.Register(t.Context(), root, "up", ""); err != nil {
+				t.Fatal(err)
+			}
+			wantNodes := 2
+			switch name {
+			case "residual":
+				if err := os.Remove(filepath.Join(root, "state.json")); err != nil {
+					t.Fatal(err)
+				}
+			case "retained":
+				if _, err := (Manager{DataRoot: root}).Destroy(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				wantNodes = 0
+			}
+			target := moveHomeBehindSymlink(t, root)
+			if name != "retained" {
+				opts.CurrentHome, opts.DefaultHome = root, target
+			}
+			// A retained disk can be found only through the registered path.
+			discover := func(forNuke bool) GlobalStatus {
+				t.Helper()
+				opts.ForNuke = forNuke
+				status, err := DiscoverGlobal(t.Context(), opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(status.Homes) != 1 || status.Homes[0].Root != target || status.Summary.TotalNodes != wantNodes || status.Homes[0].PersistentDisks != 1 {
+					t.Fatalf("unexpected discovery (ForNuke=%t): %+v", forNuke, status)
+				}
+				return status
+			}
+			discover(false)
+			preview := discover(true)
+			result, err := NukeGlobal(t.Context(), preview, GlobalNukeOptions{GlobalDiscoverOptions: opts})
+			if err != nil || len(result.Homes) != 1 || result.Homes[0].DestroyedNodes != wantNodes || result.Homes[0].DeletedPersistentDisks != 1 {
+				t.Fatalf("nuke result=%+v error=%v", result, err)
+			}
+			if info, err := os.Lstat(root); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("home link changed: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "base.qcow2")); err != nil {
+				t.Fatalf("unrelated file changed: %v", err)
+			}
+			for _, name := range []string{"nodes", "disks", "state.json", "keys/id_ed25519"} {
+				if _, err := os.Lstat(filepath.Join(target, name)); !os.IsNotExist(err) {
+					t.Errorf("%s remains: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
+func TestGlobalNukeRejectsRetargetedHomeAndLinkedArtifacts(t *testing.T) {
+	opts := isolatedDiscovery(t)
+	fixture, _ := preparedStartFixture(t)
+	root := fixture.Deployment.Root
+	opts.CurrentHome = root
+	target := moveHomeBehindSymlink(t, root)
+	preview, err := DiscoverGlobal(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := os.Symlink(other, root); err != nil {
+		t.Fatal(err)
+	}
+	result, err := NukeGlobal(t.Context(), preview, GlobalNukeOptions{GlobalDiscoverOptions: opts})
+	if class, _, _ := failure.Classify(err); class != failure.Conflict || result.State != "failed" || result.Message == "" {
+		t.Fatalf("changed home result=%+v error=%v", result, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "nodes", "meta", "root.qcow2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(other, "keys")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DiscoverGlobal(t.Context(), opts); err == nil || !strings.Contains(err.Error(), filepath.Join(fsutil.CanonicalOrClean(other), "keys")) {
+		t.Fatalf("linked keys directory was not rejected: %v", err)
+	}
+}
+
+func TestGlobalNukeOrphanWithSymlinkedHome(t *testing.T) {
+	opts := isolatedDiscovery(t)
+	root := filepath.Join(opts.UserHome, ".barn")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	proc := fixtureBarnQEMUProcess(t, root, "meta", "7c9e6679-7425-40de-944b-e07fc1f90ae7", 59123, 54001)
+	opts.Processes = []process.LiveProcess{proc}
+	target := moveHomeBehindSymlink(t, root)
+	status, err := DiscoverGlobal(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Homes) != 1 || status.Homes[0].Root != target || status.Summary.OrphanedNodes != 1 {
+		t.Fatalf("unexpected orphan discovery: %+v", status)
+	}
+	var stopped []process.Identity
+	_, err = NukeGlobal(t.Context(), status, GlobalNukeOptions{
+		GlobalDiscoverOptions: opts,
+		StopOrphan: func(_ context.Context, orphan OrphanedQEMU) error {
+			stopped = append(stopped, orphan.Identity)
+			return nil
+		},
+	})
+	if err != nil || len(stopped) != 1 || stopped[0] != proc.Identity {
+		t.Fatalf("stopped=%v error=%v", stopped, err)
+	}
+}
+
+func TestGlobalDiscoveryKeepsOrphanWithBrokenHomeLink(t *testing.T) {
+	opts := isolatedDiscovery(t)
+	opts.ForNuke = false
+	fixture, _ := preparedStartFixture(t)
+	opts.CurrentHome = fixture.Deployment.Root
+	root := filepath.Join(opts.UserHome, "old")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	proc := fixtureBarnQEMUProcess(t, root, "worker", "7c9e6679-7425-40de-944b-e07fc1f90ae7", 59123, 54001)
+	opts.Processes = []process.LiveProcess{proc}
+	if err := os.Rename(root, root+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", root); err != nil {
+		t.Fatal(err)
+	}
+	status, err := DiscoverGlobal(t.Context(), opts)
+	if err != nil || len(status.Homes) != 2 || !status.Homes[0].Current || status.Summary.OrphanedNodes != 1 || status.Homes[1].State != "orphaned" {
+		t.Fatalf("lost current home or orphan: %+v, %v", status, err)
+	}
+	opts.ForNuke = true
+	if _, err := DiscoverGlobal(t.Context(), opts); err == nil {
+		t.Fatal("accepted a broken link for removal")
 	}
 }
 
@@ -178,6 +330,46 @@ func TestGlobalReusedLedgerPathIsExcluded(t *testing.T) {
 		if home.Root == root {
 			t.Fatalf("reused directory appeared in nuke scope as state=%s has_keys=%t", home.State, home.HasKeys)
 		}
+	}
+}
+
+func TestGlobalIgnoresUnrelatedOldLocations(t *testing.T) {
+	opts := isolatedDiscovery(t)
+	fixture, _ := preparedStartFixture(t)
+	t.Setenv("BARN_HOME", fixture.Deployment.Root)
+	opts.Registry = &state.HomeRegistry{Dir: t.TempDir()}
+	old := t.TempDir()
+	if err := opts.Registry.Register(t.Context(), old, "up", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(old, filepath.Join(t.TempDir(), "retired")); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := t.TempDir()
+	if err := os.Mkdir(filepath.Join(unrelated, "projects"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(unrelated, old); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		for _, nuke := range []bool{false, true} {
+			opts.ForNuke = nuke
+			view, err := DiscoverGlobal(t.Context(), opts)
+			if err != nil || len(view.Homes) != 1 || view.Homes[0].Root != fsutil.CanonicalOrClean(fixture.Deployment.Root) {
+				t.Fatalf("ForNuke=%t, homes=%v, err=%v", opts.ForNuke, view.Homes, err)
+			}
+		}
+	}
+	check()
+	if err := os.Symlink("missing", filepath.Join(opts.UserHome, ".barn")); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	t.Setenv("BARN_HOME", "")
+	if _, err := DiscoverGlobal(t.Context(), opts); err == nil {
+		t.Fatal("ignored a broken link selected as the current home")
 	}
 }
 

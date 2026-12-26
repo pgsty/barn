@@ -18,7 +18,6 @@ import (
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/lock"
-	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/persistent"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/qmp"
@@ -69,7 +68,9 @@ func captureRemovalScope(root string, live []OrphanedQEMU, selected, paths []str
 		if int(stat.Uid) != os.Geteuid() {
 			return fmt.Errorf("cleanup target belongs to a different user: %s", path)
 		}
-		entry := scopeEntry{path: path, device: uint64(stat.Dev), inode: uint64(stat.Ino)}
+		// The root inode binds the preview to the directory. Compare names
+		// within it independently of the spelling used to reach that root.
+		entry := scopeEntry{path: strings.TrimPrefix(path, root), device: uint64(stat.Dev), inode: uint64(stat.Ino)}
 		if info.Mode().IsRegular() && (strings.HasSuffix(path, ".json") || filepath.Base(path) == ".barn-home-id") {
 			digest, _, err := fsutil.SHA256File(path, 8<<20)
 			if err != nil {
@@ -126,10 +127,10 @@ func currentHomeProcesses(root string, opts GlobalDiscoverOptions) ([]OrphanedQE
 			return nil, err
 		}
 	}
-	key := canonicalOrClean(root)
+	key := fsutil.CanonicalOrClean(root)
 	var live []OrphanedQEMU
 	for _, p := range procs {
-		if proc, ok := parseBarnQEMUProcess(p, uid); ok && canonicalOrClean(proc.DataRoot) == key {
+		if proc, ok := parseBarnQEMUProcess(p, uid); ok && fsutil.CanonicalOrClean(proc.DataRoot) == key {
 			live = append(live, proc)
 		}
 	}
@@ -276,16 +277,13 @@ func recoverResidualNodes(ctx context.Context, deployment deploymentInfo, progre
 	return count, nil
 }
 func removeResidualNode(ctx context.Context, deployment deploymentInfo, store state.Store, node state.NodeState, progress activity.Reporter) error {
-	dir, err := store.NodeDir(node.Node)
-	if err != nil {
-		return err
-	}
 	runtime, ok := parseBarnQEMUProcess(process.LiveProcess{Argv: append([]string{node.Invocation.Binary}, node.Invocation.Args...)}, os.Geteuid())
-	if !ok || runtime.Node != node.Node || runtime.VMUUID != node.VMUUID || canonicalOrClean(runtime.DataRoot) != canonicalOrClean(deployment.Root) || runtime.RuntimeDir != node.Runtime.Directory || runtime.QMP != node.Runtime.QMP || runtime.PIDFile != node.Runtime.PIDFile {
+	if !ok || runtime.Node != node.Node || runtime.VMUUID != node.VMUUID || fsutil.CanonicalOrClean(runtime.DataRoot) != fsutil.CanonicalOrClean(deployment.Root) || runtime.RuntimeDir != node.Runtime.Directory || runtime.QMP != node.Runtime.QMP || runtime.PIDFile != node.Runtime.PIDFile {
 		return fmt.Errorf("node %s runtime identity differs from its invocation", node.Node)
 	}
-	if node.RootDisk != filepath.Join(dir, "root.qcow2") || node.Seed != filepath.Join(dir, "seed.iso") || node.NVRAM != "" && node.NVRAM != filepath.Join(dir, "nvram.fd") {
-		return fmt.Errorf("node %s boot disk paths differ from its deployment", node.Node)
+	node, err := nodeFilesAtRoot(deployment.Root, node)
+	if err != nil {
+		return err
 	}
 	if err := finalizePrepared(deployment, node.Node); err != nil {
 		return err
@@ -297,19 +295,11 @@ func removeResidualNode(ctx context.Context, deployment deploymentInfo, store st
 	var disks []persistent.Identity
 	for _, disk := range node.DataDisks {
 		if !disk.Persistent {
-			if !naming.ValidDiskName(disk.Name) || disk.Path != filepath.Join(dir, disk.Name+".qcow2") {
-				return fmt.Errorf("invalid path for node disk %s", disk.Name)
-			}
 			continue
 		}
 		serial, err := identity.DiskSerial(node.Node, disk.Name)
-		if err != nil || !naming.ValidDiskName(disk.Name) || serial != disk.Serial {
+		if err != nil || serial != disk.Serial {
 			return fmt.Errorf("persistent disk %s/%s identity is invalid", node.Node, disk.Name)
-		}
-		local := filepath.Join(dir, disk.Name+".qcow2")
-		retained := filepath.Join(deployment.Root, "disks", node.Node, disk.Name, "disk.qcow2")
-		if disk.Path != local && disk.Path != retained {
-			return fmt.Errorf("persistent disk %s is outside its recorded locations", disk.Name)
 		}
 		disks = append(disks, persistent.Identity{Node: node.Node, Name: disk.Name, Size: disk.Size, Serial: serial, Mount: disk.Mount, Filesystem: privateFilesystem(disk.RequestedFilesystem)})
 	}

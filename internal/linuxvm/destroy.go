@@ -143,10 +143,9 @@ func (m Manager) DestroyWithDisks(ctx context.Context, purge bool) (Status, erro
 }
 
 type destroyTargets struct {
-	nodes    []state.NodeState
-	allNodes []state.NodeState
-	files    map[string][]string
-	dirs     map[string]string
+	nodes []state.NodeState
+	files map[string][]string
+	dirs  map[string]string
 }
 
 type destroyOptions struct {
@@ -249,10 +248,11 @@ func (m Manager) destroyLocked(ctx context.Context, deploymentValue deploymentIn
 			reportNode(activeNode, "failed", returnErr.Error(), true)
 		}
 	}()
-	if err := m.settleAndStopDestroyTargets(ctx, deploymentValue, store, deploymentState, selected, selectedSet, reportNode, &activeNode); err != nil {
+	persistentIdentities, err := m.settleAndStopDestroyTargets(ctx, deploymentValue, store, deploymentState, selected, selectedSet, reportNode, &activeNode)
+	if err != nil {
 		return Status{}, err
 	}
-	collected, err := m.collectDestroyTargets(ctx, deploymentValue, store, deploymentState, selectedSet, reportNode, &activeNode)
+	collected, err := collectDestroyTargets(deploymentValue, store, selected, reportNode, &activeNode)
 	if err != nil {
 		return Status{}, err
 	}
@@ -272,10 +272,6 @@ func (m Manager) destroyLocked(ctx context.Context, deploymentValue deploymentIn
 		} else if !missingPath(err) {
 			return Status{}, err
 		}
-	}
-	persistentIdentities, err := validatePrivatePersistentState(deploymentValue, deploymentState, collected.allNodes)
-	if err != nil {
-		return Status{}, err
 	}
 	deploymentStatePath := filepath.Join(deploymentValue.Root, "state.json")
 	if !partial {
@@ -301,7 +297,7 @@ func (m Manager) destroyLocked(ctx context.Context, deploymentValue deploymentIn
 	return m.finishDestroyedDeployment(ctx, deploymentValue, store, deploymentState, collected.nodes, selected, selectedSet, partial, successor)
 }
 
-func (m Manager) settleAndStopDestroyTargets(ctx context.Context, deploymentValue deploymentInfo, store state.Store, deploymentState state.DeploymentState, selected []string, selectedSet map[string]struct{}, reportNode func(string, string, string, bool), activeNode *string) error {
+func (m Manager) settleAndStopDestroyTargets(ctx context.Context, deploymentValue deploymentInfo, store state.Store, deploymentState state.DeploymentState, selected []string, selectedSet map[string]struct{}, reportNode func(string, string, string, bool), activeNode *string) ([]persistent.Identity, error) {
 	// An interrupted start, stop, or destroy leaves a transitional phase.
 	// Settle it first (status proves the runtime dead, or live and ours), so
 	// destroy can finish the job instead of sending the user elsewhere.
@@ -315,67 +311,80 @@ func (m Manager) settleAndStopDestroyTargets(ctx context.Context, deploymentValu
 		settling := m
 		settling.Nodes = interrupted
 		if _, err := settling.statusForLocked(ctx, deploymentValue, ""); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	needsStop := false
 	stopNodes := make([]string, 0, len(selected))
+	// All attached persistent disks share the inventory. Only selected nodes
+	// need valid boot files, both before stopping and before removal.
+	var allNodes []state.NodeState
 	for _, definition := range deploymentState.Resolved.Nodes {
-		if _, include := selectedSet[definition.Name]; !include {
-			continue
+		_, include := selectedSet[definition.Name]
+		*activeNode = ""
+		if include {
+			*activeNode = definition.Name
 		}
-		*activeNode = definition.Name
 		node, err := store.ReadNode(definition.Name)
 		if missingPath(err) {
 			// A node in the resolved spec without committed state is a pending
 			// creation; there is nothing to stop or destroy for it.
-			reportNode(definition.Name, "removed", "node artifacts already absent", true)
+			if include {
+				reportNode(definition.Name, "removed", "node artifacts already absent", true)
+			}
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
+		}
+		allNodes = append(allNodes, node)
+		if !include {
+			continue
+		}
+		if _, err := nodeFilesAtRoot(deploymentValue.Root, node); err != nil {
+			return nil, err
 		}
 		stopNodes = append(stopNodes, definition.Name)
 		needsStop = needsStop || node.Phase == state.Running || node.Phase == state.Prepared || node.Phase == state.Starting || node.Phase == state.Stopping
 	}
 	*activeNode = ""
+	identities, err := validatePrivatePersistentState(deploymentValue, deploymentState, allNodes)
+	if err != nil {
+		return nil, err
+	}
 	// Known-host cleanup runs after every artifact is gone; a missing tool
 	// found only then would strand a half-destroyed deployment.
 	if _, err := m.lookPath("ssh-keygen"); err != nil {
-		return failure.New(failure.Capability, fmt.Errorf("destroy needs ssh-keygen: %w", err))
+		return nil, failure.New(failure.Capability, fmt.Errorf("destroy needs ssh-keygen: %w", err))
 	}
 	if needsStop {
 		stopper := m
 		stopper.Nodes = stopNodes
 		if _, err := stopper.stopLocked(ctx, deploymentValue); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return identities, nil
 }
 
-func (m Manager) collectDestroyTargets(ctx context.Context, deploymentValue deploymentInfo, store state.Store, deploymentState state.DeploymentState, selectedSet map[string]struct{}, reportNode func(string, string, string, bool), activeNode *string) (destroyTargets, error) {
+func collectDestroyTargets(deploymentValue deploymentInfo, store state.Store, selected []string, reportNode func(string, string, string, bool), activeNode *string) (destroyTargets, error) {
 	result := destroyTargets{
-		nodes:    make([]state.NodeState, 0, len(deploymentState.Resolved.Nodes)),
-		allNodes: make([]state.NodeState, 0, len(deploymentState.Resolved.Nodes)),
-		files:    make(map[string][]string),
-		dirs:     make(map[string]string),
+		nodes: make([]state.NodeState, 0, len(selected)),
+		files: make(map[string][]string),
+		dirs:  make(map[string]string),
 	}
-	for _, definition := range deploymentState.Resolved.Nodes {
-		*activeNode = ""
-		if _, include := selectedSet[definition.Name]; include {
-			*activeNode = definition.Name
-		}
-		node, err := store.ReadNode(definition.Name)
+	for _, name := range selected {
+		*activeNode = name
+		node, err := store.ReadNode(name)
 		if missingPath(err) {
 			continue
 		}
 		if err != nil {
 			return destroyTargets{}, err
 		}
-		result.allNodes = append(result.allNodes, node)
-		if _, include := selectedSet[definition.Name]; !include {
-			continue
+		node, err = nodeFilesAtRoot(deploymentValue.Root, node)
+		if err != nil {
+			return destroyTargets{}, err
 		}
 		reportNode(node.Node, "checking", "checking node files and runtime", false)
 		if node.Phase != state.Stopped && node.Phase != state.Prepared && node.Phase != state.Destroying {

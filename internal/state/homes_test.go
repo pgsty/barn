@@ -8,6 +8,29 @@ import (
 	"testing"
 )
 
+func TestHomeRegistryMergesOldRootsNowAliased(t *testing.T) {
+	registry := HomeRegistry{Dir: t.TempDir()}
+	a, b := t.TempDir(), t.TempDir()
+	for _, root := range []string{a, b} {
+		if err := registry.Register(t.Context(), root, "up", root+".yml"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(a, filepath.Join(t.TempDir(), "retired")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(b, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Register(t.Context(), a, "start", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := registry.List(t.Context())
+	if err != nil || len(got) != 1 || got[0].LastSource != b+".yml" || got[0].LastCommand != "start" {
+		t.Fatalf("refreshed registry: %+v, %v", got, err)
+	}
+}
+
 func TestHomeRegistryRegisterListPruneAndRemove(t *testing.T) {
 	configRoot := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configRoot)

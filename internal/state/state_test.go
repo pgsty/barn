@@ -216,8 +216,9 @@ func TestResolveDataRootRejectsUnsupportedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved != filepath.Clean(root) {
-		t.Fatalf("resolved root = %q, want %q", resolved, root)
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil || resolved != real {
+		t.Fatalf("resolved root = %q, want %q, %v", resolved, real, err)
 	}
 	if err := os.Mkdir(filepath.Join(root, "projects"), 0o700); err != nil {
 		t.Fatal(err)

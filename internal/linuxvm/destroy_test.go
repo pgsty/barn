@@ -107,6 +107,29 @@ func TestDestroyProgressPreservesFailureAndSelectedScope(t *testing.T) {
 	}
 }
 
+func TestDestroyOnlyChecksBootFilesOfSelectedNodes(t *testing.T) {
+	m, store, _ := snapshotFixture(t)
+	_, peer := markFixtureDiskPersistent(t, store)
+	if err := os.Rename(peer.RootDisk, peer.RootDisk+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(peer.RootDisk+".old", peer.RootDisk); err != nil {
+		t.Fatal(err)
+	}
+	m.DataRoot = moveHomeBehindSymlink(t, store.Root)
+	m.BarnVersion = "test"
+	m.Nodes = []string{"node-1"}
+	if _, err := m.DestroyNodes(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Readlink(peer.RootDisk); err != nil {
+		t.Fatalf("unselected disk changed: %v", err)
+	}
+	if _, err := os.Stat(peer.DataDisks[0].Path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrivatePartialRecreateDestroyPreservesPeerState(t *testing.T) {
 	startConfig, _ := preparedStartFixture(t)
 	deploymentValue := startConfig.Deployment

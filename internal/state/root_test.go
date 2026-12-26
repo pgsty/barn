@@ -55,6 +55,28 @@ func TestDataRootFollowsFinalDirectorySymlink(t *testing.T) {
 	}
 }
 
+func TestDataRootResolvesParentAliasBeforeAndAfterCreation(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "storage")
+	if err := os.Symlink(base, alias); err != nil {
+		t.Fatal(err)
+	}
+	input, want := filepath.Join(alias, "lab"), filepath.Join(base, "lab")
+	t.Setenv("BARN_HOME", input)
+	if got, err := ResolveDataRoot(); err != nil || got != want {
+		t.Fatalf("new home = %q, %v", got, err)
+	}
+	if err := os.Mkdir(want, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveExplicitDataRoot(input); err != nil || got != want {
+		t.Fatalf("existing home = %q, %v", got, err)
+	}
+}
+
 func TestDataRootAcceptsUserPathSpellings(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -74,6 +96,36 @@ func TestDataRootAcceptsUserPathSpellings(t *testing.T) {
 		if _, err := ResolveDataRoot(); err == nil {
 			t.Fatalf("home directory accepted as data root: %q", value)
 		}
+	}
+}
+
+func TestHomePathsFollowLinkBeforeParent(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "user")
+	if err := os.MkdirAll(filepath.Join(home, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("user/sub", filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	alias := base + "/link/.."
+	t.Setenv("HOME", alias)
+	t.Setenv("BARN_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", alias+"/config")
+	for _, resolve := range []func() (string, error){ResolveDataRoot, DefaultUserDataRoot} {
+		if root, err := resolve(); err != nil || root != filepath.Join(home, ".barn") {
+			t.Errorf("default data root %q, %v", root, err)
+		}
+	}
+	if reg, err := DefaultHomeRegistry(); err != nil || reg.Dir != filepath.Join(home, "config", "barn") {
+		t.Errorf("registry %q, %v", reg.Dir, err)
+	}
+	t.Setenv("BARN_HOME", alias)
+	if _, err := ResolveDataRoot(); err == nil {
+		t.Error("accepted the user home as the Barn data root")
 	}
 }
 
@@ -98,9 +150,13 @@ func TestDataRootRejectsAccountHomeWhenHOMEUnset(t *testing.T) {
 	if _, err := ResolveDataRoot(); err == nil {
 		t.Fatalf("symlink to account home %s accepted when HOME is unset", alias)
 	}
-	valid := filepath.Join(t.TempDir(), "barn-state")
-	t.Setenv("BARN_HOME", valid)
-	if got, err := ResolveDataRoot(); err != nil || got != valid {
+	parent := t.TempDir()
+	real, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BARN_HOME", filepath.Join(parent, "barn-state"))
+	if got, err := ResolveDataRoot(); err != nil || got != filepath.Join(real, "barn-state") {
 		t.Fatalf("valid explicit BARN_HOME with unset HOME = %q, %v", got, err)
 	}
 }

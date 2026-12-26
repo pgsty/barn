@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/user"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/platform"
 )
 
 const (
@@ -46,27 +46,20 @@ type HomeRegistry struct {
 // creating any directory on disk.
 func DefaultHomeRegistry() (HomeRegistry, error) {
 	configHome := os.Getenv("XDG_CONFIG_HOME")
-	if configHome != "" {
-		if !filepath.IsAbs(configHome) || strings.ContainsAny(configHome, "\x00\r\n") {
-			return HomeRegistry{}, errors.New("XDG_CONFIG_HOME must be an absolute path")
+	if configHome == "" {
+		home, err := platform.AccountHomeDir()
+		if err != nil {
+			return HomeRegistry{}, err
 		}
-		return HomeRegistry{Dir: filepath.Join(filepath.Clean(configHome), "barn")}, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		current, userErr := user.Current()
-		if userErr != nil || current.HomeDir == "" {
-			if err != nil {
-				return HomeRegistry{}, err
-			}
-			return HomeRegistry{}, errors.New("current user has no home directory")
+		if !filepath.IsAbs(home) {
+			return HomeRegistry{}, errors.New("user home directory must be absolute")
 		}
-		home = current.HomeDir
+		configHome = home + "/.config"
+	} else if !filepath.IsAbs(configHome) {
+		return HomeRegistry{}, errors.New("XDG_CONFIG_HOME must be an absolute path")
 	}
-	if !filepath.IsAbs(home) {
-		return HomeRegistry{}, errors.New("user home directory must be absolute")
-	}
-	return HomeRegistry{Dir: filepath.Join(filepath.Clean(home), ".config", "barn")}, nil
+	dir, err := fsutil.CanonicalPath(configHome + "/barn")
+	return HomeRegistry{Dir: dir}, err
 }
 
 func (r HomeRegistry) filePath() string { return filepath.Join(r.Dir, "homes.json") }
@@ -136,9 +129,9 @@ func (r HomeRegistry) writeUnlocked(records []HomeRecord) error {
 	return writeJSON(r.filePath(), doc)
 }
 
-// A path in the ledger is only a hint. A private, random marker follows
-// the directory across renames and disappears when the directory is replaced.
-func homeID(root string, create bool) (string, error) {
+// HomeID reads the private marker that follows a home across renames.
+// Only explicit writes may create a missing marker.
+func HomeID(root string, create bool) (string, error) {
 	path := filepath.Join(root, ".barn-home-id")
 	data, _, err := fsutil.ReadBoundedRegular(path, 64)
 	if errors.Is(err, os.ErrNotExist) && create {
@@ -152,7 +145,7 @@ func homeID(root string, create bool) (string, error) {
 		if !errors.Is(err, os.ErrExist) {
 			return "", err
 		}
-		return homeID(root, false)
+		return HomeID(root, false)
 	}
 	if err != nil {
 		return "", err
@@ -164,23 +157,18 @@ func homeID(root string, create bool) (string, error) {
 }
 
 func (r HomeRecord) MatchesDirectory() (bool, error) {
-	id, err := homeID(r.Root, false)
+	id, err := HomeID(r.Root, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	return id == r.RootID, err
 }
 
-// Register records or refreshes one BARN_HOME in the user ledger, preserving
-// the spelling ResolveDataRoot returns while deduplicating symlink aliases.
+// Register refreshes the canonical home and drops older aliases for it.
 func (r HomeRegistry) Register(ctx context.Context, rawRoot, command, source string) (returnErr error) {
 	resolved, err := ResolveExplicitDataRoot(rawRoot)
 	if err != nil {
 		return err
-	}
-	canonical, err := fsutil.CanonicalPath(resolved)
-	if err != nil {
-		canonical = resolved
 	}
 	held, err := r.acquireLock(ctx)
 	if err != nil {
@@ -192,63 +180,56 @@ func (r HomeRegistry) Register(ctx context.Context, rawRoot, command, source str
 	if err != nil {
 		return fmt.Errorf("read home registry: %w", err)
 	}
-	rootID, err := homeID(resolved, true)
+	rootID, err := HomeID(resolved, true)
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
+	updated := HomeRecord{
+		Root:        resolved,
+		RootID:      rootID,
+		UpdatedAt:   time.Now().UTC(),
+		LastCommand: command,
+		LastSource:  source,
+	}
 	kept := make([]HomeRecord, 0, len(doc.Homes)+1)
-	replaced := false
+	var sourceTime time.Time
 	for _, existing := range doc.Homes {
-		existingCanonical, canonErr := fsutil.CanonicalPath(existing.Root)
-		if canonErr != nil {
-			existingCanonical = existing.Root
-		}
-		if existingCanonical == canonical {
-			updated := HomeRecord{
-				Root:        resolved,
-				RootID:      rootID,
-				UpdatedAt:   now,
-				LastCommand: command,
-				LastSource:  source,
-			}
-			if updated.LastSource == "" {
+		if existing.Root == resolved || fsutil.SameDirectory(existing.Root, resolved) {
+			// Several old paths can now point at this home. Only inherit
+			// an inventory from the same deployment.
+			if source == "" && existing.RootID == rootID && existing.LastSource != "" && existing.UpdatedAt.After(sourceTime) {
 				updated.LastSource = existing.LastSource
+				sourceTime = existing.UpdatedAt
 			}
-			kept = append(kept, updated)
-			replaced = true
 			continue
 		}
 		if _, statErr := os.Stat(existing.Root); !errors.Is(statErr, os.ErrNotExist) {
 			kept = append(kept, existing)
 		}
 	}
-	if !replaced {
-		kept = append(kept, HomeRecord{
-			Root:        resolved,
-			RootID:      rootID,
-			UpdatedAt:   now,
-			LastCommand: command,
-			LastSource:  source,
-		})
-	}
+	return r.writeUnlocked(append(kept, updated))
+}
 
-	return r.writeUnlocked(kept)
+// Records returns the saved hints without following their paths. Callers
+// that need to access a deployment should use List to verify it first.
+func (r HomeRegistry) Records() ([]HomeRecord, error) {
+	if r.Dir == "" || !filepath.IsAbs(r.Dir) {
+		return nil, errors.New("home registry directory must be absolute")
+	}
+	doc, _, err := r.readUnlocked()
+	return doc.Homes, err
 }
 
 // List returns every registered BARN_HOME whose directory still exists on disk,
 // sorted by path. Listing does not modify the registry.
 func (r HomeRegistry) List(ctx context.Context) ([]HomeRecord, error) {
-	if r.Dir == "" || !filepath.IsAbs(r.Dir) {
-		return nil, errors.New("home registry directory must be absolute")
-	}
-	doc, exists, err := r.readUnlocked()
-	if err != nil || !exists {
+	records, err := r.Records()
+	if err != nil {
 		return nil, err
 	}
-	alive := make([]HomeRecord, 0, len(doc.Homes))
-	for _, record := range doc.Homes {
-		info, err := os.Lstat(record.Root)
+	alive := make([]HomeRecord, 0, len(records))
+	for _, record := range records {
+		info, err := os.Stat(record.Root)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -258,20 +239,26 @@ func (r HomeRegistry) List(ctx context.Context) ([]HomeRecord, error) {
 		if !info.IsDir() {
 			continue
 		}
-		if _, err := ResolveExplicitDataRoot(record.Root); err != nil {
-			return nil, err
-		}
-		id, err := homeID(record.Root, false)
-		if errors.Is(err, os.ErrNotExist) || err == nil && id != record.RootID {
-			// Old development ledgers lack the marker. An applied deployment
-			// can still be independently verified; loose files cannot.
-			if record.RootID == "" {
-				if _, readErr := (Store{Root: record.Root}).ReadDeployment(); readErr == nil {
-					alive = append(alive, record)
-				}
+		// A ledger entry is only a hint. Check its identity before applying
+		// Barn layout rules to a directory that may have been repurposed.
+		if record.RootID != "" {
+			matches, err := record.MatchesDirectory()
+			if err != nil {
+				return nil, err
 			}
-			continue
+			if !matches {
+				continue
+			}
+		} else {
+			// Old ledgers without a marker require a real, applied deployment.
+			if info, err := os.Lstat(record.Root); err != nil || !info.IsDir() {
+				continue
+			}
+			if _, err := (Store{Root: record.Root}).ReadDeployment(); err != nil {
+				continue
+			}
 		}
+		record.Root, err = ResolveExplicitDataRoot(record.Root)
 		if err != nil {
 			return nil, err
 		}

@@ -243,7 +243,7 @@ func buildNodeInvocation(config prepareOptions, nodePlan plannedNode, definition
 // Validate the actual QEMU argument builder without creating a disk. Retained
 // disks may be reattached from the persistent store instead of the node slot.
 func (config prepareOptions) checkReplacementInvocations(deployment deploymentInfo, requested spec.Resolved, creating []string) error {
-	plan, err := buildPlanForRoot(canonicalOrClean(deployment.Root), requested, os.Getuid(), nil, nil)
+	plan, err := buildPlanForRoot(deployment.Root, requested, os.Getuid(), nil, nil)
 	if err != nil {
 		return err
 	}

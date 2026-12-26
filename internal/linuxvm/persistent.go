@@ -144,6 +144,10 @@ func validatePrivatePersistentState(deploymentValue deploymentInfo, deploymentSt
 	for _, node := range nodes {
 		for _, dataDisk := range node.DataDisks {
 			if dataDisk.Persistent {
+				dataDisk.Path, err = dataDiskPath(deploymentValue.Root, node.Node, dataDisk)
+				if err != nil {
+					return nil, err
+				}
 				if err := persistent.ValidateSource(deploymentValue.Root, dataDisk.Path); err != nil && !alreadyPreserved(dataDisk, preserved[node.Node+"\x00"+dataDisk.Name]) {
 					return nil, err
 				}
