@@ -4,6 +4,30 @@ Notable user-visible changes.
 
 ## Unreleased
 
+- After moving `BARN_HOME`, leave a symlink at the old path. Barn can
+  then reuse recorded disk paths and snapshots and resume interrupted
+  Linux preparation or Mac VM recreation. Cleanup preserves the home link.
+- Check Linux boot disks and the root image's backing path before stopping
+  nodes for restart, reload or root growth. Recheck file identities before
+  launching QEMU or growing a disk.
+- Keep clock exceptions with the registered home when it moves. Automatic
+  SSH alias updates and removal require a matching home ID. Reinstall
+  aliases once to update a legacy SSH fragment.
+- Keep orphaned QEMU processes visible in `barn ps` when an old home link
+  breaks. Ignore stale registry entries and a dangling default `~/.barn`
+  during discovery. A broken link in the selected home path is an error.
+- Limit node file checks during partial destruction to the selected nodes
+  while still checking shared persistent disks.
+- Accept data disk mount names ending in a hyphen during preparation,
+  preservation and cleanup.
+- Report a broken inventory symlink during `barn setup` without falling
+  back to another inventory. Check for shared directory overlap even when the
+  Barn home does not yet exist under a symlinked parent.
+- Follow directory links before applying `..` in user paths, including
+  inventories, shared folders, local IPSW files and `BARN_HOME`. Reuse the
+  login account's clock job through a linked home and support symlinks
+  to `~/.config/barn` and scheduler directories.
+
 ## 1.7.0 — 2026-12-13
 
 - Save named Linux disk snapshots while guests run or while they are stopped.
