@@ -11,6 +11,23 @@ import (
 	"github.com/pgsty/barn/internal/failure"
 )
 
+func TestSetupReportsDanglingInventoryBeforeFallback(t *testing.T) {
+	cwd := t.TempDir()
+	path := filepath.Join(cwd, "barn.yml")
+	if err := os.Symlink("missing.yml", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "pigsty.yml"), []byte("unused"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []string{"", "meta"} {
+		_, err := ResolveSelection(profile, "", "", config.TemplateOptions{}, false, cwd)
+		if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "does not exist") {
+			t.Fatalf("setup %q ignored the selected inventory: %v", profile, err)
+		}
+	}
+}
+
 func TestFreshUntouchedInitCanUseAnAvailableNetwork(t *testing.T) {
 	cwd := t.TempDir()
 	t.Setenv("BARN_HOME", t.TempDir())

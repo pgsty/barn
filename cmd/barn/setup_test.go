@@ -34,7 +34,7 @@ func (runner *setupSequenceRunner) Run(context.Context, string, ...string) (exec
 func resolveTestSetupSelection(profileName, filePath, cidr string, input vmInputs, cwd string) (setuphost.Selection, error) {
 	useEnv := filePath == ""
 	if useEnv && profileName == "" {
-		if discovered, err := setuphost.DiscoverConfig(cwd); err == nil && discovered != "" {
+		if discovered, err := config.DiscoverPath(cwd); err == nil && discovered != "" {
 			useEnv = false
 		}
 	}

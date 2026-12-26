@@ -31,25 +31,6 @@ type Selection struct {
 	ExplicitNetwork bool
 }
 
-// DiscoverConfig returns the first existing discovery-name path in cwd.
-func DiscoverConfig(cwd string) (string, error) {
-	for _, name := range config.DiscoveryNames {
-		candidate := filepath.Join(cwd, name)
-		info, err := os.Stat(candidate)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		if !info.Mode().IsRegular() {
-			return "", fmt.Errorf("configuration is not a regular file: %s", candidate)
-		}
-		return candidate, nil
-	}
-	return "", nil
-}
-
 // LoadFile expands a user inventory path, parses it, and resolves it.
 func LoadFile(path string, options ...config.InventoryOptions) (config.File, spec.Resolved, error) {
 	absolute, err := fsutil.UserPath(path, "")
@@ -118,15 +99,10 @@ func templateResourceOverrides(resources []config.ResourceResolution) config.Res
 }
 
 func reconcileGeneratedTarget(selection Selection) (Selection, error) {
-	info, err := os.Stat(selection.ConfigPath)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(selection.ConfigPath); errors.Is(err, os.ErrNotExist) {
 		return selection, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return selection, err
-	}
-	if !info.Mode().IsRegular() {
-		return selection, fmt.Errorf("%s is not a regular file; setup will not write through it", selection.ConfigPath)
 	}
 	existingFile, existingResolved, err := LoadFile(selection.ConfigPath, config.InventoryOptions{DefaultImage: selection.TemplateOptions.DefaultImage})
 	if err != nil {
@@ -176,7 +152,7 @@ func ResolveSelection(profileName, filePath, cidr string, options config.Templat
 		}
 		return Selection{Resolved: resolved, File: file, ConfigPath: absolute}, nil
 	}
-	discovered, err := DiscoverConfig(cwd)
+	discovered, err := config.DiscoverPath(cwd)
 	if err != nil {
 		return Selection{}, err
 	}

@@ -93,14 +93,27 @@ func Discover(cwd, explicit string, options ...InventoryOptions) (File, string, 
 			return File{}, "", err
 		}
 	}
+	path, err := DiscoverPath(cwd)
+	if err != nil {
+		return File{}, "", err
+	}
+	if path == "" {
+		return File{}, "", ErrNoConfig
+	}
+	file, err := LoadPath(path, options...)
+	return file, path, err
+}
+
+// DiscoverPath returns the first inventory entry, including a dangling link.
+// Let LoadPath report a broken selection instead of trying a different lab.
+func DiscoverPath(cwd string) (string, error) {
 	for _, name := range DiscoveryNames {
 		candidate := filepath.Join(cwd, name)
 		if _, err := os.Lstat(candidate); err == nil {
-			file, err := LoadPath(candidate, options...)
-			return file, candidate, err
+			return candidate, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return File{}, "", err
+			return "", err
 		}
 	}
-	return File{}, "", ErrNoConfig
+	return "", nil
 }

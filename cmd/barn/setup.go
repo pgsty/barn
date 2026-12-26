@@ -800,7 +800,7 @@ func runSetupCommand(parent context.Context, profileName string, options setupCL
 	}
 	useEnvironment := options.Applied == nil && options.FilePath == ""
 	if useEnvironment && profileName == "" {
-		discovered, discoverErr := setuphost.DiscoverConfig(cwd)
+		discovered, discoverErr := config.DiscoverPath(cwd)
 		if discoverErr != nil {
 			return failSetup(&result, exitUsage, discoverErr)
 		}
