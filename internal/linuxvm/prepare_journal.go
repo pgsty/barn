@@ -35,7 +35,7 @@ func validatePrepareJournal(path string, value prepareJournal) error {
 		valid := (artifact.Kind == "root-overlay" && basename == "root.qcow2") ||
 			(artifact.Kind == "seed" && basename == "seed.iso") ||
 			(artifact.Kind == "nvram" && basename == "nvram.fd") ||
-			(artifact.Kind == "data-disk" && strings.HasSuffix(basename, ".qcow2") && dataName != "root" && naming.ValidNodeName(dataName))
+			(artifact.Kind == "data-disk" && strings.HasSuffix(basename, ".qcow2") && dataName != "root" && naming.ValidDiskName(dataName))
 		if !valid {
 			return errors.New("prepare artifact kind/path is outside the allowlist")
 		}

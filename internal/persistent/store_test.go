@@ -25,6 +25,13 @@ func persistentFixture(t *testing.T) (string, Identity, string) {
 func TestPreserveValidateAndExplicitDelete(t *testing.T) {
 	t.Parallel()
 	root, identity, source := persistentFixture(t)
+	// The mount /data- generates a valid disk name, but not a DNS label.
+	identity.Name, identity.Mount = "data-", "/data-"
+	renamed := filepath.Join(filepath.Dir(source), identity.Name+".qcow2")
+	if err := os.Rename(source, renamed); err != nil {
+		t.Fatal(err)
+	}
+	source = renamed
 	record, err := Preserve(root, identity, source)
 	if err != nil {
 		t.Fatal(err)

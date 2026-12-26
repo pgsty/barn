@@ -297,13 +297,13 @@ func removeResidualNode(ctx context.Context, deployment deploymentInfo, store st
 	var disks []persistent.Identity
 	for _, disk := range node.DataDisks {
 		if !disk.Persistent {
-			if !naming.ValidNodeName(disk.Name) || disk.Path != filepath.Join(dir, disk.Name+".qcow2") {
+			if !naming.ValidDiskName(disk.Name) || disk.Path != filepath.Join(dir, disk.Name+".qcow2") {
 				return fmt.Errorf("invalid path for node disk %s", disk.Name)
 			}
 			continue
 		}
 		serial, err := identity.DiskSerial(node.Node, disk.Name)
-		if err != nil || !naming.ValidNodeName(disk.Name) || serial != disk.Serial {
+		if err != nil || !naming.ValidDiskName(disk.Name) || serial != disk.Serial {
 			return fmt.Errorf("persistent disk %s/%s identity is invalid", node.Node, disk.Name)
 		}
 		local := filepath.Join(dir, disk.Name+".qcow2")

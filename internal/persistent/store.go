@@ -62,7 +62,7 @@ type pendingRecord struct {
 func key(node, name string) string { return node + "\x00" + name }
 
 func validateIdentity(identity Identity) error {
-	if !naming.ValidNodeName(identity.Node) || !naming.ValidNodeName(identity.Name) {
+	if !naming.ValidNodeName(identity.Node) || !naming.ValidDiskName(identity.Name) {
 		return errors.New("persistent disk node/name identity is invalid")
 	}
 	if identity.Serial == "" || identity.Size <= 0 || !filepath.IsAbs(identity.Mount) || filepath.Clean(identity.Mount) != identity.Mount || identity.Mount == "/" {
@@ -418,7 +418,7 @@ func inventory(deploymentRoot string, recoverMoves bool) ([]Record, error) {
 				}
 				continue
 			}
-			if !naming.ValidNodeName(diskEntry.Name()) {
+			if !naming.ValidDiskName(diskEntry.Name()) {
 				return nil, fmt.Errorf("persistent disk store has unexpected disk entry %q", diskEntry.Name())
 			}
 			diskDir := filepath.Join(nodeDir, diskEntry.Name())

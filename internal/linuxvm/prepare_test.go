@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pgsty/barn/internal/config"
 	"github.com/pgsty/barn/internal/disk"
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/platform"
 	"github.com/pgsty/barn/internal/spec"
 )
@@ -114,6 +116,27 @@ func privatePrepareConfig(t *testing.T, root string, disks diskOps) prepareOptio
 		Firmware: platform.Firmware{Code: code, Vars: vars},
 		Backend:  networkBackend{DarwinSocket: "/private/var/run/barn-vmnet.sock", ReconnectMS: 1000},
 		Disks:    disks,
+	}
+}
+
+func TestPrepareUsesInventoryDiskNameRules(t *testing.T) {
+	raw := "all:\n  hosts:\n    10.10.10.10: {nodename: meta, vm_disks: [{path: /data-, size: 4}]}\n"
+	file, err := config.ParseInventory([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := file.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := privatePrepareConfig(t, t.TempDir(), &fakePrivateDisks{})
+	cfg.Resolved.Nodes[0].Disks = resolved.Nodes[0].Disks
+	cfg.Plan, err = buildPlanForRoot(fsutil.CanonicalOrClean(cfg.DeploymentRoot), cfg.Resolved, os.Getuid(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareNode(t.Context(), cfg, "meta"); err != nil {
+		t.Fatal(err)
 	}
 }
 
