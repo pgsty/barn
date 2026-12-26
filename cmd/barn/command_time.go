@@ -303,7 +303,11 @@ func runTimeAuto(cmd *cobra.Command, action string, nodes []string) error {
 	// The timer is shared. Show the requested deployment, even when it was
 	// registered later than the one that installed the job.
 	status.DataRoot = root
-	result := timeAutoResult{Status: status, Enabled: p.Enabled, DisabledNodes: p.Exceptions(root)}
+	disabled, err := p.Exceptions(root)
+	if err != nil {
+		return newRuntimeError(err)
+	}
+	result := timeAutoResult{Status: status, Enabled: p.Enabled, DisabledNodes: disabled}
 	result.Nodes, err = linuxvm.ReadClockStatus(root, p)
 	if err != nil {
 		return newRuntimeError(err)

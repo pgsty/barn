@@ -2,9 +2,7 @@ package timejob
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,25 +16,24 @@ import (
 
 const CheckInterval = 5 * time.Minute
 
-// Preferences live outside the deployment and snapshot stores. Node exceptions
-// are scoped by canonical BARN_HOME, even when several labs use the same names.
-type Policy struct {
-	Enabled  bool                `json:"enabled"`
-	Disabled map[string][]string `json:"disabled_nodes,omitempty"`
-}
+type Policy state.ClockPolicy
 
 func (p Policy) Allows(root, name string) bool {
-	return p.Enabled && !slices.Contains(p.Exceptions(root), name)
+	names, err := p.Exceptions(root)
+	return err == nil && p.Enabled && !slices.Contains(names, name)
 }
 
-func (p Policy) Exceptions(root string) []string {
-	if len(p.Disabled) == 0 {
-		return nil
+func (p Policy) Exceptions(root string) ([]string, error) {
+	id, err := state.HomeID(root, false)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
-	if resolved, err := fsutil.CanonicalPath(root); err == nil {
-		root = resolved
+	if names, ok := p.Disabled[id]; ok {
+		return names, nil
 	}
-	return p.Disabled[root]
+	// Unregistered legacy entries are valid only at their exact location.
+	path, err := fsutil.CanonicalPath(root)
+	return p.Disabled[path], err
 }
 
 func ReadPolicy() (Policy, error) {
@@ -44,18 +41,8 @@ func ReadPolicy() (Policy, error) {
 	if err != nil {
 		return Policy{}, err
 	}
-	data, _, err := fsutil.ReadBoundedRegular(filepath.Join(reg.Dir, "time.json"), 1<<20)
-	if errors.Is(err, os.ErrNotExist) {
-		return Policy{Enabled: true}, nil
-	}
-	if err != nil {
-		return Policy{}, err
-	}
-	var p Policy
-	if err = json.Unmarshal(data, &p); err != nil {
-		return Policy{}, fmt.Errorf("read clock policy: %w", err)
-	}
-	return p, nil
+	p, err := reg.ReadClockPolicy()
+	return Policy(p), err
 }
 
 // A successful disable is a barrier. Every automatic worker has to acquire
@@ -65,10 +52,7 @@ func LockPolicy(ctx context.Context, shared bool) (*lock.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = fsutil.EnsurePrivateDir(reg.Dir, 0700); err != nil {
-		return nil, err
-	}
-	return lock.Acquire(ctx, filepath.Join(reg.Dir, "time.lock"), shared)
+	return reg.LockClockPolicy(ctx, shared)
 }
 
 func SetPolicy(ctx context.Context, root string, nodes []string, enabled bool) (_ Policy, returnErr error) {
@@ -88,10 +72,15 @@ func SetPolicy(ctx context.Context, root string, nodes []string, enabled bool) (
 		if err != nil {
 			return Policy{}, err
 		}
+		id, err := state.HomeID(root, true)
+		if err != nil {
+			return Policy{}, err
+		}
 		if p.Disabled == nil {
 			p.Disabled = make(map[string][]string)
 		}
-		names := p.Disabled[root]
+		names := append(p.Disabled[id], p.Disabled[root]...)
+		delete(p.Disabled, root)
 		for _, name := range nodes {
 			if i := slices.Index(names, name); i >= 0 {
 				if enabled {
@@ -103,9 +92,9 @@ func SetPolicy(ctx context.Context, root string, nodes []string, enabled bool) (
 		}
 		slices.Sort(names)
 		if len(names) == 0 {
-			delete(p.Disabled, root)
+			delete(p.Disabled, id)
 		} else {
-			p.Disabled[root] = names
+			p.Disabled[id] = names
 		}
 	}
 	return p, fsutil.WriteJSONAtomic(filepath.Join(filepath.Dir(held.Path()), "time.json"), p, 0600)

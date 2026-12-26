@@ -193,8 +193,10 @@ func (r HomeRegistry) Register(ctx context.Context, rawRoot, command, source str
 	}
 	kept := make([]HomeRecord, 0, len(doc.Homes)+1)
 	var sourceTime time.Time
+	var retiring bool
 	for _, existing := range doc.Homes {
 		if existing.Root == resolved || fsutil.SameDirectory(existing.Root, resolved) {
+			retiring = retiring || existing.Root != resolved || existing.RootID != rootID
 			// Several old paths can now point at this home. Only inherit
 			// an inventory from the same deployment.
 			if source == "" && existing.RootID == rootID && existing.LastSource != "" && existing.UpdatedAt.After(sourceTime) {
@@ -205,6 +207,13 @@ func (r HomeRegistry) Register(ctx context.Context, rawRoot, command, source str
 		}
 		if _, statErr := os.Stat(existing.Root); !errors.Is(statErr, os.ErrNotExist) {
 			kept = append(kept, existing)
+		} else {
+			retiring = true
+		}
+	}
+	if retiring {
+		if err := r.preserveClockPolicy(ctx); err != nil {
+			return err
 		}
 	}
 	return r.writeUnlocked(append(kept, updated))
@@ -316,6 +325,9 @@ func (r HomeRegistry) Remove(ctx context.Context, roots ...string) (returnErr er
 	}
 	if !changed {
 		return nil
+	}
+	if err := r.preserveClockPolicy(ctx); err != nil {
+		return err
 	}
 	return r.writeUnlocked(kept)
 }

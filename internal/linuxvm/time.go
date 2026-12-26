@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/pgsty/barn/internal/execx"
@@ -293,11 +294,19 @@ type clockBatch struct {
 func (b *clockBatch) prepare(ctx context.Context, m Manager, names []string, policy timejob.Policy) (bool, error) {
 	store := b.store
 	root := store.Root
+	var disabled []string
+	if b.options.Automatic {
+		var err error
+		disabled, err = policy.Exceptions(root)
+		if err != nil {
+			return false, err
+		}
+	}
 	// Settle stale processes. Live guests are verified below without the
 	// deployment lock; do not probe their QMP sockets twice.
 	var settle []string
 	for _, name := range names {
-		if !policy.Allows(root, name) {
+		if slices.Contains(disabled, name) {
 			continue
 		}
 		node, e := store.ReadNode(name)
@@ -332,7 +341,7 @@ func (b *clockBatch) prepare(ctx context.Context, m Manager, names []string, pol
 		node, e := store.ReadNode(name)
 		b.nodes[i] = node
 		switch {
-		case !policy.Allows(root, name):
+		case slices.Contains(disabled, name):
 			row.Action = "disabled"
 		case errors.Is(e, os.ErrNotExist):
 			row.Action = "skipped-stopped"
@@ -633,9 +642,13 @@ func ReadClockStatus(root string, policy timejob.Policy) ([]ClockStatus, error) 
 	if err != nil {
 		return nil, err
 	}
+	disabled, err := policy.Exceptions(root)
+	if err != nil {
+		return nil, err
+	}
 	rows := make([]ClockStatus, 0, len(current.Resolved.Nodes))
 	for _, n := range current.Resolved.Nodes {
-		row := ClockStatus{Name: n.Name, Enabled: policy.Allows(root, n.Name)}
+		row := ClockStatus{Name: n.Name, Enabled: policy.Enabled && !slices.Contains(disabled, n.Name)}
 		if record, ok := records[n.Name]; ok {
 			if node, e := store.ReadNode(n.Name); e == nil && node.VMUUID == record.UUID {
 				row.CheckedAt, row.RestorePending = record.CheckedAt, record.RestorePending

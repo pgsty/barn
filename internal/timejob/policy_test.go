@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/pgsty/barn/internal/fsutil"
+	"github.com/pgsty/barn/internal/state"
 )
 
 func TestClockPolicyGlobalAndPerHome(t *testing.T) {
@@ -37,7 +40,7 @@ func TestClockPolicyGlobalAndPerHome(t *testing.T) {
 	}
 	set(false, "db")
 	p = set(false, "db")
-	if p.Allows(root, "db") || !p.Allows(root, "api") || !p.Allows(other, "db") || len(p.Exceptions(alias)) != 1 {
+	if names, err := p.Exceptions(alias); err != nil || p.Allows(root, "db") || !p.Allows(root, "api") || !p.Allows(other, "db") || len(names) != 1 {
 		t.Fatal(p)
 	}
 	p = set(false)
@@ -58,6 +61,157 @@ func TestClockPolicyGlobalAndPerHome(t *testing.T) {
 	}
 	if bad, err := ReadPolicy(); err == nil || bad.Allows(root, "db") {
 		t.Fatal("unreadable policy permitted a write")
+	}
+}
+
+func TestClockExceptionsAfterMovingHome(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	if _, err := SetPolicy(t.Context(), root, []string{"db"}, false); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "new")
+	if err := os.Rename(root, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadPolicy()
+	if err != nil || p.Allows(target, "db") || p.Allows(root, "db") || !p.Allows(t.TempDir(), "db") {
+		t.Fatalf("moved home lost exceptions: %+v, %v", p, err)
+	}
+	other := t.TempDir()
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetPolicy(t.Context(), other, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	p, err = ReadPolicy()
+	if err != nil || p.Allows(target, "db") || !p.Allows(other, "db") || !p.Allows(root, "db") {
+		t.Fatalf("clock exceptions followed a reused path: %+v, %v", p, err)
+	}
+	p, err = SetPolicy(t.Context(), target, []string{"db"}, true)
+	if err != nil || len(p.Disabled) != 0 {
+		t.Fatalf("stale clock preferences: %+v, %v", p, err)
+	}
+}
+
+func TestLegacyClockPolicyUsesRegisteredIdentity(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	reg, err := state.DefaultHomeRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, other := t.TempDir(), t.TempDir()
+	if err := reg.Register(t.Context(), root, "up", ""); err != nil {
+		t.Fatal(err)
+	}
+	path, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := Policy{Enabled: true, Disabled: map[string][]string{path: {"meta"}}}
+	if err := fsutil.WriteJSONAtomic(filepath.Join(reg.Dir, "time.json"), legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, root); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := ReadPolicy(); err != nil || p.Allows(moved, "meta") {
+		t.Fatalf("legacy exceptions lost: %+v, %v", p, err)
+	}
+	// Reading leaves the legacy file untouched. A blocked migration must
+	// leave the old registry mapping intact for a retry.
+	gate, err := LockPolicy(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+	defer cancel()
+	err = reg.Register(ctx, moved, "start", "")
+	if releaseErr := gate.Release(); releaseErr != nil {
+		t.Fatal(releaseErr)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("migration skipped the clock lock: %v", err)
+	}
+	if p, err := ReadPolicy(); err != nil || p.Allows(moved, "meta") {
+		t.Fatalf("interrupted migration lost exceptions: %+v, %v", p, err)
+	}
+	if err := reg.Register(t.Context(), moved, "start", ""); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := ReadPolicy(); err != nil || p.Allows(moved, "meta") {
+		t.Fatalf("registry refresh lost the previous path: %+v, %v", p, err)
+	}
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(other, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(t.Context(), root, "up", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetPolicy(t.Context(), moved, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := ReadPolicy(); err != nil || !p.Allows(root, "meta") || p.Allows(moved, "meta") {
+		t.Fatalf("legacy exceptions moved to another lab: %+v, %v", p, err)
+	}
+}
+
+func TestClockPolicyRejectsInvalidHomeMarker(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	p, err := SetPolicy(t.Context(), root, []string{"meta"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".barn-home-id"), []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p.Allows(root, "meta") {
+		t.Fatal("damaged marker re-enabled automatic clock changes")
+	}
+}
+
+func TestClockPolicyWithLinkedConfigDirectory(t *testing.T) {
+	dir, target, root := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.Symlink(target, filepath.Join(dir, "barn")); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := state.DefaultHomeRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(t.Context(), root, "up", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetPolicy(t.Context(), root, []string{"db"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := ReadPolicy(); err != nil || p.Allows(root, "db") {
+		t.Fatalf("linked preferences: %+v, %v", p, err)
+	}
+	if err := os.Rename(filepath.Join(target, "time.json"), filepath.Join(target, "real.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.json", filepath.Join(target, "time.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetPolicy(t.Context(), root, nil, true); err == nil {
+		t.Fatal("followed linked policy file")
 	}
 }
 
