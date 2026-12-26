@@ -1,6 +1,7 @@
 package linuxvm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -67,10 +68,8 @@ func (m Manager) Reload(ctx context.Context, requested spec.Resolved) (Status, e
 	if err != nil {
 		return Status{}, err
 	}
-	if drifted, err := runtimeDriftNodes(store, resolvedNodeSelection(requested, selected), boot.Profile); err != nil {
+	if err := checkUpRuntime(store, resolvedNodeSelection(requested, selected), boot.Profile); err != nil {
 		return Status{}, err
-	} else if len(drifted) != 0 {
-		return Status{}, fmt.Errorf("%w: existing node runtime differs for %s", ErrRecreateRequired, strings.Join(drifted, ", "))
 	}
 	if err := m.preflightShares(ctx, deploymentValue, store, persisted.Resolved, requested, selected); err != nil {
 		return Status{}, err
@@ -104,9 +103,21 @@ type existingUpPlan struct {
 	requested                spec.Resolved
 	runtimeRequested         spec.Resolved
 	createNodes              []string
-	hadExistingState         bool
+	expectedHash             string
+	aliases                  []string
 	startExistingAfterCreate bool
 	startedExisting          *Status
+}
+
+func checkUpRuntime(store state.Store, selected spec.Resolved, profile platform.Profile) error {
+	drifted, err := runtimeDriftNodes(store, selected, profile)
+	if err != nil {
+		return err
+	}
+	if len(drifted) != 0 {
+		return fmt.Errorf("%w: existing node runtime differs for %s", ErrRecreateRequired, strings.Join(drifted, ", "))
+	}
+	return nil
 }
 
 func (m Manager) inspectExistingForUp(ctx context.Context, requested spec.Resolved, selected []string, hostProfile platform.Profile, backend networkBackend) (existingUpPlan, error) {
@@ -135,7 +146,7 @@ func (m Manager) inspectExistingForUp(ctx context.Context, requested spec.Resolv
 	if err != nil {
 		return existingUpPlan{}, err
 	}
-	plan.hadExistingState = true
+	plan.expectedHash = persisted.SpecHash
 	requested, err = applyNodeSelection(persisted.Resolved, requested, m.Nodes)
 	if err != nil {
 		return existingUpPlan{}, err
@@ -149,9 +160,11 @@ func (m Manager) inspectExistingForUp(ctx context.Context, requested spec.Resolv
 		_, readErr := store.ReadNode(name)
 		return readErr == nil
 	}
-	if err := refuseDrift(diffResolved(persisted.Resolved, requested, hasState)); err != nil {
+	diff := diffResolved(persisted.Resolved, requested, hasState)
+	if err := refuseDrift(diff); err != nil {
 		return existingUpPlan{}, err
 	}
+	plan.aliases = diff.Aliases
 	selectedSet := nodeNameSet(selected)
 	allRunning, allRunnable := true, true
 	for _, definition := range requested.Nodes {
@@ -192,8 +205,27 @@ func (m Manager) inspectExistingForUp(ctx context.Context, requested spec.Resolv
 		return plan, nil
 	}
 	if allRunning || allRunnable {
+		var expected string
+		if len(diff.Aliases) > 0 {
+			runtime, err := selectRuntime(hostProfile, runtimeRequested)
+			if err != nil {
+				return existingUpPlan{}, err
+			}
+			if err := checkUpRuntime(store, resolvedNodeSelection(requested, selected), runtime.Profile); err != nil {
+				return existingUpPlan{}, err
+			}
+			expected = persisted.SpecHash
+			hash, err := spec.Hash(requested)
+			if err != nil {
+				return existingUpPlan{}, err
+			}
+			persisted = desiredDeploymentState(requested, hash, cmp.Or(m.BarnVersion, persisted.BarnVersion), time.Now().UTC())
+		}
 		// A partial start returns the per-node status together with its error.
-		status, err := m.startExistingWithBackend(ctx, existing, persisted, hostProfile, &backend)
+		status, err := m.startExistingWithBackend(ctx, existing, persisted, hostProfile, &backend, expected)
+		if status.SpecHash == persisted.SpecHash {
+			status.UpdatedAliases = plan.aliases
+		}
 		plan.startedExisting = &status
 		return plan, err
 	}
@@ -253,13 +285,9 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 	if err != nil {
 		return Status{}, err
 	}
-	if upPlan.hadExistingState && upPlan.deployment != nil {
-		drifted, driftErr := runtimeDriftNodes(state.Store{Root: upPlan.deployment.Root}, resolvedNodeSelection(requested, selected), runtime.Profile)
-		if driftErr != nil {
-			return Status{}, driftErr
-		}
-		if len(drifted) != 0 {
-			return Status{}, fmt.Errorf("%w: existing node runtime differs for %s", ErrRecreateRequired, strings.Join(drifted, ", "))
+	if upPlan.expectedHash != "" && upPlan.deployment != nil {
+		if err := checkUpRuntime(state.Store{Root: upPlan.deployment.Root}, resolvedNodeSelection(requested, selected), runtime.Profile); err != nil {
+			return Status{}, err
 		}
 	}
 	if runtime.Profile.Emulated {
@@ -309,6 +337,14 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 		returnErr = lock.JoinRelease(returnErr, allocator, "deployment allocator lock")
 	}()
 	resolved := cloneResolved(requested)
+	// An explicit recreate can use applied state as its inventory. The new
+	// VM starts with today's aliases, independently of the superseded VM.
+	creating := nodeNameSet(createNodes)
+	for i, node := range resolved.Nodes {
+		if _, fresh := creating[node.Name]; fresh {
+			resolved.Nodes[i].IdentityAliases = nil
+		}
+	}
 	sshPorts, err := allocateMissingSSHPorts(resolved, createNodes, make(map[uint16]struct{}), state.Store{Root: deploymentValue.Root})
 	if err != nil {
 		return Status{}, err
@@ -330,7 +366,7 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 		return Status{}, err
 	}
 	knownUUIDs := make(map[string]string)
-	if upPlan.hadExistingState {
+	if upPlan.expectedHash != "" {
 		knownUUIDs, err = committedNodeUUIDs(state.Store{Root: deploymentValue.Root}, resolved, createNodes)
 		if err != nil {
 			return Status{}, err
@@ -366,7 +402,7 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 	if len(createNodes) != 0 {
 		startNodes = append([]string(nil), createNodes...)
 	}
-	controller := vmController{Deployment: deploymentValue, Prepare: prepare, Lifecycle: &lifecycle, Concurrency: m.concurrency(len(resolved.Nodes)), ReadyTimeout: readyTimeout, NoWait: m.NoWait, CreateNodes: createNodes, StartNodes: startNodes, Version: m.BarnVersion, Progress: m.Progress}
+	controller := vmController{Deployment: deploymentValue, ExpectedHash: upPlan.expectedHash, Prepare: prepare, Lifecycle: &lifecycle, Concurrency: m.concurrency(len(resolved.Nodes)), ReadyTimeout: readyTimeout, NoWait: m.NoWait, CreateNodes: createNodes, StartNodes: startNodes, Version: m.BarnVersion, Progress: m.Progress}
 	createResult, err := controller.CreateAndStart(ctx)
 	if err != nil && m.RollbackFailed {
 		err = rollbackCreateFailure(deploymentValue, createResult, err)
@@ -375,7 +411,11 @@ func (m Manager) upWithBackend(ctx context.Context, requested spec.Resolved, pre
 	// Only continue after the controller released its lock cleanly, and never
 	// replay newly started nodes or continue through cancellation/global errors.
 	if partial, partialCreate := err.(*PartialError); upPlan.startExistingAfterCreate && ctx.Err() == nil && (err == nil || partialCreate) {
-		return m.convergeExistingPeers(ctx, deploymentValue, hostProfile, backend, selected, createNodes, createResult, partial, err)
+		status, err := m.convergeExistingPeers(ctx, deploymentValue, hostProfile, backend, selected, createNodes, createResult, partial, err)
+		if status.SpecHash == specHash {
+			status.UpdatedAliases = upPlan.aliases
+		}
+		return status, err
 	}
 	if err != nil {
 		status, statusErr := m.statusFor(ctx, deploymentValue, "")
@@ -402,7 +442,7 @@ func (m Manager) convergeExistingPeers(ctx context.Context, deploymentValue depl
 			peers.Nodes = append(peers.Nodes, name)
 		}
 	}
-	peerStatus, peerErr := peers.startExistingWithBackend(ctx, deploymentValue, deploymentState, hostProfile, &backend)
+	peerStatus, peerErr := peers.startExistingWithBackend(ctx, deploymentValue, deploymentState, hostProfile, &backend, "")
 	var err error
 	switch {
 	case partial != nil:

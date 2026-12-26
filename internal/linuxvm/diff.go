@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/pgsty/barn/internal/failure"
@@ -25,7 +26,8 @@ var ErrNodesRemoved error = failure.New(failure.Conflict, errors.New("inventory 
 type resolvedDiff struct {
 	EnvelopeChanged bool
 	Create          []string // desired nodes without committed state: new peers, or the per-node recreate window
-	Changed         []string // desired nodes whose non-resource definition differs while their state still exists
+	Changed         []string // stateful nodes requiring recreation
+	Aliases         []string // can overlap Resize, applied by up
 	Resize          []string // CPU/memory changes or root disk growth
 	Removed         []string // stateful nodes the desired configuration dropped
 	Unchanged       []string
@@ -50,10 +52,15 @@ func diffResolved(persisted, desired spec.Resolved, hasState func(string) bool) 
 			diff.Create = append(diff.Create, node.Name)
 		case sameEffectiveResolvedNode(persisted, current, desired, node):
 			diff.Unchanged = append(diff.Unchanged, node.Name)
-		case resourceOnlyNodeChange(persisted, current, desired, node):
-			diff.Resize = append(diff.Resize, node.Name)
-		default:
+		case !canUpdateNode(persisted, current, desired, node):
 			diff.Changed = append(diff.Changed, node.Name)
+		default:
+			if !sameAliases(current.Aliases, node.Aliases) {
+				diff.Aliases = append(diff.Aliases, node.Name)
+			}
+			if current.CPUs != node.CPUs || current.Memory != node.Memory || current.RootDisk != node.RootDisk {
+				diff.Resize = append(diff.Resize, node.Name)
+			}
 		}
 	}
 	for _, node := range persisted.Nodes {
@@ -64,7 +71,9 @@ func diffResolved(persisted, desired spec.Resolved, hasState func(string) bool) 
 	return diff
 }
 
-func resourceOnlyNodeChange(first spec.Resolved, firstNode spec.Node, second spec.Resolved, secondNode spec.Node) bool {
+// canUpdateNode permits only mutable metadata and supported resource changes.
+func canUpdateNode(first spec.Resolved, firstNode spec.Node, second spec.Resolved, secondNode spec.Node) bool {
+	firstNode.Aliases, secondNode.Aliases = nil, nil
 	firstNode.Image = effectiveNodeImage(first, firstNode)
 	secondNode.Image = effectiveNodeImage(second, secondNode)
 	if secondNode.RootDisk < firstNode.RootDisk {
@@ -106,12 +115,15 @@ func describeChanges(current, desired spec.Resolved, selected map[string]struct{
 		add(prefix+"image", effectiveNodeImage(current, old), effectiveNodeImage(desired, node))
 		add(prefix+"address", old.Address, node.Address)
 		add(prefix+"control node", old.Control, node.Control)
+		if !sameAliases(old.Aliases, node.Aliases) {
+			add(prefix+"aliases", old.Aliases, node.Aliases)
+		}
 		for _, item := range []struct {
 			name          string
 			before, after any
 		}{
 			{"data disks", old.Disks, node.Disks}, {"shared directories", old.Shares, node.Shares},
-			{"port forwards", old.Forwards, node.Forwards}, {"aliases", old.Aliases, node.Aliases},
+			{"port forwards", old.Forwards, node.Forwards},
 		} {
 			if !reflect.DeepEqual(item.before, item.after) {
 				changes = append(changes, prefix+item.name+" changed")
@@ -134,8 +146,29 @@ func sameEffectiveResolvedNode(first spec.Resolved, firstNode spec.Node, second 
 	return sameResolvedNode(firstNode, secondNode)
 }
 
-// Keep the exact hash inputs of existing, equivalent nodes during expansion.
-// In particular, "auto" does not change a filesystem already chosen on disk.
+func sameAliases(a, b []string) bool {
+	return slices.Equal(a, b) || len(a) == len(b) && slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
+// Keep one immutable hash input across any number of edits. Returning to the
+// initial set restores the original representation, including a nil list.
+func withAliases(node spec.Node, aliases []string) spec.Node {
+	if sameAliases(node.Aliases, aliases) {
+		return node
+	}
+	if node.IdentityAliases == nil {
+		node.IdentityAliases = append([]string{}, node.Aliases...)
+	}
+	if sameAliases(node.IdentityAliases, aliases) {
+		aliases, node.IdentityAliases = node.IdentityAliases, nil
+	}
+	node.Aliases = append([]string(nil), aliases...)
+	return node
+}
+
+// Project in-place changes onto the committed representation. This makes
+// the plan hash match the result of resize followed by up, including the
+// original filesystem chosen for "auto" and the VM's first alias list.
 func preserveCommittedDefinitions(store state.Store, applied, desired spec.Resolved) spec.Resolved {
 	if !equalResolvedEnvelope(applied, desired) {
 		return desired
@@ -147,11 +180,13 @@ func preserveCommittedDefinitions(store state.Store, applied, desired spec.Resol
 	desired.Nodes = append([]spec.Node(nil), desired.Nodes...)
 	for i, node := range desired.Nodes {
 		old, ok := previous[node.Name]
-		if !ok || reflect.DeepEqual(old, node) || !sameEffectiveResolvedNode(applied, old, desired, node) {
+		if !ok || reflect.DeepEqual(old, node) || !canUpdateNode(applied, old, desired, node) {
 			continue
 		}
 		if _, err := store.ReadNode(node.Name); err == nil {
-			desired.Nodes[i] = cloneNode(old)
+			updated := withAliases(old, node.Aliases)
+			updated.CPUs, updated.Memory, updated.RootDisk = node.CPUs, node.Memory, node.RootDisk
+			desired.Nodes[i] = cloneNode(updated)
 		}
 	}
 	return desired
@@ -167,6 +202,11 @@ func equalResolvedEnvelope(first, second spec.Resolved) bool {
 // "auto" keeps whatever filesystem the guest already formatted, so auto never
 // differs from a concrete xfs or ext4 on the other side.
 func sameResolvedNode(first, second spec.Node) bool {
+	first.IdentityAliases, second.IdentityAliases = nil, nil
+	if !sameAliases(first.Aliases, second.Aliases) {
+		return false
+	}
+	first.Aliases, second.Aliases = nil, nil
 	first, second = alignAutoFilesystems(first, second)
 	firstData, firstErr := spec.CanonicalJSON(spec.Resolved{Nodes: []spec.Node{first}})
 	secondData, secondErr := spec.CanonicalJSON(spec.Resolved{Nodes: []spec.Node{second}})
@@ -197,9 +237,8 @@ func alignAutoFilesystems(first, second spec.Node) (spec.Node, spec.Node) {
 // says auto, the resolved spec leaves the field empty.
 func autoFilesystem(value string) bool { return value == "" || value == "auto" }
 
-// refuseDrift is the one converge boundary: up and reload apply additions
-// and starts, and both report definition drift or removed nodes for the
-// explicit recreate/destroy paths instead of acting on them.
+// up and reload apply additions, starts and alias edits. All other changes
+// require an explicit resize, recreate or destroy.
 func refuseDrift(diff resolvedDiff) error {
 	if diff.EnvelopeChanged {
 		return failure.WithNext(fmt.Errorf("%w: deployment-level settings changed", ErrRecreateRequired), "barn plan, then barn recreate")

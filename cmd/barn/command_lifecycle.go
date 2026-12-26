@@ -17,7 +17,8 @@ type lifecycleHelp struct {
 var lifecycleHelpByName = map[string]lifecycleHelp{
 	"plan": {
 		long: `Compare the desired inventory with the applied deployment and classify each
-selected node as create, resize, recreate, missing, or unchanged. Plan is read-only.
+selected node for creation, startup, alias updates, resize or recreation.
+Plan also reports missing and unchanged nodes. It is read-only.
 It uses -f first, then local discovery, then the last applied inventory.`,
 		example: `  barn plan                # inspect all pending changes
   barn plan -f pigsty.yml  # compare one explicit desired inventory
@@ -32,10 +33,13 @@ barn.yml if no inventory or applied deployment exists. New labs default to
 Debian 13 on the host architecture. Use init to customize the inventory first.
 For unattended preparation, run setup --yes before up.
 
-Changed node definitions and nodes removed from the inventory are reported,
-never applied: use resize for CPU/memory changes or root growth, recreate for other node
-changes, and destroy for removals. A missing host share fails only its node;
-restore the original directory or mount before retrying it.`,
+Apply vm_alias changes in place. Running guests refresh their hosts entries
+and control SSH configuration unless --no-wait is set. To update the host's
+/etc/hosts, run barn hosts install separately.
+
+Use resize for CPU/memory changes or root growth, recreate for other node
+changes, and destroy for removals. A missing host share fails only its node.
+Restore the original directory or mount before retrying it.`,
 		example: `  barn up                           # start your first VM, or continue the current lab
   barn up meta                      # converge only the meta node
   barn up -I d13 -A amd64            # override the image and guest architecture
@@ -63,9 +67,9 @@ inventory. Use reload when the inventory may contain new nodes.`,
 	},
 	"reload": {
 		long: `Stop the selected nodes, re-read the inventory, and run up. New nodes are
-created; CPU/memory changes or root growth need resize, other changed definitions need
-recreate, and removed nodes still need destroy. These changes are refused
-before anything stops.`,
+created and vm_alias changes are applied. Use up for alias updates without
+restarting running nodes. Changes requiring resize, recreate or destroy
+are refused before anything stops.`,
 		example: `  barn reload                       # re-read the discovered inventory
   barn reload -f pigsty.yml         # reload from an explicit desired inventory
   barn reload --mirror              # use the China official repository for downloads
@@ -79,6 +83,7 @@ stops QEMU, expands the image, boots the guest, grows its last plain ext4/XFS
 root partition and filesystem, and verifies capacity. An initially stopped
 VM temporarily boots and returns to stopped. Repeat the same target after
 an interruption; VM identity, data and SSH keys are retained.
+Run up after resize to apply pending vm_alias changes.
 Images, data disks, networking and shares require recreate. This command
 does not modify the inventory.`,
 		example: `  barn resize -C 2 -M 4GiB -S 1 meta

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -141,6 +142,7 @@ func missingPath(err error) bool {
 func cloneNode(node spec.Node) spec.Node {
 	result := node
 	result.Aliases = append([]string(nil), node.Aliases...)
+	result.IdentityAliases = slices.Clone(node.IdentityAliases)
 	result.Disks = append([]spec.Disk(nil), node.Disks...)
 	result.Forwards = append([]spec.Forward(nil), node.Forwards...)
 	result.Shares = append([]spec.Share(nil), node.Shares...)

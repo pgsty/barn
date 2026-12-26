@@ -39,10 +39,11 @@ type NodeStatus struct {
 }
 
 type Status struct {
-	OperationID string       `json:"operation_id,omitempty"`
-	SpecHash    string       `json:"spec_hash"`
-	Nodes       []NodeStatus `json:"nodes"`
-	Message     string       `json:"message,omitempty"`
+	OperationID    string       `json:"operation_id,omitempty"`
+	SpecHash       string       `json:"spec_hash"`
+	Nodes          []NodeStatus `json:"nodes"`
+	Message        string       `json:"message,omitempty"`
+	UpdatedAliases []string     `json:"updated_aliases,omitempty"`
 	// Note carries context that must remain visible alongside a status or progress table.
 	Note string `json:"note,omitempty"`
 }

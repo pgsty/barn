@@ -50,7 +50,7 @@ func TestGuestMetadataExpansionRemovalAndUserConfig(t *testing.T) {
 		}
 	}
 	apply()
-	resolved.Nodes = append(resolved.Nodes, spec.Node{Name: "node-1", Address: "10.10.10.11"})
+	resolved.Nodes = append(resolved.Nodes, spec.Node{Name: "node-1", Address: "10.10.10.11", Aliases: []string{"old.example"}})
 	apply()
 	hosts, err := os.ReadFile(hostsPath)
 	if err != nil {
@@ -62,6 +62,18 @@ func TestGuestMetadataExpansionRemovalAndUserConfig(t *testing.T) {
 	}
 	if !strings.Contains(string(hosts), "10.10.10.11 node-1") || !strings.Contains(string(config), "node-1") {
 		t.Fatal("new peer is missing")
+	}
+	resolved.Nodes[1] = withAliases(resolved.Nodes[1], []string{"new.example"})
+	apply()
+	for _, path := range []string{hostsPath, configPath} {
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), "new.example") || strings.Contains(string(data), "old.example") {
+			t.Fatalf("alias refresh in %s: %s %v", path, data, err)
+		}
+	}
+	config, err = os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
 	}
 	apply()
 	again, err := os.ReadFile(configPath)

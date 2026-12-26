@@ -44,7 +44,7 @@ func printPlanTable(out io.Writer, plan linuxvm.LifecyclePlan, resolved spec.Res
 		names  []string
 		action string
 	}{
-		{plan.Start, "start"}, {plan.Create, "create"}, {plan.Resize, "resize"}, {plan.Recreate, "recreate"}, {plan.Missing, "missing"},
+		{plan.Aliases, "update aliases"}, {plan.Start, "start"}, {plan.Create, "create"}, {plan.Resize, "resize"}, {plan.Recreate, "recreate"}, {plan.Missing, "missing"},
 	} {
 		for _, name := range group.names {
 			actions[name] = group.action

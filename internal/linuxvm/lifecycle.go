@@ -17,10 +17,10 @@ import (
 )
 
 func (m Manager) startExisting(ctx context.Context, deploymentValue deploymentInfo, deploymentState state.DeploymentState, profile platform.Profile) (Status, error) {
-	return m.startExistingWithBackend(ctx, deploymentValue, deploymentState, profile, nil)
+	return m.startExistingWithBackend(ctx, deploymentValue, deploymentState, profile, nil, "")
 }
 
-func (m Manager) startExistingWithBackend(ctx context.Context, deploymentValue deploymentInfo, deploymentState state.DeploymentState, profile platform.Profile, preflighted *networkBackend) (_ Status, returnErr error) {
+func (m Manager) startExistingWithBackend(ctx context.Context, deploymentValue deploymentInfo, deploymentState state.DeploymentState, profile platform.Profile, preflighted *networkBackend, expectedHash string) (_ Status, returnErr error) {
 	preStartStore := state.Store{Root: deploymentValue.Root}
 	selected, selectionErr := committedNodeNames(preStartStore, deploymentState.Resolved, m.Nodes)
 	var backend networkBackend
@@ -76,6 +76,15 @@ func (m Manager) startExistingWithBackend(ctx context.Context, deploymentValue d
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment start lock")
 	}()
+	if expectedHash != "" {
+		if err := checkUpState(preStartStore, expectedHash); err != nil {
+			return Status{}, err
+		}
+		if err := ensureDeploymentState(preStartStore, deploymentState); err != nil {
+			return Status{}, err
+		}
+		m.report("deployment-state", "Updated VM aliases")
+	}
 	return m.startExistingLocked(ctx, deploymentValue, deploymentState, backend, selected)
 }
 
@@ -260,5 +269,5 @@ func (m Manager) Restart(ctx context.Context) (Status, error) {
 	if _, err := m.stop(ctx, deploymentValue.Root); err != nil {
 		return Status{}, err
 	}
-	return m.startExistingWithBackend(ctx, deploymentValue, deploymentState, profile, &backend)
+	return m.startExistingWithBackend(ctx, deploymentValue, deploymentState, profile, &backend, "")
 }

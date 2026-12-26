@@ -91,6 +91,7 @@ func TestUpAttemptsExistingPeersAfterNewNodePrepareFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	requested := cloneResolved(persisted.Resolved)
+	requested.Nodes[0].Aliases = []string{"new.example"}
 	third := cloneNode(requested.Nodes[1])
 	third.Name, third.Address = "node-2", "10.10.10.12"
 	third.Shares = []spec.Share{share}
@@ -101,13 +102,16 @@ func TestUpAttemptsExistingPeersAfterNewNodePrepareFailure(t *testing.T) {
 		return networkBackend{DarwinSocket: "/fixture/vmnet.sock", ReconnectMS: 1000}, nil
 	}
 	manager.dialSSHAddressFn = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
-	_, err = manager.Up(context.Background(), requested)
+	status, err := manager.Up(context.Background(), requested)
 	var partial *PartialError
 	if !errors.As(err, &partial) || partial.Total != 3 || len(partial.Failures) != 3 {
 		t.Fatalf("new prepare failure must not skip two existing peers: %T %v", err, err)
 	}
 	if partial.Failures[2].Node != "node-2" || partial.Failures[2].Stage != "prepare" || !strings.Contains(partial.Failures[2].Error, share.Host) {
 		t.Fatalf("lost original prepare cause: %+v", partial.Failures)
+	}
+	if strings.Join(status.UpdatedAliases, ",") != "meta" {
+		t.Fatalf("lost committed alias change during expansion: %+v", status)
 	}
 }
 
@@ -123,8 +127,11 @@ func TestUpExistingPartialStartKeepsNodeStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := privateShareCapabilityManager(t, fixture, unavailableSharePeerRunner{})
+	manager.BarnVersion = "test"
 	manager.dialSSHAddressFn = func(string, string) (net.Conn, error) { return nil, errors.New("unused") }
-	status, err := manager.Up(context.Background(), cloneResolved(persisted.Resolved))
+	desired := cloneResolved(persisted.Resolved)
+	desired.Nodes[0].Aliases = nil
+	status, err := manager.Up(context.Background(), desired)
 	var partial *PartialError
 	if !errors.As(err, &partial) || partial.Total != 2 {
 		t.Fatalf("expected a two-node partial start, got %T %v", err, err)
@@ -133,6 +140,9 @@ func TestUpExistingPartialStartKeepsNodeStatus(t *testing.T) {
 	// nodes failed exactly when the operator needs the per-node table.
 	if len(status.Nodes) != 2 {
 		t.Fatalf("partial up lost node status: %+v", status)
+	}
+	if strings.Join(status.UpdatedAliases, ",") != "meta" {
+		t.Fatalf("lost alias removal on the existing-node path: %+v", status)
 	}
 }
 

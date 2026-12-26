@@ -223,6 +223,7 @@ installation, shared folders, desktop controls, and cleanup.
 | Inspect machines | `barn status` |
 | Review inventory changes | `barn plan` |
 | Create nodes or finish interrupted setup | `barn up` |
+| Apply `vm_alias` changes without restarting a running VM | `barn up meta` |
 | Run a guest command | `barn exec meta -- hostname` |
 | Stop / resume the lab | `barn stop` / `barn start` |
 | Change CPU, memory, or root disk | `barn resize meta` |

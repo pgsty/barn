@@ -445,6 +445,18 @@ func renderPlanText(stdout io.Writer, plan linuxvm.LifecyclePlan, resolved spec.
 		}
 		textField(stdout, 12, "resize", detail)
 	}
+	if len(plan.Aliases) != 0 {
+		detail := strings.Join(plan.Aliases, ", ")
+		if plan.Blocked == "" {
+			switch plan.Action {
+			case "resize":
+				detail += "  (after resize: " + applyCommand("up", nodes) + ")"
+			case "converge":
+				detail += "  (apply: " + applyCommand("up", nodes) + ")"
+			}
+		}
+		textField(stdout, 12, "aliases", detail)
+	}
 	if len(plan.Missing) != 0 {
 		textField(stdout, 12, "missing", strings.Join(plan.Missing, ", ")+"  (not in the inventory; remove with: barn destroy "+strings.Join(plan.Missing, " ")+")")
 	}
@@ -625,8 +637,8 @@ func runPrivateCommand(parent context.Context, command string, resolved spec.Res
 	if err != nil {
 		return lifecycleFailureOutcome(command, operationID, source, options, retryOptions, status, reconciledSSHConfig, warnings, err)
 	}
-	if verboseOutput(stderr) && (command == "up" || command == "reload") {
-		suggestHostsPublication(resolved, stderr)
+	if !structuredOutput(stderr) && (command == "up" || command == "reload") {
+		suggestHostsPublication(resolved, len(status.UpdatedAliases) > 0, stderr)
 	}
 	if startupCommand(command) {
 		warnLifecycleImages(ctx, resolved, repository, stderr)
@@ -1049,17 +1061,19 @@ func destroyScope(resolved spec.Resolved, nodes []string, deletePersistent, purg
 	return scope
 }
 
-// suggestHostsPublication reminds the user once per up that declared host
-// aliases are reachable by name only after `barn hosts install`. Best
-// effort: any read problem stays silent.
-func suggestHostsPublication(resolved spec.Resolved, stderr io.Writer) {
+// Publishing to the host is opt-in. Even removing the last alias can leave a
+// previously installed hosts block out of date.
+func suggestHostsPublication(resolved spec.Resolved, changed bool, stderr io.Writer) {
+	if !changed && !verboseOutput(stderr) {
+		return
+	}
 	hasAliases := false
 	for _, node := range resolved.Nodes {
 		if len(node.Aliases) != 0 {
 			hasAliases = true
 		}
 	}
-	if !hasAliases {
+	if !hasAliases && !changed {
 		return
 	}
 	target, err := hostconfig.NativePath()
@@ -1067,8 +1081,12 @@ func suggestHostsPublication(resolved spec.Resolved, stderr io.Writer) {
 		return
 	}
 	published, err := hostconfig.HasOwnedBlock(target)
-	if err != nil || published {
+	if err != nil {
 		return
 	}
-	warningf(stderr, "declared host aliases are not published; run `barn hosts install --yes` to add them to %s", target)
+	if published && changed {
+		infof(stderr, "run `barn hosts install` to refresh %s, adding -f <inventory> to include vm_hosts", target)
+	} else if !published && hasAliases && verboseOutput(stderr) {
+		warningf(stderr, "declared host aliases are not published; run `barn hosts install --yes` to add them to %s", target)
+	}
 }

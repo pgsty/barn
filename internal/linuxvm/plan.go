@@ -86,6 +86,17 @@ func validateResolved(value spec.Resolved) error {
 	if controls != 1 {
 		return fmt.Errorf("plan requires exactly one control node, got %d", controls)
 	}
+	for _, node := range value.Nodes {
+		for _, alias := range node.Aliases {
+			if !naming.ValidDNSName(alias) {
+				return fmt.Errorf("node %s has invalid host alias %q", node.Name, alias)
+			}
+			if _, used := names[alias]; used {
+				return fmt.Errorf("node %s alias %q is already a node name or alias", node.Name, alias)
+			}
+			names[alias] = struct{}{}
+		}
+	}
 	return nil
 }
 

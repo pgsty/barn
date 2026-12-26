@@ -4,6 +4,11 @@ Notable user-visible changes.
 
 ## Unreleased
 
+- Apply Linux `vm_alias` changes with `barn up` without restarting running
+  VMs or replacing disks. `barn plan` lists alias updates separately. Run
+  `barn hosts install` again if you publish names to the host's `/etc/hosts`.
+  Before downgrading to 1.7.0, reapply the original alias sets with the newer
+  CLI. The older reader rejects the new `identity_aliases` state field.
 - After moving `BARN_HOME`, leave a symlink at the old path. Barn can
   then reuse recorded disk paths and snapshots and resume interrupted
   Linux preparation or Mac VM recreation. Cleanup preserves the home link.

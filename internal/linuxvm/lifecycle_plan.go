@@ -29,6 +29,7 @@ type LifecyclePlan struct {
 	Nodes           []string `json:"nodes"`
 	Destructive     bool     `json:"destructive"`
 	Create          []string `json:"create,omitempty"`
+	Aliases         []string `json:"aliases,omitempty"`
 	Recreate        []string `json:"recreate,omitempty"`
 	Resize          []string `json:"resize,omitempty"`
 	Missing         []string `json:"missing,omitempty"`
@@ -104,6 +105,7 @@ func (m Manager) Plan(ctx context.Context, requested spec.Resolved) (LifecyclePl
 	diff := diffResolved(deploymentState.Resolved, requested, hasState)
 	result.Changes = describeChanges(deploymentState.Resolved, requested, selectedSet)
 	recordPendingRootResizes(store, requested, selected, &diff, &result)
+	result.Aliases = selectedNodeList(diff.Aliases, selectedSet)
 
 	if len(m.Nodes) == 0 {
 		result.Create = append([]string(nil), diff.Create...)
@@ -206,6 +208,7 @@ func (m Manager) finalizeLifecyclePlanAction(ctx context.Context, store state.St
 			}
 		}
 		result.Resize = nil
+		result.Aliases = nil
 		return result, nil
 	case len(diff.Removed) != 0:
 		result.Action = "blocked-removal"
@@ -260,7 +263,7 @@ func (m Manager) finalizeLifecyclePlanAction(ctx context.Context, store state.St
 	case len(result.Resize) != 0:
 		result.Action = "resize"
 		result.Start = nil // Resize leaves an already stopped VM stopped.
-	case len(result.Create) != 0:
+	case len(result.Create) != 0 || len(result.Aliases) != 0 && allStartable:
 		result.Action = "converge"
 	case allRunning:
 		result.Action = "none"

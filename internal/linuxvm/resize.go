@@ -30,6 +30,15 @@ type resizeGuestResources struct {
 }
 
 func resizeTargets(current, desired spec.Resolved, selected []string, store state.Store) (spec.Resolved, []string, error) {
+	// Resize commits one node at a time. Leave the whole alias set for up,
+	// including moves between a selected node and an unselected peer.
+	desired = cloneResolved(desired)
+	for i, node := range desired.Nodes {
+		if before, ok := nodeSpec(current, node.Name); ok {
+			desired.Nodes[i].Aliases = before.Aliases
+			desired.Nodes[i].IdentityAliases = before.IdentityAliases
+		}
+	}
 	merged, err := applyNodeSelection(current, desired, selected)
 	if err != nil {
 		return spec.Resolved{}, nil, err

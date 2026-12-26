@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/spec"
@@ -37,11 +38,23 @@ func envelopeOf(value spec.Resolved) spec.Resolved {
 	return envelope
 }
 
-// additiveResolvedChange reports whether desired differs from existing only
-// by node additions, or by replacing definitions of nodes whose state was
-// already destroyed (the per-node recreate window). Nodes may never disappear
-// here — removal is an explicit destroy, not a state-commit side effect.
-func additiveResolvedChange(store state.Store, existing, desired spec.Resolved) bool {
+// Check the preflight view under the deployment lock before preparing disks
+// or publishing aliases. In particular, a stale up must not undo a peer edit.
+func checkUpState(store state.Store, expected string) error {
+	current, err := store.ReadDeployment()
+	if err != nil {
+		return err
+	}
+	if current.SpecHash != expected {
+		return failure.New(failure.Conflict, errors.New("deployment changed while preparing up")).Because("deployment_changed").Then("review the inventory and retry up")
+	}
+	return nil
+}
+
+// An up may add nodes or replace definitions whose state was already
+// destroyed. A committed VM permits only the exact alias transition derived
+// from its current definition. Removal always requires an explicit destroy.
+func permittedUpChange(store state.Store, existing, desired spec.Resolved) bool {
 	if !reflect.DeepEqual(envelopeOf(existing), envelopeOf(desired)) {
 		return false
 	}
@@ -49,24 +62,23 @@ func additiveResolvedChange(store state.Store, existing, desired spec.Resolved) 
 	for _, node := range desired.Nodes {
 		desiredNodes[node.Name] = node
 	}
-	for _, node := range existing.Nodes {
-		if _, kept := desiredNodes[node.Name]; !kept {
+	for _, current := range existing.Nodes {
+		node, kept := desiredNodes[current.Name]
+		if !kept {
 			return false
-		}
-	}
-	existingNodes := make(map[string]spec.Node, len(existing.Nodes))
-	for _, node := range existing.Nodes {
-		existingNodes[node.Name] = node
-	}
-	for _, node := range desired.Nodes {
-		current, known := existingNodes[node.Name]
-		if !known {
-			continue
 		}
 		if reflect.DeepEqual(current, node) {
 			continue
 		}
-		if _, err := store.ReadNode(node.Name); !errors.Is(err, os.ErrNotExist) {
+		committed, err := store.ReadNode(node.Name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(withAliases(current, node.Aliases), node) {
+			return false
+		}
+		hash, err := spec.NodeHash(existing, node.Name)
+		if err != nil || hash != committed.SpecHash || finishPrepareJournal(store, committed) != nil {
 			return false
 		}
 	}
@@ -84,7 +96,7 @@ func ensureDeploymentState(store state.Store, desired state.DeploymentState) err
 	if existing.SpecHash == desired.SpecHash && reflect.DeepEqual(existing.Resolved, desired.Resolved) {
 		return nil
 	}
-	if !additiveResolvedChange(store, existing.Resolved, desired.Resolved) {
+	if !permittedUpChange(store, existing.Resolved, desired.Resolved) {
 		return errors.New("will not commit node state over a different deployment state")
 	}
 	return store.WriteDeployment(desired)

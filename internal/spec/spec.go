@@ -66,6 +66,11 @@ type Node struct {
 	Disks    []Disk    `json:"disks,omitempty"`
 	Forwards []Forward `json:"forwards,omitempty"`
 	Shares   []Share   `json:"shares,omitempty"`
+
+	// IdentityAliases pins the original hash input after an in-place alias
+	// edit. nil means use Aliases, [] means the VM started without aliases.
+	// Only the deployment record needs this field. Inventory never sets it.
+	IdentityAliases []string `json:"identity_aliases,omitzero"`
 }
 
 type PrivateNetwork struct {
@@ -121,14 +126,15 @@ func Hash(value Resolved) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-// NodeResolved narrows a resolved spec to its deployment envelope plus exactly
-// one node. Its hash is the node-scoped drift identity: adding or changing a
-// peer never moves another node's hash, while any envelope change (network,
-// image default, SSH user) moves every node. A single-node deployment's node
-// hash equals its deployment hash by construction.
+// NodeResolved returns the hash inputs for one VM. The deployment hash covers
+// current aliases, but seeds, prepared nodes and snapshots retain the original
+// alias input, including the exact ordering used by older Barn versions.
 func NodeResolved(value Resolved, name string) (Resolved, bool) {
 	for _, node := range value.Nodes {
 		if node.Name == name {
+			if node.IdentityAliases != nil {
+				node.Aliases, node.IdentityAliases = node.IdentityAliases, nil
+			}
 			narrowed := value
 			if value.Private != nil {
 				privateNetwork := *value.Private

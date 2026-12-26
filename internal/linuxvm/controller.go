@@ -11,6 +11,7 @@ import (
 	"github.com/pgsty/barn/internal/activity"
 	"github.com/pgsty/barn/internal/failure"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/state"
 )
 
 type NodeFailure struct {
@@ -76,6 +77,7 @@ func (e *PartialError) Error() string {
 
 type vmController struct {
 	Deployment   deploymentInfo
+	ExpectedHash string
 	Prepare      prepareOptions
 	Lifecycle    nodeLifecycle
 	Concurrency  int
@@ -164,6 +166,11 @@ func (controller vmController) CreateAndStart(ctx context.Context) (_ createOutc
 	defer func() {
 		returnErr = lock.JoinRelease(returnErr, deploymentLock, "deployment controller lock")
 	}()
+	if controller.ExpectedHash != "" {
+		if err := checkUpState(state.Store{Root: controller.Deployment.Root}, controller.ExpectedHash); err != nil {
+			return result, err
+		}
+	}
 	createNames, err := selectedNodeNames(controller.Prepare.Resolved, controller.CreateNodes)
 	if err != nil {
 		return result, err

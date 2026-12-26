@@ -56,18 +56,6 @@ func applyNodeSelection(current, desired spec.Resolved, selectors []string) (spe
 	if err := validateResolved(merged); err != nil {
 		return spec.Resolved{}, fmt.Errorf("selected changes conflict with applied peers: %w", err)
 	}
-	names := make(map[string]string)
-	for _, node := range merged.Nodes {
-		names[node.Name] = node.Name
-	}
-	for _, node := range merged.Nodes {
-		for _, alias := range node.Aliases {
-			if owner, exists := names[alias]; exists {
-				return spec.Resolved{}, fmt.Errorf("selected changes conflict with applied node %s: alias %q is also used by %s", node.Name, alias, owner)
-			}
-			names[alias] = node.Name
-		}
-	}
 	return merged, nil
 }
 

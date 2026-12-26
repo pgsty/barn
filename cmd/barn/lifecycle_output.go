@@ -98,7 +98,7 @@ func printLifecycleResult(out io.Writer, command string, result lifecycleResult,
 		}
 	} else if !frozen {
 		ready, limited, unchecked := 0, 0, 0
-		changed := false
+		changed := len(result.UpdatedAliases) != 0
 		for _, node := range result.Nodes {
 			changed = changed || len(node.Repairs) != 0
 			if node.Ready && node.Error == "" {
@@ -169,6 +169,9 @@ func printLifecycleResult(out io.Writer, command string, result lifecycleResult,
 	}
 	if frozen && result.Note != "" {
 		textField(out, 5, "note", result.Note)
+	}
+	if len(result.UpdatedAliases) != 0 {
+		textField(out, 10, "aliases", "updated for "+strings.Join(result.UpdatedAliases, ", "))
 	}
 	if len(result.Failures) > 0 {
 		printNodeFailures(out, result.Source, result.Failures, result.retryOptions)

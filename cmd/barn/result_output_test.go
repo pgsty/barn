@@ -107,6 +107,33 @@ func TestPlanTableDistinguishesIntentAndMissingNodes(t *testing.T) {
 	}
 }
 
+func TestAliasPlanAndUpShowAppliedChanges(t *testing.T) {
+	var out bytes.Buffer
+	nodes := []string{"meta"}
+	plan := linuxvm.LifecyclePlan{Action: "converge", Nodes: nodes, Aliases: nodes}
+	render := func() {
+		out.Reset()
+		renderPlanText(&out, plan, spec.Resolved{}, nodes, lifecycleOptions{}, func(action string, names []string) string {
+			return "barn " + action + " " + strings.Join(names, " ")
+		})
+	}
+	render()
+	if !strings.Contains(out.String(), "would update aliases") || !strings.Contains(out.String(), "apply: barn up meta") {
+		t.Fatalf("alias plan: %s", &out)
+	}
+	plan.Action, plan.Resize = "resize", nodes
+	render()
+	if !strings.Contains(out.String(), "apply: barn resize meta") || !strings.Contains(out.String(), "after resize: barn up meta") {
+		t.Fatalf("mixed plan: %s", &out)
+	}
+	out.Reset()
+	status := linuxvm.Status{Message: "already running", UpdatedAliases: nodes, Nodes: []linuxvm.NodeStatus{{Name: "meta", Ready: true, State: "running", Runtime: "running"}}}
+	printLifecycleResult(&out, "up", lifecycleResult{Status: status}, false)
+	if !strings.Contains(out.String(), "updated for meta") || strings.Contains(out.String(), "unchanged") {
+		t.Fatalf("alias result: %s", &out)
+	}
+}
+
 func TestPlanSummaryUsesResultStates(t *testing.T) {
 	for _, test := range []struct {
 		name, action, blocked, state, message string
