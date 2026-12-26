@@ -18,12 +18,41 @@ func UserPath(path, directory string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		path = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(path, "~"), "/"))
+		path = home + strings.TrimPrefix(path, "~")
 	}
 	if !filepath.IsAbs(path) && directory != "" {
-		path = filepath.Join(directory, path)
+		path = directory + "/" + path
 	}
-	return filepath.Abs(path)
+	if !strings.Contains(path, "..") {
+		return filepath.Abs(path)
+	}
+	// Join and Abs would erase a link immediately before "..". Follow
+	// that directory first, leaving the final entry for the caller to check.
+	dir := "/"
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		dir = cwd
+	}
+	for part := range strings.SplitSeq(path, "/") {
+		if part == ".." {
+			info, err := os.Lstat(dir)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+			if err == nil && !info.IsDir() {
+				dir, err = filepath.EvalSymlinks(dir + "/..")
+				if err != nil {
+					return "", err
+				}
+				continue
+			}
+		}
+		dir = filepath.Join(dir, part)
+	}
+	return dir, nil
 }
 
 // CanonicalPath resolves existing directory aliases and preserves any missing
@@ -53,6 +82,28 @@ func CanonicalPath(path string) (string, error) {
 		missing = append(missing, filepath.Base(probe))
 		probe = parent
 	}
+}
+
+// CanonicalOrClean is for comparing path hints that may no longer resolve.
+// Filesystem operations must use a checked path instead.
+func CanonicalOrClean(path string) string {
+	if path == "" {
+		return ""
+	}
+	if canonical, err := CanonicalPath(path); err == nil {
+		return canonical
+	}
+	return filepath.Clean(path)
+}
+
+// SameDirectory checks the identity of two existing directories through aliases.
+func SameDirectory(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil || !first.IsDir() {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }
 
 // ResolveParent follows directory aliases while leaving the final entry alone:

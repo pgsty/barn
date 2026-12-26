@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/spec"
 	"golang.org/x/sys/unix"
@@ -99,7 +100,12 @@ func openDirectory(share spec.Share) (*os.File, error) {
 // Open validates protected-path boundaries, securely opens every source in
 // canonical spec order, and closes the partial set on every error.
 func Open(root string, shares []spec.Share) (*Bundle, error) {
-	if canonical, err := filepath.EvalSymlinks(root); err == nil {
+	if root != "" && len(shares) != 0 {
+		// Preflight can run before the home exists under a linked parent.
+		canonical, err := fsutil.CanonicalPath(root)
+		if err != nil {
+			return nil, fmt.Errorf("resolve Barn home %s: %w", root, err)
+		}
 		root = canonical
 	}
 	bundle := &Bundle{shares: append([]spec.Share(nil), shares...)}

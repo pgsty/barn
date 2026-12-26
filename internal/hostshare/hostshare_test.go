@@ -48,6 +48,9 @@ func TestOpenResolvesSymlinksAndRejectsProtectedPaths(t *testing.T) {
 	if err := Validate(root, []spec.Share{{Host: protectedLink, Guest: "/mnt/data", Readonly: true}}); err == nil {
 		t.Fatal("data root source was accepted through a symlink")
 	}
+	if err := Validate(filepath.Join(protectedLink, "future"), []spec.Share{{Host: root, Guest: "/mnt/data"}}); err == nil {
+		t.Fatal("missed overlap with a not-yet-created home below a directory alias")
+	}
 	if err := Validate(root, []spec.Share{{Host: filepath.Join(root, "nodes"), Guest: "/mnt/nodes", Readonly: true}}); err == nil {
 		t.Fatal("data root descendant source was accepted")
 	}

@@ -263,6 +263,23 @@ func TestCachePublishCrashRecoveryRequiresPinnedDigest(t *testing.T) {
 	}
 }
 
+func TestLocalIPSWThroughDirectoryLink(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "sub"), filepath.Join(home, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "local.ipsw"), []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, size, err := resolveRegularIPSW("~/link/../local.ipsw"); err != nil || size != 4 {
+		t.Fatalf("local IPSW size %d, %v", size, err)
+	}
+}
+
 func TestImportPreservesSourceAndChecksDigest(t *testing.T) {
 	body := "local IPSW validated by Apple metadata API"
 	s := testStore(t)

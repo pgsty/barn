@@ -24,6 +24,27 @@ func shortRuntimeRoot(t *testing.T) string {
 	return root
 }
 
+func TestXDGRuntimeFollowsLinkBeforeParent(t *testing.T) {
+	root := shortRuntimeRoot(t)
+	if err := os.MkdirAll(filepath.Join(root, "user", "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("user/sub", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", root+"/link/..")
+	if got, err := xdgRoot(os.Getuid()); err != nil || got != filepath.Join(root, "user") {
+		t.Fatalf("runtime root %q, %v", got, err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", root+"/link/../run")
+	if got, err := xdgRoot(os.Getuid()); !os.IsNotExist(err) {
+		t.Fatalf("missing user/run silently fell back to %q, %v", got, err)
+	}
+}
+
 func TestXDGDirectoryAndEnsure(t *testing.T) {
 	root := shortRuntimeRoot(t)
 	if err := os.Chmod(root, 0o700); err != nil {
@@ -119,10 +140,14 @@ func TestXDGDirectoryFollowsSafeAliasAndNormalizesPath(t *testing.T) {
 	realRoot := shortRuntimeRoot(t)
 	aliasParent := t.TempDir()
 	alias := filepath.Join(aliasParent, "runtime-alias")
-	if err := os.Symlink(realRoot, alias); err != nil {
+	child := filepath.Join(realRoot, "child")
+	if err := os.Mkdir(child, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_RUNTIME_DIR", aliasParent+"/./runtime-alias/../runtime-alias")
+	if err := os.Symlink(child, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", aliasParent+"/./runtime-alias/..")
 	directory, err := Directory("meta", os.Getuid())
 	if err != nil {
 		t.Fatal(err)

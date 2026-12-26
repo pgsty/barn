@@ -4,12 +4,12 @@ import (
 	"errors"
 	"os"
 	"os/user"
-	"path/filepath"
 
 	"github.com/pgsty/barn/internal/fsutil"
 )
 
-func accountHomeDir() (string, error) {
+// AccountHomeDir uses HOME when available and falls back to the login account.
+func AccountHomeDir() (string, error) {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return home, nil
 	}
@@ -33,9 +33,9 @@ func BarnHome() (root, canonical, home string, err error) {
 		if err != nil {
 			return "", "", "", err
 		}
-		raw = filepath.Join(home, ".barn")
+		raw = home + "/.barn"
 	} else {
-		home, _ = accountHomeDir()
+		home, _ = AccountHomeDir()
 	}
 	root, err = fsutil.UserPath(raw, "")
 	if err != nil {

@@ -70,7 +70,6 @@ func xdgRoot(uid int) (string, error) {
 	if !filepath.IsAbs(configured) {
 		return "", errors.New("XDG_RUNTIME_DIR must be an absolute path")
 	}
-	configured = filepath.Clean(configured)
 	canonical, err := filepath.EvalSymlinks(configured)
 	if err != nil {
 		return "", err

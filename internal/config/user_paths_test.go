@@ -41,6 +41,44 @@ func TestLinkedInventoryResolvesSharesBesideItsTarget(t *testing.T) {
 	}
 }
 
+func TestInventoryAndSharesFollowLinkBeforeParent(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(root, "project")
+	if err := os.MkdirAll(filepath.Join(project, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("project/sub", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "workspace", "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../workspace/sub", filepath.Join(project, "shortcut")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "barn.yml"), []byte("wrong inventory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := "all: {hosts: {10.10.10.10: {vm_shares: [{host: shortcut/../code, guest: /src}]}}}"
+	if err := os.WriteFile(filepath.Join(project, "barn.yml"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, _, err := Discover(root, "link/../barn.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := file.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolved.Nodes[0].Shares[0].Host; got != filepath.Join(root, "workspace", "code") {
+		t.Fatalf("unexpected share source %s", got)
+	}
+}
+
 func TestSharedBuildTreeAllowsOverlappingSources(t *testing.T) {
 	for _, readonly := range []bool{true, false} {
 		data := fmt.Sprintf(`all: {hosts: {
