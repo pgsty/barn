@@ -68,7 +68,7 @@ func Current(root string) (Manager, error) {
 	}
 	// An isolated HOME must not unload or replace the login user's job.
 	suffix := ""
-	if login, e := user.LookupId(strconv.Itoa(os.Getuid())); e == nil && filepath.Clean(login.HomeDir) != filepath.Clean(home) {
+	if login, e := user.LookupId(strconv.Itoa(os.Getuid())); e == nil && login.HomeDir != home && !fsutil.SameDirectory(login.HomeDir, home) {
 		sum := sha256.Sum256([]byte(home))
 		suffix = fmt.Sprintf("-%x", sum[:6])
 	}
@@ -78,16 +78,26 @@ func Current(root string) (Manager, error) {
 func (m Manager) paths() ([]string, error) {
 	switch m.OS {
 	case "darwin":
-		return []string{filepath.Join(m.Home, "Library", "LaunchAgents", label+m.suffix+".plist")}, nil
+		path, err := fsutil.UserPath("Library/LaunchAgents/"+label+m.suffix+".plist", m.Home)
+		if err != nil {
+			return nil, err
+		}
+		return []string{path}, nil
 	case "linux":
 		config := m.ConfigHome
 		if config == "" {
-			config = filepath.Join(m.Home, ".config")
+			if !filepath.IsAbs(m.Home) {
+				return nil, errors.New("HOME must be absolute for the time synchronization timer")
+			}
+			config = m.Home + "/.config"
 		}
 		if !filepath.IsAbs(config) {
 			return nil, errors.New("XDG_CONFIG_HOME must be absolute for the time synchronization timer")
 		}
-		base := filepath.Join(config, "systemd", "user", unit+m.suffix)
+		base, err := fsutil.UserPath("systemd/user/"+unit+m.suffix, config)
+		if err != nil {
+			return nil, err
+		}
 		return []string{base + ".service", base + ".timer"}, nil
 	default:
 		return nil, fmt.Errorf("time synchronization timers are unavailable on %s", m.OS)
@@ -264,6 +274,15 @@ func (m Manager) Change(ctx context.Context, enable bool) (_ Status, returnErr e
 	parent := filepath.Dir(paths[0])
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return Status{}, fmt.Errorf("create time synchronization job directory: %w", err)
+	}
+	// The user's scheduler directory can be a link. Lock and update the
+	// same resolved directory, keeping readOwned's check on each job file.
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return Status{}, err
+	}
+	for i, path := range paths {
+		paths[i] = filepath.Join(parent, filepath.Base(path))
 	}
 	held, err := lock.Acquire(ctx, filepath.Join(parent, ".barn-time.lock"), false)
 	if err != nil {

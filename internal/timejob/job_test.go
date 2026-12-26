@@ -6,12 +6,66 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/pgsty/barn/internal/execx"
 )
+
+func TestLinkedLoginHomeKeepsSchedulerName(t *testing.T) {
+	login, err := user.Current()
+	if err != nil || login.HomeDir == "" {
+		t.Skip("no login directory")
+	}
+	if _, err := os.Stat(login.HomeDir); err != nil {
+		t.Skip("login directory unavailable")
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(login.HomeDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", alias)
+	if m, err := Current(t.TempDir()); err != nil || m.suffix != "" {
+		t.Fatalf("login home alias got another scheduler: %q, %v", m.suffix, err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	if m, err := Current(t.TempDir()); err != nil || m.suffix == "" {
+		t.Fatalf("isolated home shared the login scheduler: %q, %v", m.suffix, err)
+	}
+}
+
+func TestSchedulerDirectoryLink(t *testing.T) {
+	for _, platform := range []string{"linux", "darwin"} {
+		t.Run(platform, func(t *testing.T) {
+			m := Manager{OS: platform, Home: t.TempDir(), Executable: "/bin/sh", DataRoot: t.TempDir(), Runner: &jobRunner{}}
+			paths, err := m.paths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent := filepath.Dir(paths[0])
+			if err := os.MkdirAll(filepath.Dir(parent), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(t.TempDir(), parent); err != nil {
+				t.Fatal(err)
+			}
+			if status, err := m.Change(t.Context(), true); err != nil || !status.Installed {
+				t.Fatalf("install: %+v, %v", status, err)
+			}
+			if status, err := m.Change(t.Context(), false); err != nil || status.Installed {
+				t.Fatalf("disable: %+v, %v", status, err)
+			}
+			if err := os.Symlink("unmanaged", paths[0]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.Change(t.Context(), true); err == nil {
+				t.Fatal("overwrote a linked job file")
+			}
+		})
+	}
+}
 
 type jobRunner struct {
 	active   bool
