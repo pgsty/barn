@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/image"
+	"github.com/pgsty/barn/internal/platform"
 	"github.com/pgsty/barn/internal/process"
 	"github.com/pgsty/barn/internal/state"
 	"github.com/pgsty/barn/internal/vm"
@@ -137,7 +138,7 @@ func TestStartRejectsReplacedHomeOrDisk(t *testing.T) {
 		t.Run(replace, func(t *testing.T) {
 			config, nodes := preparedStartFixture(t)
 			root := config.Deployment.Root
-			if _, err := state.HomeID(root, true); err != nil {
+			if _, err := platform.HomeID(root, true); err != nil {
 				t.Fatal(err)
 			}
 			l := nativeLifecycle{Deployment: config.Deployment}
@@ -166,7 +167,7 @@ func TestStartRejectsReplacedHomeOrDisk(t *testing.T) {
 				if err := os.Remove(filepath.Join(root, ".barn-home-id")); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := state.HomeID(root, true); err != nil {
+				if _, err := platform.HomeID(root, true); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -18,7 +18,7 @@ import (
 	"github.com/pgsty/barn/internal/lock"
 	"github.com/pgsty/barn/internal/naming"
 	"github.com/pgsty/barn/internal/openssh"
-	"github.com/pgsty/barn/internal/state"
+	"github.com/pgsty/barn/internal/platform"
 )
 
 const maxConfigBytes = 1 << 20
@@ -131,26 +131,6 @@ func renderStanzas(entries []Entry, includePrefix bool) (string, error) {
 		}
 	}
 	return output.String(), nil
-}
-
-func render(root string, entries []Entry) (string, error) {
-	if root != "" && !safeOpenSSHDirectivePath(root) {
-		return "", errors.New("SSH data root is not a safe absolute path")
-	}
-	body, err := renderStanzas(entries, true)
-	if err != nil {
-		return "", err
-	}
-	header := linuxMarks.begin + "\n"
-	if root != "" {
-		id, err := state.HomeID(root, true)
-		if err != nil {
-			return "", err
-		}
-		header += linuxRootPrefix + root + "\n"
-		header += linuxIDPrefix + id + "\n"
-	}
-	return header + body + linuxMarks.end + "\n", nil
 }
 
 // RenderPlain formats standalone OpenSSH Host stanzas for display without
@@ -331,10 +311,25 @@ func InstallLinux(ctx context.Context, home, root string, entries []Entry, takeo
 		}
 		seenNodes[candidate.Node] = struct{}{}
 	}
-	content, err := render(root, entries)
+	body, err := renderStanzas(entries, true)
 	if err != nil {
 		return Result{}, err
 	}
+	header := linuxMarks.begin + "\n"
+	if root != "" {
+		if !safeOpenSSHDirectivePath(root) {
+			return Result{}, errors.New("SSH data root is not a safe absolute path")
+		}
+		id, err := platform.HomeID(root, takeover)
+		if !takeover && errors.Is(err, os.ErrNotExist) {
+			return Result{Action: "install"}, nil
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		header += linuxRootPrefix + root + "\n" + linuxIDPrefix + id + "\n"
+	}
+	content := header + body + linuxMarks.end + "\n"
 	var owned func([]byte) error
 	if !takeover {
 		owned = linuxOwner(root)
@@ -371,18 +366,23 @@ func InspectLinuxFragment(home, name string) (LinuxFragmentStatus, error) {
 	if !markerOwned(data, linuxMarks) {
 		return LinuxFragmentStatus{Installed: false, Fragment: fragment}, nil
 	}
-	return LinuxFragmentStatus{Installed: true, Fragment: fragment, OwnerHome: linuxFragmentOwner(data)}, nil
+	owner, id := linuxFragmentOwner(data)
+	if owner != "" && id != "" {
+		// A stale fragment must not bring a replacement home into global cleanup.
+		if current, err := platform.HomeID(owner, false); err != nil || current != id {
+			owner = ""
+		}
+	}
+	return LinuxFragmentStatus{Installed: true, Fragment: fragment, OwnerHome: owner}, nil
 }
 
-func linuxFragmentOwner(data []byte) string {
-	owner := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, linuxRootPrefix) {
-			candidate := strings.TrimSpace(strings.TrimPrefix(line, linuxRootPrefix))
-			if filepath.IsAbs(candidate) {
-				owner = candidate
-				break
-			}
+func linuxFragmentOwner(data []byte) (owner, id string) {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if root, ok := strings.CutPrefix(line, linuxRootPrefix); ok && filepath.IsAbs(root) {
+			owner = root
+		}
+		if value, ok := strings.CutPrefix(line, linuxIDPrefix); ok {
+			id = value
 		}
 	}
 	if owner == "" {
@@ -398,15 +398,15 @@ func linuxFragmentOwner(data []byte) string {
 			}
 		}
 	}
-	return owner
+	return owner, id
 }
 
 var errForeignLinuxFragment = errors.New("the SSH fragment belongs to another Barn home or its owner is unknown")
 
 func linuxOwner(root string) func([]byte) error {
 	return func(data []byte) error {
-		owner := linuxFragmentOwner(data)
-		if root == "" || owner == "" {
+		owner, recordedID := linuxFragmentOwner(data)
+		if root == "" || owner == "" || recordedID == "" {
 			return errForeignLinuxFragment
 		}
 		if owner != root && !fsutil.SameDirectory(owner, root) {
@@ -414,14 +414,14 @@ func linuxOwner(root string) func([]byte) error {
 		}
 		// A reused path is not proof of ownership. Leave legacy fragments
 		// untouched until the next explicit installation records a home ID.
-		id, err := state.HomeID(root, false)
+		id, err := platform.HomeID(root, false)
 		if errors.Is(err, os.ErrNotExist) {
 			return errForeignLinuxFragment
 		}
 		if err != nil {
 			return err
 		}
-		if !strings.Contains(string(data), "\n"+linuxIDPrefix+id+"\n") {
+		if id != recordedID {
 			return errForeignLinuxFragment
 		}
 		return nil

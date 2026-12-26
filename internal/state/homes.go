@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/pgsty/barn/internal/fsutil"
-	"github.com/pgsty/barn/internal/identity"
 	"github.com/pgsty/barn/internal/lock"
 	"github.com/pgsty/barn/internal/platform"
 )
@@ -129,35 +128,8 @@ func (r HomeRegistry) writeUnlocked(records []HomeRecord) error {
 	return writeJSON(r.filePath(), doc)
 }
 
-// HomeID reads the private marker that follows a home across renames.
-// Only explicit writes may create a missing marker.
-func HomeID(root string, create bool) (string, error) {
-	path := filepath.Join(root, ".barn-home-id")
-	data, _, err := fsutil.ReadBoundedRegular(path, 64)
-	if errors.Is(err, os.ErrNotExist) && create {
-		id, err := identity.NewUUID()
-		if err != nil {
-			return "", err
-		}
-		if err = fsutil.AtomicCreate(path, []byte(id), 0600); err == nil {
-			return id, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return "", err
-		}
-		return HomeID(root, false)
-	}
-	if err != nil {
-		return "", err
-	}
-	if !identity.ValidUUID(string(data)) {
-		return "", fmt.Errorf("invalid Barn home identity in %s", path)
-	}
-	return string(data), nil
-}
-
 func (r HomeRecord) MatchesDirectory() (bool, error) {
-	id, err := HomeID(r.Root, false)
+	id, err := platform.HomeID(r.Root, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -180,7 +152,7 @@ func (r HomeRegistry) Register(ctx context.Context, rawRoot, command, source str
 	if err != nil {
 		return fmt.Errorf("read home registry: %w", err)
 	}
-	rootID, err := HomeID(resolved, true)
+	rootID, err := platform.HomeID(resolved, true)
 	if err != nil {
 		return err
 	}

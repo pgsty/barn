@@ -127,6 +127,18 @@ func TestLinuxFragmentOwnerAfterMovingHome(t *testing.T) {
 	if result, err := InstallLinux(t.Context(), home, other, []Entry{entry}, false); err != nil || result.Changed {
 		t.Fatalf("replacement refreshed another home's aliases: %+v, %v", result, err)
 	}
+	if _, err := os.Lstat(filepath.Join(other, ".barn-home-id")); !os.IsNotExist(err) {
+		t.Fatalf("automatic refresh created an identity in an unrelated home: %v", err)
+	}
+	if _, err := InstallManyForRoot(t.TempDir(), other, []Entry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := InstallLinux(t.Context(), home, other, []Entry{entry}, false); err != nil || result.Changed {
+		t.Fatalf("different identity refreshed another home's aliases: %+v, %v", result, err)
+	}
+	if status, err := InspectLinuxFragment(home, "barn"); err != nil || !status.Installed || status.OwnerHome != "" {
+		t.Fatalf("stale fragment identified a different home for discovery: %+v, %v", status, err)
+	}
 	if result, err := RemoveForRoot(t.Context(), home, "barn", other); err != nil || result.Changed {
 		t.Fatalf("replacement removed another home's aliases: %+v, %v", result, err)
 	}

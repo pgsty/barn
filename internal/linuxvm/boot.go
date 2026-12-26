@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/pgsty/barn/internal/image"
+	"github.com/pgsty/barn/internal/platform"
 	"github.com/pgsty/barn/internal/qemu"
 	"github.com/pgsty/barn/internal/state"
 )
@@ -78,7 +79,7 @@ func inspectBootFiles(root string, node state.NodeState) (bootIdentity, error) {
 	if err != nil || !home.IsDir() {
 		return id, fmt.Errorf("Barn home changed before start: %s", root)
 	}
-	id.homeID, err = state.HomeID(root, false)
+	id.homeID, err = platform.HomeID(root, false)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return id, err
 	}

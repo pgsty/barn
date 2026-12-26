@@ -10,6 +10,7 @@ import (
 
 	"github.com/pgsty/barn/internal/fsutil"
 	"github.com/pgsty/barn/internal/lock"
+	"github.com/pgsty/barn/internal/platform"
 	"github.com/pgsty/barn/internal/state"
 	"golang.org/x/sys/unix"
 )
@@ -24,7 +25,7 @@ func (p Policy) Allows(root, name string) bool {
 }
 
 func (p Policy) Exceptions(root string) ([]string, error) {
-	id, err := state.HomeID(root, false)
+	id, err := platform.HomeID(root, false)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -72,7 +73,7 @@ func SetPolicy(ctx context.Context, root string, nodes []string, enabled bool) (
 		if err != nil {
 			return Policy{}, err
 		}
-		id, err := state.HomeID(root, true)
+		id, err := platform.HomeID(root, true)
 		if err != nil {
 			return Policy{}, err
 		}
