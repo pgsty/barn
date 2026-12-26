@@ -93,7 +93,7 @@ func FindRunner() (string, error) {
 	}
 	return "", failure.New(failure.Capability, errors.New("the Barn macOS component is not installed next to this barn")).
 		Because("mac_runner_missing").
-		Then("make mac-build in a Barn source checkout, then use bin/mac/barn (https://barn.pgsty.com/docs/start/macos/)")
+		Then("make mac-build in a Barn source checkout, then use bin/mac/barn (https://barn.pgsty.com/v1.8/docs/start/macos/)")
 }
 
 // runnerCandidates covers the source bundle, the installer's version-independent

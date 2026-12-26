@@ -109,10 +109,12 @@ func writeBootOverlay(t *testing.T, path, base string) {
 
 func writeStandaloneDisk(t *testing.T, path string, size int64) {
 	t.Helper()
-	header := make([]byte, 32)
+	header := make([]byte, 104)
 	copy(header, "QFI\xfb")
 	binary.BigEndian.PutUint32(header[4:], 3)
+	binary.BigEndian.PutUint32(header[20:], 16)
 	binary.BigEndian.PutUint64(header[24:], uint64(size))
+	binary.BigEndian.PutUint32(header[100:], uint32(len(header)))
 	if err := os.WriteFile(path, header, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +131,8 @@ func preparedStartFixture(t *testing.T) (startOptions, []state.NodeState) {
 	if err := os.MkdirAll(filepath.Dir(base), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(base, []byte("fixture"), 0400); err != nil {
+	writeStandaloneDisk(t, base, committed.Nodes[0].Image.VirtualSize)
+	if err := os.Chmod(base, 0400); err != nil {
 		t.Fatal(err)
 	}
 	for _, node := range committed.Nodes {
@@ -223,6 +226,46 @@ func TestStartChecksActualOverlayBacking(t *testing.T) {
 	}
 }
 
+func TestRebootChecksCachedBaseBeforeStop(t *testing.T) {
+	for _, damage := range []string{"empty", "invalid", "truncated", "backed", "wrong capacity"} {
+		t.Run(damage, func(t *testing.T) {
+			config, nodes := preparedStartFixture(t)
+			node := nodes[0]
+			store := state.Store{Root: config.Deployment.Root}
+			base := filepath.Join(store.Root, "images", image.CacheFile("u24", "test", "arm64", ""))
+			if err := os.Rename(base, base+".original"); err != nil {
+				t.Fatal(err)
+			}
+			switch damage {
+			case "empty", "invalid":
+				var content []byte
+				if damage == "invalid" {
+					content = make([]byte, 4096)
+				}
+				if err := os.WriteFile(base, content, 0400); err != nil {
+					t.Fatal(err)
+				}
+			case "backed":
+				writeBootOverlay(t, base, base+".original")
+			case "truncated":
+				writeStandaloneDisk(t, base, node.Image.VirtualSize)
+				if err := os.Truncate(base, 32); err != nil {
+					t.Fatal(err)
+				}
+			case "wrong capacity":
+				writeStandaloneDisk(t, base, node.Image.VirtualSize*2)
+			}
+			if err := preflightReboot(store, []string{node.Node}); err == nil || !strings.Contains(err.Error(), "base image") {
+				t.Fatalf("unsafe base accepted before stop: %v", err)
+			}
+			lifecycle := nativeLifecycle{Deployment: config.Deployment}
+			if _, err := lifecycle.PrepareStart(node); err == nil || !strings.Contains(err.Error(), "base image") {
+				t.Fatalf("unsafe base accepted before start: %v", err)
+			}
+		})
+	}
+}
+
 func TestStartChecksStandaloneDataDisk(t *testing.T) {
 	config, nodes := preparedStartFixture(t)
 	l := nativeLifecycle{Deployment: config.Deployment}
@@ -231,6 +274,10 @@ func TestStartChecksStandaloneDataDisk(t *testing.T) {
 	}
 
 	data := nodes[0].DataDisks[0].Path
+	writeStandaloneDisk(t, data, nodes[0].DataDisks[0].Size*2)
+	if _, err := l.PrepareStart(nodes[0]); err == nil || !strings.Contains(err.Error(), "virtual size") {
+		t.Fatalf("accepted a different data disk capacity: %v", err)
+	}
 	writeBootOverlay(t, data, filepath.Join(config.Deployment.Root, "foreign-base.qcow2"))
 	if _, err := l.PrepareStart(nodes[0]); err == nil || !strings.Contains(err.Error(), "data disk") {
 		t.Fatalf("accepted data disk with external backing: %v", err)

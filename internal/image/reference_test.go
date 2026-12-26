@@ -30,10 +30,10 @@ func TestCatalogResolvesDefaultChannelExactVersionAndAlias(t *testing.T) {
 	t.Parallel()
 	catalog := EmbeddedCatalog()
 	defaultEntry, err := catalog.Entry("", "arm64")
-	if err != nil || defaultEntry.Alias != "d13" || defaultEntry.Channel != "stable" || defaultEntry.Release != "20261209.2687.1" {
+	if err != nil || defaultEntry.Alias != "d13" || defaultEntry.Channel != "stable" || defaultEntry.Release != "20261217.2695.1" {
 		t.Fatalf("default entry = %#v, %v", defaultEntry, err)
 	}
-	exact, err := catalog.Entry("debian13@20261209.2687.1", "arm64")
+	exact, err := catalog.Entry("debian13@20261217.2695.1", "arm64")
 	if err != nil || exact.Alias != "d13" || exact.Channel != "" || exact.SHA256 != defaultEntry.SHA256 {
 		t.Fatalf("exact entry = %#v, %v", exact, err)
 	}
@@ -135,6 +135,14 @@ func TestCurrentCatalogPinnedImageIdentity(t *testing.T) {
 		{"u24@20261017.0.1", "arm64", "128cb37a18174c14f1976d752ce27cf9d284802efcb1fc0e730f0abb456cb06f"},
 		{"u26@20261016.0.1", "amd64", "87982ec7e107dcd00367aaa5d15a1a08f8d2babb7e58cc3142fd168725b73c10"},
 		{"u26@20261016.0.1", "arm64", "ac9634f0ff07d16531868200cef46cda087f3088d4433a5c6510d3e238b3f00f"},
+		{"d12@20261209.2687.1", "amd64", "5e95e698598aec4cbba6b3791711a72b50d61b78a5438172141296bbcb45ab7f"},
+		{"d12@20261209.2687.1", "arm64", "162ae2fa40afa9d1232eb588f058fb3a65553b4c3ef4e59afeda8f9fe447a86e"},
+		{"d13@20261209.2687.1", "amd64", "2a2fdb123eb31a44047a16fcecfeb210ed598dc4381ba75f3dbadce25da4d5b7"},
+		{"d13@20261209.2687.1", "arm64", "d3a9e2069ba0910185b0a5e1156d344989cdcee339d14b05d8f8deb4eb165a2a"},
+		{"u22@20261109.0.1", "amd64", "aaf993c0e192891e7e74a38394baaf4ec188e74f6d0393def5951640c4e8b192"},
+		{"u22@20261109.0.1", "arm64", "1d343b80f9a5a0dc6a0bceae9ab8f7b768f7e6faaa10a33bdb83c22b34d08019"},
+		{"u26@20261129.0.1", "amd64", "be0bcae415ccb3e79415afee9e4589a789d65dccfd14a31f92fe634531bbaf00"},
+		{"u26@20261129.0.1", "arm64", "480d00757d92edfe777264ce4d016850f2b549b555c6b9e9d82ccccea0bcd92a"},
 	} {
 		entry, err := catalog.Entry(test.reference, test.arch)
 		if err != nil || entry.SHA256 != test.sha256 || entry.Channel != "" {

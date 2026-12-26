@@ -81,13 +81,21 @@ func rootBackingName(path string, info os.FileInfo) (string, error) {
 	return string(name), nil
 }
 
-func checkStandaloneDataDisk(path string, info os.FileInfo) error {
+func checkStandaloneDisk(path string, info os.FileInfo, capacity int64) error {
 	header, err := readQCOWFileHeader(path, info)
 	if err != nil {
-		return err
+		return fmt.Errorf("read qcow2 header: %w", err)
+	}
+	// The shared header reader only needs the first 32 bytes for df.
+	// QEMU needs the whole fixed v2 or v3 header to boot.
+	if info.Size() < 72 || binary.BigEndian.Uint32(header[4:8]) == 3 && info.Size() < 104 {
+		return errors.New("truncated qcow2 header")
 	}
 	if binary.BigEndian.Uint64(header[8:16]) != 0 || binary.BigEndian.Uint32(header[16:20]) != 0 {
-		return errors.New("data disk has a backing file")
+		return errors.New("unexpected backing file")
+	}
+	if size := int64(binary.BigEndian.Uint64(header[24:32])); size != capacity {
+		return fmt.Errorf("virtual size %d differs from recorded size %d", size, capacity)
 	}
 	return nil
 }
@@ -127,13 +135,13 @@ func inspectBootFiles(root string, node state.NodeState) (bootIdentity, error) {
 		return id, err
 	}
 	paths := []string{files.RootDisk, base, files.Seed}
-	dataPaths := make(map[string]struct{}, len(files.DataDisks))
+	dataSizes := make(map[string]int64, len(files.DataDisks))
 	if files.NVRAM != "" {
 		paths = append(paths, files.NVRAM)
 	}
 	for _, d := range files.DataDisks {
 		paths = append(paths, d.Path)
-		dataPaths[d.Path] = struct{}{}
+		dataSizes[d.Path] = d.Size
 	}
 	id.files = append(id.files, home)
 	for _, path := range paths {
@@ -144,8 +152,13 @@ func inspectBootFiles(root string, node state.NodeState) (bootIdentity, error) {
 		if !info.Mode().IsRegular() {
 			return id, fmt.Errorf("boot file is not a regular file: %s", path)
 		}
-		if _, ok := dataPaths[path]; ok {
-			if err := checkStandaloneDataDisk(path, info); err != nil {
+		if path == base {
+			if err := checkStandaloneDisk(path, info, node.Image.VirtualSize); err != nil {
+				return id, fmt.Errorf("check base image %s: %w", path, err)
+			}
+		}
+		if size, ok := dataSizes[path]; ok {
+			if err := checkStandaloneDisk(path, info, size); err != nil {
 				return id, fmt.Errorf("check data disk %s: %w", path, err)
 			}
 		}

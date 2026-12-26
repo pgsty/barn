@@ -77,44 +77,44 @@ func TestEmbeddedFormalGuestMatrixExact(t *testing.T) {
 			sha256: "995e2e8cc0991dc35e7584f86d39cf9b15e083133aa59a468c3eb144f8e9e7f8", artifactSize: 690552832, virtualSize: 10737418240, sourceUser: "dba",
 		},
 		"d12/amd64": {
-			release: "20261209.2687.1", url: "",
-			sha256: "5e95e698598aec4cbba6b3791711a72b50d61b78a5438172141296bbcb45ab7f", artifactSize: 765198336, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261217.2695.1", url: "",
+			sha256: "bf23911f32b44ef616601428925c3600119eadf690404503a8755246e139e463", artifactSize: 761462784, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"d12/arm64": {
-			release: "20261209.2687.1", url: "",
-			sha256: "162ae2fa40afa9d1232eb588f058fb3a65553b4c3ef4e59afeda8f9fe447a86e", artifactSize: 701956096, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261217.2695.1", url: "",
+			sha256: "0e10cdca5a777c9c66eecec37b77fbd9594232e1c24bf034fb4172bfeb83d706", artifactSize: 714342400, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"d13/amd64": {
-			release: "20261209.2687.1", url: "",
-			sha256: "2a2fdb123eb31a44047a16fcecfeb210ed598dc4381ba75f3dbadce25da4d5b7", artifactSize: 608698368, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261217.2695.1", url: "",
+			sha256: "f50fccd89ec6f398739834f25d6ba68bbc24269e1a84f86ea6d5ea13fb4a870f", artifactSize: 540999680, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"d13/arm64": {
-			release: "20261209.2687.1", url: "",
-			sha256: "d3a9e2069ba0910185b0a5e1156d344989cdcee339d14b05d8f8deb4eb165a2a", artifactSize: 544800768, virtualSize: 3221225472, sourceUser: "dba",
+			release: "20261217.2695.1", url: "",
+			sha256: "a781c7568129c35df73048a9c8fb6e75e14042e3c313ee8860cab101e5a1e89f", artifactSize: 609157120, virtualSize: 3221225472, sourceUser: "dba",
 		},
 		"u22/amd64": {
-			release: "20261109.0.1", url: "",
-			sha256: "aaf993c0e192891e7e74a38394baaf4ec188e74f6d0393def5951640c4e8b192", artifactSize: 721682432, virtualSize: 2361393152, sourceUser: "dba",
+			release: "20261213.0.1", url: "",
+			sha256: "94679e9ce68d2b68648130b078d84f0c4f48d9f5beb03525e4798ba79c1ef603", artifactSize: 707854336, virtualSize: 2361393152, sourceUser: "dba",
 		},
 		"u22/arm64": {
-			release: "20261109.0.1", url: "",
-			sha256: "1d343b80f9a5a0dc6a0bceae9ab8f7b768f7e6faaa10a33bdb83c22b34d08019", artifactSize: 693829632, virtualSize: 2361393152, sourceUser: "dba",
+			release: "20261213.0.1", url: "",
+			sha256: "c281ad083c24c3cebb1334b9c2f4873fcb2d1ba38abb0c2822540aaa3266973a", artifactSize: 680656896, virtualSize: 2361393152, sourceUser: "dba",
 		},
 		"u24/amd64": {
-			release: "20261017.0.1", url: "",
-			sha256: "84c5d706bd6077cebd2738fcdc67bdc9e41e7f2c37f62b3b578f0c9448308937", artifactSize: 626393088, virtualSize: 3758096384, sourceUser: "dba",
+			release: "20261213.0.1", url: "",
+			sha256: "d0d4d55011d718a5f0d116ad35471abb6a136be0f05bea40dea66ef555a1d25c", artifactSize: 612499456, virtualSize: 3758096384, sourceUser: "dba",
 		},
 		"u24/arm64": {
-			release: "20261017.0.1", url: "",
-			sha256: "128cb37a18174c14f1976d752ce27cf9d284802efcb1fc0e730f0abb456cb06f", artifactSize: 621608960, virtualSize: 3758096384, sourceUser: "dba",
+			release: "20261213.0.1", url: "",
+			sha256: "41c613320c5cbcf561086f8a0c1ed710d9c3e6ee9de00ab5db733d76eb612796", artifactSize: 609288192, virtualSize: 3758096384, sourceUser: "dba",
 		},
 		"u26/amd64": {
-			release: "20261129.0.1", url: "",
-			sha256: "be0bcae415ccb3e79415afee9e4589a789d65dccfd14a31f92fe634531bbaf00", artifactSize: 850132992, virtualSize: 3758096384, sourceUser: "dba",
+			release: "20261212.0.1", url: "",
+			sha256: "1fa44f0de55e50953c477e79c54c997cfbcc632a61ceb48503fad3f0f665c042", artifactSize: 850919424, virtualSize: 3758096384, sourceUser: "dba",
 		},
 		"u26/arm64": {
-			release: "20261129.0.1", url: "",
-			sha256: "480d00757d92edfe777264ce4d016850f2b549b555c6b9e9d82ccccea0bcd92a", artifactSize: 932970496, virtualSize: 3758096384, sourceUser: "dba",
+			release: "20261212.0.1", url: "",
+			sha256: "09dbe51f87a02e89cba7fd41f7c5650986bb67fc66b6f5ca62a5bf7182d2b314", artifactSize: 933822464, virtualSize: 3758096384, sourceUser: "dba",
 		},
 	}
 

@@ -22,7 +22,7 @@ deployment path should preserve these design choices:
 The independent `barn mac` command manages named macOS machines without
 reading the Linux inventory, and runs entirely as the invoking user: each
 machine's network lives inside its own runner process. Keep it that way; see
-[the Mac guide](https://barn.pgsty.com/v1.7/docs/start/macos/).
+[the Mac guide](https://barn.pgsty.com/v1.8/docs/start/macos/).
 
 Open an issue before a large change so we can agree on the shape first.
 
@@ -50,8 +50,8 @@ Continue independent work and state exactly which features remain unavailable.
 
 ## Development loop
 
-Use Go 1.27.5. To reproduce the version stamp on the `v1.7.0` checkout, run
-`BARN_VERSION=1.7.0 make build`. Unstamped development builds report
+Use Go 1.27.5. To reproduce the version stamp for the `v1.8.0` release, run
+`BARN_VERSION=1.8.0 make build`. Unstamped development builds report
 `dev`; formal release versions come from the Git tag.
 
 ```bash
@@ -95,7 +95,7 @@ with one ML-DSA-87 key. Use OpenSSL 3.5 or later with ML-DSA support on the sign
 machine. The passphrase-free private PEM lives at `~/.config/barn/signing/official.pem`
 (file mode 0600, directory mode 0700). Keep a second copy on an encrypted offline
 volume. The CLI embeds the public PEM at `internal/image/official-key.pem`.
-The [maintainer key instructions](https://barn.pgsty.com/v1.7/docs/reference/repository-signing/#maintainer-key)
+The [maintainer key instructions](https://barn.pgsty.com/v1.8/docs/reference/repository-signing/#maintainer-key)
 cover initial generation, fingerprints, backup and restore.
 
 Publish only `catalog.json.sig` with the official catalog.
@@ -140,7 +140,7 @@ Darwin arm64 archive before its SBOM/checksums are finalized. Formal releases
 require the signed, notarized payload. With no Apple signing secrets configured,
 the tag workflow skips automatic release creation; a partial set fails, and a
 complete set requires a successful Mac build. The local release path requires
-the same verified payload. See the [Mac release handbook](https://barn.pgsty.com/v1.7/docs/about/mac-release/).
+the same verified payload. See the [Mac release handbook](https://barn.pgsty.com/v1.8/docs/about/mac-release/).
 `make mac-native-test` covers the native components, and
 `tests/mac-release-test.py` exercises payload boundaries as part of
 `make install-test`.
@@ -261,7 +261,7 @@ one current format; do not introduce migration shims for development builds.
 Naming changes must preserve release notes, design rationale, and validation
 records. Update names in those documents and retain their original dates,
 versions, measurements, and limitations. Keep superseded designs accessible
-through the [documentation history](https://barn.pgsty.com/v1.7/docs/about/history/).
+through the [documentation history](https://barn.pgsty.com/v1.8/docs/about/history/).
 
 ## Release checklist
 

@@ -30,7 +30,7 @@ MACOS_PAYLOAD_GUIDE = """# Barn macOS guests
 
 The maintained user guide is available at:
 
-https://barn.pgsty.com/docs/start/macos/
+https://barn.pgsty.com/v1.8/docs/start/macos/
 
 This release payload contains the CLI, hosts helper, and Barn.app. Keep those
 files together. The native component requires Apple Silicon and macOS 27 or

@@ -1,5 +1,5 @@
 schema: 1
-revision: 2026121302
+revision: 2026122602
 defaults:
   image: d13
   channel: stable
@@ -12,7 +12,7 @@ images:
     - bookworm
     boot: uefi
     channels:
-      stable: 20261209.2687.1
+      stable: 20261217.2695.1
     versions:
       20261026.2643.1:
         status: supported
@@ -50,6 +50,15 @@ images:
           arm64:
             source_user: dba
             provenance: Barn offline normalization recipe v1 profile d12 from https://cloud.debian.org/images/cloud/bookworm/20261209-2687/debian-12-generic-arm64-20261209-2687.qcow2 sha256:e7ad8ae7d1ffe9ea81cb84ca34cc94a469e532479521dee51ee8deb96de140da; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on HVF with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-12.
+      20261217.2695.1:
+        status: supported
+        variants:
+          amd64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile d12 from https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.qcow2 sha256:15bdd6ea20281256d787a267b2c4e658a68018c571322e1fc69fc746933c8526; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on KVM with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26.
+          arm64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile d12 from https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-arm64-20261217-2695.qcow2 sha256:26c74b21de72af889b2654ab7bae30210f55f97836c0e6f3effe9d74598723d5; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on HVF with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26. The isolated builder used a 1200-second virt-cat timeout (recipe config sha256:e9b5401d4625ddc77c2758b56bc6497095d15589107dc58406913b0b21f7b23c).
   d13:
     aliases:
     - debian13
@@ -57,7 +66,7 @@ images:
     - trixie
     boot: uefi
     channels:
-      stable: 20261209.2687.1
+      stable: 20261217.2695.1
     versions:
       20261103.2651.1:
         status: supported
@@ -113,6 +122,15 @@ images:
           arm64:
             source_user: dba
             provenance: Barn offline normalization recipe v1 profile d13 from https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-arm64-20261209-2687.qcow2 sha256:3debe85f49f39ee713dffd3aa55cfd19080abd1d254a13a7601b6469c5592530; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on HVF with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-12.
+      20261217.2695.1:
+        status: supported
+        variants:
+          amd64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile d13 from https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2 sha256:92a8719093c4412930e76414d0a45cda31015dad9a655654a7b30e5aa59ac745; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on KVM with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26.
+          arm64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile d13 from https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-arm64-20261217-2695.qcow2 sha256:0ed8a8ff784d9757c02a34b0208248996b4732fa3e63708c6a0f2bf17734f1eb; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied; en_US.UTF-8 generated while C.UTF-8 remains the default. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on HVF with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26. The isolated builder used a 1200-second virt-cat timeout (recipe config sha256:e9b5401d4625ddc77c2758b56bc6497095d15589107dc58406913b0b21f7b23c).
   el10:
     aliases:
     - rocky10
@@ -205,7 +223,7 @@ images:
     - jammy
     boot: uefi
     channels:
-      stable: 20261109.0.1
+      stable: 20261213.0.1
     versions:
       20261020.0.1:
         status: deprecated
@@ -225,6 +243,15 @@ images:
           arm64:
             source_user: dba
             provenance: 'Barn official-image recipe v1 from https://cloud-images.ubuntu.com/releases/jammy/release-20261109/ubuntu-22.04-server-cloudimg-arm64.img sha256:e429865ad84a083a84fdbd51bf6fd6e4174bbb1610ba0d72ca01014c656d45bc; recipe sha256:c9865a39fd225de659383c914faf70c1a340f49d84df361c031e592502c68598; recipe-config sha256:f61667a85379efba97bf373cdcaefc6db4a88158b907c51f7051f24920ec70b0; normalize-script sha256:c47e3b4a73562f08d6480ff0f47ed2500fcb53c5b6b7b7a915bb5e1624919b95; offline credential hygiene and dba:admin UID/GID 88 normalization; xfsprogs 5.13.0-1ubuntu2.2 verified; en_US.UTF-8 available with C.UTF-8 default; native HVF UEFI first boot and disk-preserving restart, dual-NIC SSH, root expansion, clean cloud-init, and XFS read/write smoke passed 2026-11-21; independent rebuild compared: normalization markers and inputs match; no bit-reproducibility claim; upstream is build provenance only'
+      20261213.0.1:
+        status: deprecated
+        variants:
+          amd64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/jammy/release-20261213/ubuntu-22.04-server-cloudimg-amd64.img sha256:3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on KVM with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26.
+          arm64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/jammy/release-20261213/ubuntu-22.04-server-cloudimg-arm64.img sha256:da58081ede3524e4807735659f93c34e5ca15a329a382f720bbc4ea0b7d3b0fb; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on HVF with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26.
   u24:
     aliases:
     - ubuntu
@@ -233,7 +260,7 @@ images:
     - noble
     boot: uefi
     channels:
-      stable: 20261017.0.1
+      stable: 20261213.0.1
     versions:
       20261017.0.1:
         status: supported
@@ -244,6 +271,15 @@ images:
           arm64:
             source_user: dba
             provenance: 'Barn official-image recipe v1 from https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-arm64.img sha256:50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e; recipe sha256:a9c12c7ff3ec8b3ab89d9769c30fe8f1470cfe1428eeb3be75750dd974ba9413; recipe-config sha256:d558da2dcb3915c012c31a2a700374882258f5d9a6063cf06fe03f0bd43d1bbf; normalize-script sha256:680ba4c06f3b71816ae4864dd53153c0171798b677a7b9a4ffd42a1bcfdbcc88; upstream xfsprogs 6.6.0-1ubuntu2.1 retained and verified; offline credential hygiene and dba:admin UID/GID 88 normalization; en_US.UTF-8 available with C.UTF-8 default; native HVF UEFI first boot and disk-preserving restart, dual-NIC SSH, root expansion, locales, clean cloud-init, and XFS read/write smoke passed 2026-10-28; independent rebuild compared: normalization markers match, artifact bytes and virtual disk contents differ; no bit-reproducibility claim; upstream is build provenance only'
+      20261213.0.1:
+        status: supported
+        variants:
+          amd64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img sha256:ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on KVM with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26.
+          arm64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-arm64.img sha256:ea34206e23c020547e9545654f3ac9369bfd6e02b5d29e0686b143a14cbe73a7; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on HVF with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26. The isolated builder used a 1200-second virt-cat timeout (recipe config sha256:e9b5401d4625ddc77c2758b56bc6497095d15589107dc58406913b0b21f7b23c).
   u26:
     aliases:
     - ubuntu26
@@ -251,7 +287,7 @@ images:
     - resolute
     boot: uefi
     channels:
-      stable: 20261129.0.1
+      stable: 20261212.0.1
     versions:
       20261016.0.1:
         status: supported
@@ -280,3 +316,12 @@ images:
           arm64:
             source_user: dba
             provenance: Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/resolute/release-20261129/ubuntu-26.04-server-cloudimg-arm64.img sha256:acb311a9343b123eab094ffd2bc21ba29dea96a39d40f24f0aff3feef1492a89; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched inputs, tools and normalization marker. Native UEFI first boot and restart passed on HVF with dual-NIC SSH, clean cloud-init, root expansion, locales and persistent XFS data on 2026-12-09.
+      20261212.0.1:
+        status: supported
+        variants:
+          amd64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img sha256:3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on KVM with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26.
+          arm64:
+            source_user: dba
+            provenance: Barn offline normalization recipe v1 profile base from https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-arm64.img sha256:7fd0f52ad740e2ab1b174b3019eded655ed9334a5815098eb0e8c0056b9ee950; digest-locked offline package inputs applied where required; credential hygiene and dba UID/GID 88 applied. Independent rebuild matched source, package locks, tools and normalization marker. Native UEFI boot and restart passed on HVF with key-only dual-NIC SSH, clean cloud-init, UTF-8 locales, VirtIO clock probes, root expansion and persistent XFS data on 2026-12-26.

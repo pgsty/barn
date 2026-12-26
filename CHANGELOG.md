@@ -2,7 +2,7 @@
 
 Notable user-visible changes.
 
-## Unreleased
+## 1.8.0 — 2026-12-26
 
 - Apply Linux `vm_alias` changes with `barn up` without restarting running
   VMs or replacing disks. `barn plan` lists alias updates separately. Run
@@ -12,9 +12,9 @@ Notable user-visible changes.
 - After moving `BARN_HOME`, leave a symlink at the old path. Barn can
   then reuse recorded disk paths and snapshots and resume interrupted
   Linux preparation or Mac VM recreation. Cleanup preserves the home link.
-- Check Linux boot disks and the root image's backing path before stopping
-  nodes for restart, reload or offline resize. Recheck file identities before
-  launching QEMU or growing a disk.
+- Check Linux boot disks and qcow2 headers, backing paths and virtual
+  capacities before stopping nodes for restart, reload or offline resize.
+  Recheck file identities before launching QEMU or growing a disk.
 - Keep clock exceptions with the registered home when it moves. Automatic
   SSH alias updates and removal require a matching home ID. Reinstall
   aliases once to update a legacy SSH fragment.
